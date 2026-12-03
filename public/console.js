@@ -99,6 +99,7 @@ export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onE
     } catch { onError('浏览器未允许全屏，可以使用浏览器的全屏功能。', true); }
   });
   document.addEventListener('fullscreenchange', fullscreenLabel);
+  window.addEventListener('resize', () => { if (snapshot) tick(); }, { passive: true });
 
   function renderIfChanged(key, value, render) {
     const signature = JSON.stringify(value);
@@ -120,6 +121,7 @@ export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onE
     const item = node('button', '', `console-node tone-${index % 4} ${kind}${active ? ' is-active' : ''}`);
     item.type = 'button'; item.title = `${name} · ${meta}`;
     item.dataset.consoleKey = id;
+    item.dataset.networkId = id.slice(id.indexOf(':') + 1);
     item.setAttribute('aria-label', label);
     const icon = node('span', '', 'console-node-icon'); icon.setAttribute('aria-hidden', 'true');
     const glyph = svg('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
@@ -132,35 +134,53 @@ export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onE
   }
   function renderClients() {
     const target = $('consoleClients'); target.replaceChildren();
+    $('consoleClientCount').textContent = number(summary.clients.length);
     if (!summary.clients.length) return empty(target, '还没有客户端授权', '连接 AI 客户端 ↗', () => showView('access'));
-    summary.clients.slice(0, 4).forEach((client, index) => {
+    summary.clients.forEach((client, index) => {
       target.append(networkNode({ id: `client:${client.id}`, name: client.name, meta: `${client.kind === 'pat' ? 'Token' : client.kind === 'mixed' ? 'OAuth / Token' : 'OAuth'} · ${client.projectCount} 个授权项目`,
         count: client.grantIds.length, index, kind: 'is-client', active: false,
         label: `${client.name}，${client.grantIds.length} 项授权，查看客户端权限`,
         onClick: () => onAuthorization(client.grantIds[0]),
       }));
     });
-    if (summary.clients.length > 4) {
-      const more = node('button', `还有 ${summary.clients.length - 4} 个客户端 · 查看全部 ↗`, 'console-overflow');
-      more.type = 'button'; more.addEventListener('click', () => showView('access')); target.append(more);
-    }
   }
   function renderRunners() {
     const target = $('consoleRunners'); target.replaceChildren();
-    if (!summary.runners.length) return empty(target, '等待第一台 Runner', '添加设备 ↗', () => showView('devices'));
-    summary.runners.slice(0, 4).forEach((runner, index) => {
+    summary.runners.forEach((runner, index) => {
       const status = runner.paused ? '已暂停' : runner.online ? '在线' : '离线';
       const version = runner.runnerVersion ? ` · v${runner.runnerVersion}` : '';
-      target.append(networkNode({ id: `device:${runner.id}`, name: runner.name, meta: `${status} · ${runner.projects.length} 个项目${version}`, count: runner.recentCount,
+      const card = networkNode({ id: `device:${runner.id}`, name: runner.name, meta: `${runner.platform || 'Runner'}${version}`, count: runner.recentCount,
         index, kind: runner.paused ? 'is-paused' : runner.online ? 'is-online' : 'is-offline',
         active: runner.online && !runner.paused && runner.recentCount > 0,
-        label: `${runner.name}，${status}，打开设备设置`, onClick: () => onDevice(runner.id),
-      }));
+        label: `${runner.name}，${status}，${runner.projects.length} 个项目，打开设备设置`, onClick: () => onDevice(runner.id),
+      });
+      card.dataset.deviceId = runner.id;
+      const heading = node('span', '', 'console-runner-heading');
+      const count = card.querySelector('.console-node-count');
+      heading.append(card.querySelector('.console-node-icon'), card.querySelector('.console-node-copy'), node('span', status, 'console-runner-state'));
+      const projects = node('span', '', 'console-runner-projects');
+      for (const project of runner.projects.slice(0, 2)) {
+        const chip = node('span', project.name || project.id); chip.title = project.name || project.id; projects.append(chip);
+      }
+      if (runner.projects.length > 2) {
+        const more = node('span', `+${runner.projects.length - 2}`);
+        more.title = runner.projects.slice(2).map(project => project.name || project.id).join('、'); projects.append(more);
+      }
+      if (!runner.projects.length) projects.append(node('span', '尚未配置项目', 'console-runner-no-projects'));
+      const footer = node('span', '', 'console-runner-foot');
+      const jobs = summary.activeJobs.filter(job => job.deviceId === runner.id).length;
+      footer.append(node('span', jobs ? `${jobs} 个任务执行中` : `${runner.projects.length} 个项目`, jobs ? 'console-runner-task' : ''));
+      const activity = node('span'); activity.title = '近 15 秒的审计记录数'; activity.append(count, document.createTextNode(' 条近期记录'));
+      footer.append(activity); card.replaceChildren(heading, projects, footer); target.append(card);
     });
-    if (summary.runners.length > 4) {
-      const more = node('button', `还有 ${summary.runners.length - 4} 台设备 · 查看全部 ↗`, 'console-overflow');
-      more.type = 'button'; more.addEventListener('click', () => showView('devices')); target.append(more);
-    }
+    if (!summary.runners.length) empty(target, '等待第一台 Runner', '添加设备 ↗', () => showView('devices'));
+    const runnerCount = summary.runners.length;
+    const onlineCount = summary.runners.filter(runner => runner.online && !runner.paused).length;
+    const pausedCount = summary.runners.filter(runner => runner.paused).length;
+    $('consoleRunnerCount').textContent = number(runnerCount);
+    $('consoleRunnerOnlineCount').textContent = number(onlineCount);
+    $('consoleRunnerPausedCount').textContent = number(pausedCount);
+    $('consoleRunnerOfflineCount').textContent = number(runnerCount - onlineCount - pausedCount);
   }
   function miniRow(title, meta, tone = 'muted', callback) {
     const row = node(callback ? 'button' : 'div', '', 'console-mini-row');
@@ -261,38 +281,66 @@ export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onE
     $('consoleSync').textContent = !lastSync ? '正在连接' : fresh ? `已同步 ${time(lastSync)} · 5 秒刷新` : `上次同步 ${time(lastSync)}`;
     $('consoleSync').classList.toggle('tone-error', !fresh && !!lastSync);
     // A failed poll must never leave a Runner or packet looking live.
-    for (const item of $('consoleRunners').children) {
+    const liveDevices = new Map(snapshot?.devices.map(device => [device.id, device]) ?? []);
+    const eventCounts = new Map();
+    const activeDeviceIds = new Set(calls.map(event => event.deviceId));
+    for (const event of events) eventCounts.set(event.deviceId, (eventCounts.get(event.deviceId) ?? 0) + 1);
+    const activePrincipals = new Set(snapshot?.tokens.filter(token => !token.revoked && token.expires > now).map(token => `${token.clientId}\u0000${token.id}`) ?? []);
+    for (const item of $('consoleRunners').querySelectorAll('.console-node')) {
       const id = item.dataset.deviceId;
       if (!id) continue;
-      const runner = snapshot?.devices.find(device => device.id === id);
-      const active = !!runner?.online && !runner.paused && calls.some(event => event.deviceId === id);
-      item.classList.toggle('is-active', active);
+      const runner = liveDevices.get(id);
+      item.classList.toggle('is-active', !!runner?.online && !runner.paused && activeDeviceIds.has(id));
       const count = item.querySelector('.console-node-count');
-      if (count) count.textContent = number(events.filter(event => event.deviceId === id).length);
+      if (count) count.textContent = number(eventCounts.get(id) ?? 0);
     }
-    const paths = [...document.querySelectorAll('.console-connection')];
     const grid = document.querySelector('.console-network-grid');
+    const connectors = document.querySelector('.console-connectors');
     const bounds = grid.getBoundingClientRect?.();
     const hubBounds = $('consoleHub').getBoundingClientRect?.();
-    paths.forEach((path, index) => {
-      const item = index < 4 ? summary?.clients[index] : summary?.runners[index - 4];
-      path.setAttribute('visibility', item ? 'visible' : 'hidden');
-      const active = !!item && (index < 4
-        ? calls.some(event => snapshot.tokens.some(token => !token.revoked && token.expires > now && token.clientId === item.id && token.id === event.principal))
-        : item.online && !item.paused && calls.some(event => event.deviceId === item.id));
-      path.classList.toggle('is-active', !!active);
-      const target = (index < 4 ? $('consoleClients') : $('consoleRunners')).querySelectorAll('.console-node')[index % 4];
-      if (bounds?.width && bounds.height && hubBounds && target) {
-        const targetBounds = target.getBoundingClientRect();
-        const hubX = (hubBounds.left + hubBounds.width / 2 - bounds.left) / bounds.width * 1000;
-        const hubY = (hubBounds.top + hubBounds.height / 2 - bounds.top) / bounds.height * 320;
-        const targetX = ((index < 4 ? targetBounds.right : targetBounds.left) - bounds.left) / bounds.width * 1000;
-        const targetY = (targetBounds.top + targetBounds.height / 2 - bounds.top) / bounds.height * 320;
-        path.setAttribute('d', index < 4
-          ? `M${targetX} ${targetY}C${targetX + 80} ${targetY} ${hubX - 80} ${hubY} ${hubX} ${hubY}`
-          : `M${hubX} ${hubY}C${hubX + 80} ${hubY} ${targetX - 80} ${targetY} ${targetX} ${targetY}`);
+    if (currentView === 'overview' && bounds?.width && bounds.height && hubBounds) {
+      connectors.setAttribute('viewBox', `0 0 ${bounds.width} ${bounds.height}`);
+      const wanted = new Set();
+      const existing = new Map([...connectors.children].map(path => [path.dataset.source, path]));
+      for (const item of $('consoleClients').querySelectorAll('.console-node')) {
+        const id = item.dataset.networkId;
+        if (!id) continue;
+        const key = `client:${id}`;
+        wanted.add(key);
+        let path = existing.get(key);
+        if (!path) {
+          path = svg('path', { class: 'console-connection', 'vector-effect': 'non-scaling-stroke' });
+          path.dataset.source = key;
+          connectors.append(path);
+        }
+        const itemBounds = item.getBoundingClientRect();
+        const hubX = hubBounds.left + hubBounds.width / 2 - bounds.left;
+        const hubY = hubBounds.top + hubBounds.height / 2 - bounds.top;
+        const nodeX = itemBounds.right - bounds.left;
+        const nodeY = itemBounds.top + itemBounds.height / 2 - bounds.top;
+        const bend = Math.abs(hubX - nodeX) * .45;
+        path.classList.toggle('is-active', calls.some(event => activePrincipals.has(`${id}\u0000${event.principal}`)));
+        path.setAttribute('d', `M${nodeX} ${nodeY} C${nodeX + bend} ${nodeY}, ${hubX - bend} ${hubY}, ${hubX} ${hubY}`);
       }
-    });
+      if (summary?.runners.length) {
+        const fleet = document.querySelector('.console-device-fleet').getBoundingClientRect();
+        const key = 'fleet:runners'; wanted.add(key);
+        let path = existing.get(key);
+        if (!path) {
+          path = svg('path', { class: 'console-connection console-fleet-connection', 'vector-effect': 'non-scaling-stroke' });
+          path.dataset.source = key; connectors.append(path);
+        }
+        const right = fleet.left >= hubBounds.right;
+        const above = fleet.bottom <= hubBounds.top;
+        const startX = (right ? hubBounds.right : hubBounds.left + hubBounds.width / 2) - bounds.left;
+        const startY = (right ? hubBounds.top + hubBounds.height / 2 : above ? hubBounds.top : hubBounds.bottom) - bounds.top;
+        const endX = right ? fleet.left - bounds.left : startX;
+        const endY = right ? Math.max(fleet.top - bounds.top, Math.min(startY, fleet.bottom - bounds.top)) : (above ? fleet.bottom : fleet.top) - bounds.top;
+        path.setAttribute('d', `M${startX} ${startY} L${endX} ${endY}`);
+        path.classList.toggle('is-active', linked);
+      }
+      for (const path of [...connectors.children]) if (!wanted.has(path.dataset.source)) path.remove();
+    }
     if (!fresh && lastSync) {
       $('connectionStatus').textContent = '同步中断 · 显示上次状态';
       $('connectionStatus').className = 'system-status error';
@@ -303,10 +351,7 @@ export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onE
     snapshot = state; lastSync = Date.now(); syncOK = true;
     summary = summarizeConsole(state, lastSync);
     renderIfChanged('clients', summary.clients.map(({ lastUsed, ...client }) => client), renderClients);
-    renderIfChanged('runners', summary.runners.map(runner => [runner.id, runner.name, runner.online, runner.paused, runner.runnerVersion, runner.projects.map(project => project.id)]), () => {
-      renderRunners();
-      [...$('consoleRunners').querySelectorAll('.console-node')].forEach((item, index) => { item.dataset.deviceId = summary.runners[index].id; });
-    });
+    renderIfChanged('runners', [summary.runners.map(runner => [runner.id, runner.name, runner.platform, runner.online, runner.paused, runner.runnerVersion, runner.projects.map(project => [project.id, project.name])]), summary.activeJobs.map(job => [job.id, job.deviceId])], renderRunners);
     renderIfChanged('jobs', [summary.activeJobs, summary.unconfirmedJobs, state.devices.map(item => [item.id, item.name])], renderJobs);
     renderIfChanged('policy', summary.policyAlerts, renderPolicy);
     renderIfChanged('outcomes', state.audit, renderOutcomes);

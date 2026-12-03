@@ -60,17 +60,8 @@ export const dashboard = `
     <div class="console-network-panel">
       <div class="console-panel-head"><div><h2 id="consoleOverviewTitle">开发网络<span class="console-heading-note">一个入口，连接你的开发环境</span></h2></div><span class="console-route-label">CLIENT → MCP → RUNNER</span></div>
       <div class="console-network-grid">
-        <svg class="console-connectors" viewBox="0 0 1000 320" preserveAspectRatio="none" fill="none" aria-hidden="true">
-          <path class="console-connection" d="M245 43C355 43 365 160 500 160" vector-effect="non-scaling-stroke"/>
-          <path class="console-connection" d="M245 118C355 118 365 160 500 160" vector-effect="non-scaling-stroke"/>
-          <path class="console-connection" d="M245 193C355 193 365 160 500 160" vector-effect="non-scaling-stroke"/>
-          <path class="console-connection" d="M245 268C355 268 365 160 500 160" vector-effect="non-scaling-stroke"/>
-          <path class="console-connection" d="M500 160C635 160 645 43 755 43" vector-effect="non-scaling-stroke"/>
-          <path class="console-connection" d="M500 160C635 160 645 118 755 118" vector-effect="non-scaling-stroke"/>
-          <path class="console-connection" d="M500 160C635 160 645 193 755 193" vector-effect="non-scaling-stroke"/>
-          <path class="console-connection" d="M500 160C635 160 645 268 755 268" vector-effect="non-scaling-stroke"/>
-        </svg>
-        <div class="console-node-column"><div class="console-column-heading"><span><span class="console-label-desktop">01 / CLIENTS</span><span class="console-label-mobile">客户端</span></span><button type="button" class="console-text-button" data-console-view="access" aria-controls="console-view-access">管理授权 ↗</button></div><div id="consoleClients" class="console-node-list"><p class="console-empty">等待客户端数据…</p></div></div>
+        <svg class="console-connectors" viewBox="0 0 1000 320" preserveAspectRatio="none" fill="none" aria-hidden="true"></svg>
+        <div class="console-node-column console-client-column"><div class="console-column-heading"><span><span class="console-label-desktop">01 / CLIENTS</span><span class="console-label-mobile">客户端</span> <span id="consoleClientCount" class="console-column-count">—</span></span><button type="button" class="console-text-button" data-console-view="access" aria-controls="console-view-access">管理授权 ↗</button></div><div id="consoleClients" class="console-node-list"><p class="console-empty">等待客户端数据…</p></div></div>
         <div class="console-hub-scene">
           <span class="console-hub-caption">02 / MCP SERVER</span>
           <div class="console-core-wrap"><svg id="consoleRing" class="console-orbit" viewBox="0 0 240 240" fill="none" aria-hidden="true"></svg>
@@ -78,7 +69,10 @@ export const dashboard = `
           </div>
           <p id="consoleActivity" class="console-core-status">等待首次同步</p><span id="consoleOnlineSummary" class="console-core-detail">连接设备后显示运行状态</span>
         </div>
-        <div class="console-node-column"><div class="console-column-heading"><span><span class="console-label-desktop">03 / RUNNERS</span><span class="console-label-mobile">设备</span></span><button type="button" class="console-text-button" data-console-view="devices" aria-controls="console-view-devices">全部设备 ↗</button></div><div id="consoleRunners" class="console-node-list"><p class="console-empty">等待设备数据…</p></div></div>
+        <section class="console-device-fleet" aria-labelledby="consoleDeviceFleetTitle">
+          <div class="console-fleet-head"><div><p class="eyebrow">RUNNER FLEET · 全部已配对设备</p><h3 id="consoleDeviceFleetTitle">设备总览 <span id="consoleRunnerCount" class="console-fleet-total">—</span></h3><p>全部设备 · 在线优先 · 每 5 秒同步</p></div><div class="console-fleet-legend" aria-label="设备状态统计"><span class="is-online"><i aria-hidden="true"></i>在线 <strong id="consoleRunnerOnlineCount">—</strong></span><span class="is-offline"><i aria-hidden="true"></i>离线 <strong id="consoleRunnerOfflineCount">—</strong></span><span class="is-paused"><i aria-hidden="true"></i>已暂停 <strong id="consoleRunnerPausedCount">—</strong></span></div></div>
+          <div id="consoleRunners" class="console-device-grid" aria-live="polite"><p class="console-empty">等待设备数据…</p></div>
+        </section>
       </div>
       <div class="console-status-grid">
         <article class="console-status-card"><div class="console-card-heading"><h3><span class="console-card-symbol" aria-hidden="true">↗</span>执行任务</h3><span id="consoleJobCount" class="console-count">—</span></div><div id="consoleJobs" class="console-status-list"><p class="console-empty">等待任务数据…</p></div><button type="button" class="console-text-button" data-console-view="jobs" aria-controls="console-view-jobs">查看执行记录 ↗</button></article>

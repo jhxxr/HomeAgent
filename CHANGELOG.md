@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.1 — Complete dashboard device and client overview
+
+- Show every paired device and every authorized client on the home dashboard,
+  removing the four-item limits and overflow links on both sides.
+- Give devices a responsive card grid with online/offline/paused totals, platform
+  and Runner version, project names, live task counts and recent audit activity.
+- Generate client connections from the rendered nodes and connect the Server to
+  the device fleet, preserving live activity indicators and clearing them when
+  synchronization fails.
+- Use more horizontal space on large displays and the full viewport in fullscreen;
+  prioritize device cards on smaller screens while keeping all clients accessible.
+- Preserve card focus during refreshes and update renamed projects and task counts.
+- Update `ws` to 8.23.1 and refresh compatible `cross-spawn`, `hono` and
+  `@hono/node-server` lockfile entries to address the production dependency audit.
+
 ## 0.5.0 — Agent dispatch and calendar integration
 
 - Add Agent roles, directory-free PAT/OAuth authorizations and task/calendar scopes,

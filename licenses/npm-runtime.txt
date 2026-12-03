@@ -8,7 +8,7 @@ Production packages: 99
 
 ================================================================================
 
-@hono/node-server@2.1.5
+@hono/node-server@2.1.11
 
 License metadata: MIT
 
@@ -1164,7 +1164,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 
-cross-spawn@7.0.6
+cross-spawn@7.1.2
 
 License metadata: MIT
 
@@ -2021,7 +2021,7 @@ SOFTWARE.
 
 ================================================================================
 
-hono@4.13.14
+hono@4.13.23
 
 License metadata: MIT
 
@@ -3587,7 +3587,7 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
 
-ws@8.22.0
+ws@8.23.1
 
 License metadata: MIT
 

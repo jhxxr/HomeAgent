@@ -2,7 +2,7 @@
 
 **English** · [简体中文](VALIDATION.zh-CN.md)
 
-This file is a chronological verification record. Historical per-version counts, dates, environments and conclusions are preserved as written; the current release is v0.5.0.
+This file is a chronological verification record. Historical per-version counts, dates, environments and conclusions are preserved as written; the current release is v0.5.1.
 
 Date: 2026-10-27. Tests use temporary directories, temporary credentials and the project's own MCP SDK client, never real project keys.
 
@@ -183,6 +183,27 @@ never invalidate older Runner call frames.
 Calendar providers use mocked responses; no real personal calendar account was
 connected. This section records local verification; tagged Linux, Windows, Docker
 and package-publication results are provided by the release workflow.
+
+## v0.5.1 Complete Dashboard Device and Client Overview
+
+2026-12-03, local Windows verification passed: type checking, build, **224/224 tests**,
+0 failed, 0 skipped, release inventory checks and matching notices for 99 locked
+production packages. Updating `ws` to 8.23.1 and compatible transitive `cross-spawn`,
+`hono` and `@hono/node-server` versions reduced the production audit to **0 vulnerabilities**.
+
+An isolated headless Chrome fixture loaded the actual Dashboard markup, CSS and
+console module. It passed **60 layout scenarios**: 35 device scenarios across seven
+viewport widths from 320 to 1920 pixels, plus 25 client scenarios. Counts ranged
+from zero to 37 devices or clients. Checks covered complete rendering, state totals,
+non-overlapping device cards, horizontal overflow, every client connection, settings
+callbacks beyond the fourth item, refresh focus retention, live task counts, device
+removal and activity clearing after a failed synchronization.
+
+Both v0.5.1 npm tarballs passed separate isolated installation tests, including CLI
+shims, version/help output, live Server startup, Dashboard static assets, Runner
+login, remembered configuration and `homeagent run`. The fixture used generated
+demo data; these checks do not represent acceptance against a production deployment.
+Linux, Windows, Docker and registry publication are verified by the tagged release workflow.
 
 ## Acceptance Still Outstanding
 
