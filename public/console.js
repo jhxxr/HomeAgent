@@ -1,7 +1,7 @@
 import { summarizeConsole, auditTimeline, jobLabel } from './console-model.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
-const views = new Set(['overview', 'devices', 'kanban', 'jobs', 'access', 'activity', 'settings']);
+const views = new Set(['runtime', 'overview', 'devices', 'jobs', 'access', 'activity', 'settings']);
 const hashViews = { 'devices-section': 'devices', 'jobs-section': 'jobs', 'access-section': 'access', 'audit-section': 'activity', audit: 'activity' };
 const time = value => new Date(value).toLocaleTimeString([], { hour12: false });
 const number = value => new Intl.NumberFormat().format(value);
@@ -21,7 +21,7 @@ function svg(tag, attributes) {
 /** Presentation only: all operational actions still use the dashboard's existing APIs. */
 export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onError, onViewChange = () => {} }) {
   const $ = id => document.getElementById(id);
-  let snapshot, summary, lastSync = 0, syncOK = false, currentView = 'overview';
+  let snapshot, summary, lastSync = 0, syncOK = false, currentView = 'runtime';
   const signatures = new Map();
   const tickMarks = [];
   for (const tab of document.querySelectorAll('.console-nav [data-console-view]')) {
@@ -62,7 +62,7 @@ export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onE
   function readHash() {
     const hash = location.hash.slice(1);
     const requested = hash.replace('console-view-', '');
-    const next = hashViews[requested] ?? (views.has(requested) ? requested : 'overview');
+    const next = hashViews[requested] ?? (views.has(requested) ? requested : 'runtime');
     showView(next, location.hash !== `#${next}`);
   }
   for (const button of document.querySelectorAll('[data-console-view]')) button.addEventListener('click', () => showView(button.dataset.consoleView));
@@ -76,7 +76,7 @@ export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onE
     showView(buttons[next].dataset.consoleView); buttons[next].focus();
   });
   window.addEventListener('hashchange', readHash);
-  showView('overview', false); readHash();
+  readHash();
 
   $('consoleRefresh').addEventListener('click', async () => {
     const button = $('consoleRefresh'); button.disabled = true;

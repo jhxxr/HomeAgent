@@ -1,8 +1,10 @@
 # Tool and Configuration Reference
 
+The public v2 `/mcp` endpoint exposes only `delegate_run`, `steer_or_reply`, `resolve_approval`, `inspect_runs` and `list_runners`. See [runtime configuration](RUNTIME.md) for their arguments. The detailed file/process/Git catalog below describes retained administrator and Runner internals, not the public MCP surface.
+
 **English** · [简体中文](TOOLS.zh-CN.md)
 
-The 13 development tools introduced in v0.3, command aliases / environment profiles, batch-edit recovery and safe commits are fully described in the [Development Workflow](DEVELOPMENT_WORKFLOW.md). v0.4 added controlled Git network operations, a Web permission editor, fuzzy unified-diff hunk relocation, persistent shell sessions and lightweight LSP integration. The current release exposes **60 MCP tools before per-Agent filtering**. The v0.2 APIs below remain available; the exclusion strategies for Git add and diff were tightened.
+The 13 development tools introduced in v0.3, command aliases / environment profiles, batch-edit recovery and safe commits are fully described in the [Development Workflow](DEVELOPMENT_WORKFLOW.md). v0.4 added controlled Git network operations, a Web permission editor, fuzzy unified-diff hunk relocation, persistent shell sessions and lightweight LSP integration. The current release exposes MCP tools scoped by current grants. The v0.2 APIs below remain available; the exclusion strategies for Git add and diff were tightened.
 
 ## Permission Combinations
 
@@ -41,7 +43,7 @@ Device project directories, permissions, command aliases and environment profile
 - `edit_block(path,oldText,newText,expectedSha256?)`: `oldText` must match exactly and uniquely; edits within a project are serialized so built-in edits from two clients cannot interleave. An external editor or a running command can still modify files concurrently; the application lock is not a filesystem transaction.
 - `apply_unified_diff(diff,expectedSha256,dryRun=false,fuzz=20,ignoreWhitespace=false)`: applies a text unified diff through the journaled editor, with `fuzz` (0–200 lines) for bounded context-line relocation and `ignoreWhitespace` tolerance of leading/trailing horizontal whitespace. When several matches occur inside the fuzzy window it rejects with `ambiguous_patch`, and returns `relocatedHunks` describing offsets. Strict `fuzz: 0` mode is still available.
 
-## Project Memory and Kanban
+## Project Memory and Runtime
 
 ### Local advisory memory
 
@@ -71,61 +73,9 @@ are rejected. Paths are normalized before POSIX-glob matching. `read_file`,
 untrusted advisory guidance, not authorization; missing or invalid memory never
 blocks file operations.
 
-### Server-side task coordination
+### Event runtime
 
-See [Agent dispatch and calendar integration](AGENT_DISPATCH.md) for the nine unified, role/scope-protected task tools, zero-argument `task_inbox()` and calendar configuration. The six project tools below remain deprecated compatibility entry points.
-
-All six tools require `projectId` and respect the current token's tool, scope and
-per-device project grants. They operate in the Server database without Runner
-filesystem access, so an authorized offline device is sufficient; revoked, paused
-and unknown devices are not. `kanban_list_tasks` requires `read`; all other Kanban
-tools require `write`. These scopes govern task metadata, not permission to edit
-Runner files. Tasks are shared by project ID among authorized clients, not private
-to an assignee.
-
-- `kanban_list_tasks(status?)`: list project tasks, optionally by status.
-- `kanban_create_task(title,description="",targetPaths=[],requiresReview=true)`: create a todo task.
-- `kanban_claim_task(taskId,deviceId?)`: claim a todo task with a 30-minute lease;
-  infer one authorized online device, or one authorized offline device when none are
-  online. Specify `deviceId` when selection is ambiguous. Returns path-overlap warnings.
-- `kanban_update_task(taskId,actualPaths?,message?)`: merge reported paths, add progress
-  messages and renew the task lease.
-- `kanban_submit_review(taskId,proposedCommitMessage,aiSummary="",fileHashes={})`:
-  store review evidence and enter review; only low-risk work with review disabled finishes directly.
-- `kanban_complete_task(taskId,skipReview=false)`: compatibility completion is limited to low-risk, no-review work owned by the caller. Required reviews need `task_review` or the administrator; `skipReview` cannot bypass risk gates. No Git commit is created.
-
-Active tool calls renew unexpired leases only for matching assignee, device and
-project. Runner heartbeat alone does not keep abandoned work leased. Successful
-`write_file`, `edit_block`, `edit_files`, `apply_unified_diff` and `move_file` calls
-record paths on that worker's active tasks; failed calls, reads and dry runs do not.
-Shell commands and external editors do not provide automatic path tracking.
-These file tools also return advisory `reviewWarnings` for paths awaiting review;
-this is not an enforced lock or an independent verification of submitted hashes.
-
-### Web project board
-
-The administrator console's **Project Kanban** tab provides a five-column board,
-a list view, project/device/client filters, search, creation, task editing, comments
-and a detail drawer with submitted evidence and activity history. Desktop cards can
-be dragged to another state; **Move to…** in task details provides the same actions
-for keyboard and mobile users. Invalid transitions leave the task unchanged.
-
-Moving a todo or completed task into progress requires selecting a currently
-write-authorized client and device. This assigns metadata only; it does not wake an
-AI client or run commands. Moving in-progress work into review requires a proposed
-commit message and delivery summary, without fabricating verified hashes. Moving
-reviewed work into done requires confirmation; finishing in-progress work explicitly
-confirms skipping review. Release, rejection, revision and reopening require a reason.
-None of these actions stops Runner processes, reverts files or creates a Git commit.
-
-Visible boards refresh every five seconds. Comments and browser polling never renew
-worker leases. All modifying requests use the administrator session, CSRF protection
-and an expected task revision; a concurrent update returns `409 conflict`, preserving
-the browser draft for explicit reload. Historical unavailable projects remain readable;
-creating/editing tasks and assigning workers require current configured membership.
-The UI labels bounded path/message/hash histories and distinguishes client-provided
-evidence from independent verification. Review staleness reflects confirmed built-in
-file-tool changes only, not arbitrary shell commands or external editors.
+Task claims, leases and supervisor roles are removed. Public dispatch uses `delegate_run`; replies use `steer_or_reply`. The Server wakes after the event is committed. These operations require a write grant to the exact bound device/project. Local Claude/Codex orchestration uses `ha_set_followup`, `ha_delegate_peer`, `ha_send_outbox` and `ha_permission_gate`. See [v2 configuration](RUNTIME.md).
 
 ## LSP and Code-Intelligence Tools
 

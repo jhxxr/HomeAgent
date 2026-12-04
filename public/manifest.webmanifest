@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "HomeAgent",
+  "short_name": "HomeAgent",
+  "description": "自己的设备、事件与审批控制台",
+  "lang": "zh-CN",
+  "start_url": "/#runtime",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    { "src": "/assets/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/assets/icon.png", "sizes": "1254x1254", "type": "image/png", "purpose": "any" }
+  ]
+}

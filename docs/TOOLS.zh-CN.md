@@ -1,8 +1,10 @@
 # 工具与配置参考
 
+v2 公共 `/mcp` 仅提供 `delegate_run`、`steer_or_reply`、`resolve_approval`、`inspect_runs`、`list_runners`，参数见[运行时配置](RUNTIME.zh-CN.md)。本页文件/进程/Git 目录描述保留的管理员与 Runner 内部能力，并非公共 MCP 工具。
+
 [English](TOOLS.md) · **简体中文**
 
-v0.3 新增的 13 个开发工具、命令别名/环境配置、批量编辑恢复和安全提交的完整说明见 [日常开发工作流](DEVELOPMENT_WORKFLOW.zh-CN.md)。v0.4 增加受控 Git 网络操作、Web 权限编辑器、统一 diff 模糊重定位、持久 Shell 会话与轻量 LSP 集成，当前共 **60 个 MCP 工具（按主体裁剪）**。下列 v0.2 原有 API 继续保留；Git add 和 diff 的排除策略有所收紧。
+v0.3 新增的 13 个开发工具、命令别名/环境配置、批量编辑恢复和安全提交的完整说明见 [日常开发工作流](DEVELOPMENT_WORKFLOW.zh-CN.md)。v0.4 增加受控 Git 网络操作、Web 权限编辑器、统一 diff 模糊重定位、持久 Shell 会话与轻量 LSP 集成，MCP 工具继续按项目与权限裁剪。下列 v0.2 原有 API 继续保留；Git add 和 diff 的排除策略有所收紧。
 
 ## 权限组合
 
@@ -41,7 +43,7 @@ v0.3 新增的 13 个开发工具、命令别名/环境配置、批量编辑恢�
 - `edit_block(path,oldText,newText,expectedSha256?)`：`oldText` 必须唯一精确匹配；同项目内修改序列化，不让两个客户端的内置修改相互交错。外部编辑器或运行中的命令仍可能并发修改，不能把应用锁当作文件系统事务。
 - `apply_unified_diff(diff,expectedSha256,dryRun=false,fuzz=20,ignoreWhitespace=false)`：通过带恢复日志的编辑器应用文本 unified diff，支持 `fuzz`（0–200 行）有界上下文行重定位及 `ignoreWhitespace` 行首尾水平空白容错；当模糊窗口内出现多处匹配时以 `ambiguous_patch` 拒绝，并返回 `relocatedHunks` 记录偏移详情。严格 `fuzz: 0` 模式仍可用。
 
-## 项目记忆与看板
+## 项目记忆与运行时
 
 ### 本地辅助记忆
 
@@ -68,49 +70,9 @@ Runner 优先使用 `HOMEAGENT_WORKSPACE` 指定的记忆工作区；否则，�
 `get_project_context(includeInstructions=true)` 会包含项目规则。记忆只是不可信的
 辅助指导，不能授予权限；缺失或无效的记忆不会阻断文件操作。
 
-### Server 端任务协作
+### 事件运行时
 
-统一任务契约与日历配置详见 [Agent 调度与日历联动](AGENT_DISPATCH.zh-CN.md)。新增 9 个按角色与 scope 保护的工具，零参 `task_inbox()` 自动注入目录上下文；下述 6 个旧工具作为 deprecated 兼容入口保留。
-
-六个工具都要求 `projectId`，并检查当前令牌的工具集合、scope 和按设备划分的项目授权。
-它们只操作 Server 数据库，不访问 Runner 文件系统，因此允许使用获授权的离线设备，
-但拒绝已吊销、暂停或未知设备。`kanban_list_tasks` 要求 `read`，其余看板工具要求
-`write`。这里的 scope 只授予任务元数据权限，不代表可以修改 Runner 文件。同一项目 ID
-的任务在获授权客户端之间共享，并非认领者私有。
-
-- `kanban_list_tasks(status?)`：列出项目任务，可按状态过滤。
-- `kanban_create_task(title,description="",targetPaths=[],requiresReview=true)`：创建待办任务。
-- `kanban_claim_task(taskId,deviceId?)`：认领待办任务并取得 30 分钟租约；优先推断唯一
-  获授权在线设备，没有在线设备时推断唯一获授权离线设备。有歧义时必须指定 `deviceId`。
-  返回路径重叠提醒。
-- `kanban_update_task(taskId,actualPaths?,message?)`：合并上报路径、添加进度消息并续租。
-- `kanban_submit_review(taskId,proposedCommitMessage,aiSummary="",fileHashes={})`：
-  保存审核证据并进入审核；仅低风险且不要求审核的任务直接完成。
-- `kanban_complete_task(taskId,skipReview=false)`：仅允许负责人完成低风险且不要求审核的任务；`skipReview` 不能绕过风险门控。需审核的工作使用 `task_review` 或管理员审批，不自动创建 Git 提交。
-
-活跃工具调用仅为认领身份、设备、项目都匹配且未过期的任务续租。仅有 Runner 心跳
-不会持续占用无人处理的任务。成功的 `write_file`、`edit_block`、`edit_files`、
-`apply_unified_diff`、`move_file` 会将路径记录到该工作者的进行中任务；失败、读取和
-预演不会记录。Shell 命令和外部编辑器的变更不自动追踪。这些文件工具命中待审核路径时
-还会返回辅助性 `reviewWarnings`；这不是强制文件锁，也不独立验证上报的哈希。
-
-### Web 项目看板
-
-管理员控制台新增「项目看板」：提供五列看板、列表、项目／设备／客户端筛选、搜索、
-新建与编辑任务、备注，以及包含交付证据和活动记录的详情抽屉。桌面端可拖拽卡片切换
-状态；详情中的「移动到…」提供相同操作，供键盘与手机使用。非法流转不会改变任务。
-
-待办或已完成任务进入进行中时，必须选择当前拥有项目写入权限的客户端和设备。
-此操作只记录负责人，不会唤醒 AI 或执行命令。进行中进入待审核时需填写拟提交信息
-和交付说明，不会伪造已验证的哈希。待审核进入已完成需确认；进行中直接完成需明确
-确认跳过审核。释放、退回、继续修改及重新打开需要填写原因。这些操作不会停止
-Runner 进程、回滚文件或创建 Git 提交。
-
-看板可见时每五秒同步。浏览器轮询和备注不会延长工作者租约。所有修改都检查管理员
-会话、CSRF 和预期任务版本；发生并发更新时返回 `409 conflict`，保留浏览器草稿，
-由用户显式加载最新版本。不可用项目的历史仍可查看；创建／编辑和分配执行需要有效
-项目配置。页面明确标注路径、消息及哈希历史的截断，区分客户端上报与独立验证。
-审核失效提示只覆盖内置文件工具确认的修改，不覆盖任意 Shell 命令或外部编辑器。
+工单、认领、续租与主管角色接口已移除。公共派单使用 `delegate_run`，续聊使用 `steer_or_reply`；Server 在事件落盘后唤醒，要求准确设备／项目的写入授权。本地 Claude/Codex 使用 `ha_set_followup`、`ha_delegate_peer`、`ha_send_outbox`、`ha_permission_gate` 编排。详见 [v2 运行时配置](RUNTIME.zh-CN.md)。
 
 ## LSP 与代码智能工具
 

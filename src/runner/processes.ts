@@ -10,7 +10,7 @@ import type { ProjectConfig, RunnerConfig } from './config.js';
 import { Policy } from './policy.js';
 import { OutputLog } from './output-log.js';
 
-export interface Job extends JobView { error?: string; requestKey?: string; executionHash?: string }
+export interface Job extends JobView { error?: string; requestKey?: string; executionHash?: string; suppressRuntimeFailure?: boolean }
 interface StartArgs { executable: string; args: string[]; cwd: string; timeoutMs: number; idempotencyKey?: string; environment?: string }
 interface LiveJob {
   child: ChildProcess; log: OutputLog; timer: NodeJS.Timeout; killTimer?: NodeJS.Timeout;
@@ -41,12 +41,16 @@ export class Processes extends EventEmitter<{ change: [JobView] }> {
     this.setMaxListeners(64);
     this.db = new DatabaseSync(path.join(config.stateDir, 'jobs.sqlite'));
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS requests (key TEXT PRIMARY KEY, signature TEXT NOT NULL, jobId TEXT NOT NULL, expires INTEGER NOT NULL)');
+    this.db.exec('CREATE TABLE IF NOT EXISTS failure_events (job_id TEXT PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, data TEXT NOT NULL, acked INTEGER NOT NULL DEFAULT 0)');
+    // Older Runners could prune history before the Server acknowledged its failure receipt.
+    this.db.exec('INSERT OR IGNORE INTO jobs(id,data) SELECT job_id,data FROM failure_events WHERE acked=0');
     for (const job of this.all()) if (!job.finished) {
       job.state = 'interrupted'; job.finished = Date.now();
       // A crash can occur between the ring write and its metadata commit. Do not invent a valid tail cursor.
       delete job.totalOutputBytes;
       this.save(job);
     }
+    for (const job of this.all()) if (job.state === 'failed' && job.finished && !job.assist && job.finished >= Date.now() - 48 * 3600000) this.queueFailure(job);
   }
   private all(): Job[] { return this.db.prepare('SELECT data FROM jobs').all().map(row => ({ revision: 0, ...JSON.parse(row.data as string) }) as Job); }
   private view(job: Job): JobView {
@@ -54,9 +58,25 @@ export class Processes extends EventEmitter<{ change: [JobView] }> {
     return jobViewSchema.parse({ ...view, executable: path.basename(job.executable) });
   }
   snapshot(): JobView[] { return this.all().map(job => this.view(job)); }
+  pendingFailureEvents(): Array<{ eventId: string; job: JobView }> {
+    return this.db.prepare('SELECT event_id,data FROM failure_events WHERE acked=0').all().map(row => ({ eventId: row.event_id as string, job: this.view(JSON.parse(row.data as string) as Job) }));
+  }
+  acknowledgeFailure(eventId: string) {
+    this.db.prepare('UPDATE failure_events SET acked=1 WHERE event_id=?').run(eventId);
+    this.db.prepare("DELETE FROM failure_events WHERE acked=1 AND CAST(json_extract(data,'$.finished') AS INTEGER)<?").run(Date.now() - 7 * 86400000);
+  }
+  private queueFailure(job: Job) {
+    if (job.state !== 'failed' || !job.finished || job.assist || job.suppressRuntimeFailure) return;
+    this.db.prepare('INSERT INTO failure_events VALUES(?,?,?,0) ON CONFLICT(job_id) DO UPDATE SET data=excluded.data').run(job.id, randomUUID(), JSON.stringify(job));
+  }
   private save(job: Job) {
     job.revision = (job.revision ?? 0) + 1;
-    this.db.prepare('INSERT INTO jobs VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(job.id, JSON.stringify(job));
+    this.db.exec('SAVEPOINT job_failure_save');
+    try {
+      this.db.prepare('INSERT INTO jobs VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(job.id, JSON.stringify(job));
+      this.queueFailure(job);
+      this.db.exec('RELEASE SAVEPOINT job_failure_save');
+    } catch (error) { this.db.exec('ROLLBACK TO SAVEPOINT job_failure_save; RELEASE SAVEPOINT job_failure_save'); throw error; }
     this.emit('change', this.view(job));
   }
   private receipt(job: Job) { const { requestKey, executionHash, ...receipt } = job; return receipt; }
@@ -81,7 +101,7 @@ export class Processes extends EventEmitter<{ change: [JobView] }> {
     if (!job) throw new AppError('idempotency_receipt_expired', 'The execution was admitted, but its job history has been pruned. Inspect the project before starting a new execution.');
     return { ...this.receipt(job), replayed: true };
   }
-  async start(project: ProjectConfig, owner: string, args: StartArgs, signal?: AbortSignal, authorization?: Pick<Principal, 'authorizationId' | 'authorizationExpiresAt' | 'authorizationRevision' | 'assist'>) {
+  async start(project: ProjectConfig, owner: string, args: StartArgs, signal?: AbortSignal, authorization?: Pick<Principal, 'authorizationId' | 'authorizationExpiresAt' | 'authorizationRevision' | 'assist'>, options: { suppressRuntimeFailure?: boolean } = {}) {
     if (authorization?.authorizationExpiresAt && authorization.authorizationExpiresAt <= Date.now()) throw new AppError('permissions_expired', 'Temporary authorization expired before execution');
     const alias = Object.hasOwn(project.commandAliases, args.executable) ? project.commandAliases[args.executable] : undefined;
     const executable = alias?.executable ?? args.executable;
@@ -109,7 +129,7 @@ export class Processes extends EventEmitter<{ change: [JobView] }> {
     if (concurrentReplay) return concurrentReplay;
     if (this.live.size >= this.config.maxProcesses) throw new AppError('process_limit', 'Runner process limit reached');
     if (key && (this.db.prepare('SELECT count(*) AS n FROM requests').get()!.n as number) >= 10000) throw new AppError('idempotency_limit', 'Idempotency receipt capacity reached; retry after old receipts expire');
-    const job: Job = { id: randomUUID(), owner, projectId: project.id, executable, started: Date.now(), state: 'starting', revision: 0, outputBytes: 0, totalOutputBytes: 0, truncated: false, requestKey: key, executionHash: signature, authorizationId: authorization?.authorizationId, authorizationExpiresAt: authorization?.authorizationExpiresAt, authorizationRevision: authorization?.authorizationRevision, assist: authorization?.assist };
+    const job: Job = { id: randomUUID(), owner, projectId: project.id, executable, started: Date.now(), state: 'starting', revision: 0, outputBytes: 0, totalOutputBytes: 0, truncated: false, requestKey: key, executionHash: signature, authorizationId: authorization?.authorizationId, authorizationExpiresAt: authorization?.authorizationExpiresAt, authorizationRevision: authorization?.authorizationRevision, assist: authorization?.assist, suppressRuntimeFailure: options.suppressRuntimeFailure };
     const log = new OutputLog(this.filename(job.id), this.config.maxOutputBytes);
     // Persist admission before spawn. A crash is an interrupted outcome, never an automatic second execution.
     this.db.exec('BEGIN IMMEDIATE');
@@ -246,7 +266,10 @@ export class Processes extends EventEmitter<{ change: [JobView] }> {
   private async prune() {
     this.db.prepare('DELETE FROM requests WHERE expires <= ?').run(Date.now());
     const finished = this.all().filter(terminalJob).sort((a, b) => b.started - a.started);
+    const pendingFailure = this.db.prepare('SELECT 1 FROM failure_events WHERE job_id=? AND acked=0');
     for (const job of finished.slice(this.config.maxJobHistory - this.config.maxProcesses)) {
+      // Reconnect snapshots must carry the exact job identity used to validate the receipt.
+      if (pendingFailure.get(job.id)) continue;
       await unlink(this.filename(job.id)).catch(() => {});
       await unlink(`${this.filename(job.id)}.tail`).catch(() => {});
       this.db.prepare('DELETE FROM jobs WHERE id=?').run(job.id);

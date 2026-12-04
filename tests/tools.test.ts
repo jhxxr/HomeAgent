@@ -36,6 +36,37 @@ test('file tools enforce scopes, optimistic edits, append, search, move and boun
   assert.equal((await call('write_file', { path: 'a', content: 'x' })).isError, true);
 });
 
+test('approved file writes fence existing and absent targets at the final atomic commit guard', async t => {
+  const f = await fixture(), tools = new Tools(f.config);
+  t.after(async () => { await tools.close(); await f.cleanup(); });
+  const call = (args: object, signal?: AbortSignal) => tools.invoke('write_file', { projectId: 'workspace', ...args }, owner, signal);
+
+  assert.equal((await call({ path: 'new.txt', content: 'approved creation', expectedSha256: null })).isError, undefined);
+  assert.equal((await call({ path: 'new.txt', content: 'must not replace', expectedSha256: null })).isError, true);
+  assert.equal(await readFile(path.join(f.root, 'new.txt'), 'utf8'), 'approved creation');
+
+  const initial = body(await call({ path: 'race.txt', content: 'before' }));
+  const originalAtomic = tools.files.atomic.bind(tools.files);
+  tools.files.atomic = async (filename, content, guard) => originalAtomic(filename, content, async () => {
+    await writeFile(filename, 'external edit after preflight');
+    await guard?.();
+  });
+  const stale = await call({ path: 'race.txt', content: 'approved overwrite', expectedSha256: initial.sha256 });
+  tools.files.atomic = originalAtomic;
+  assert.equal(stale.isError, true);
+  assert.equal(await readFile(path.join(f.root, 'race.txt'), 'utf8'), 'external edit after preflight');
+
+  const controller = new AbortController();
+  tools.files.atomic = async (filename, content, guard) => originalAtomic(filename, content, async () => {
+    controller.abort();
+    await guard?.();
+  });
+  const revoked = await call({ path: 'revoked.txt', content: 'must not commit' }, controller.signal);
+  tools.files.atomic = originalAtomic;
+  assert.equal(revoked.isError, true);
+  await assert.rejects(readFile(path.join(f.root, 'revoked.txt'), 'utf8'), { code: 'ENOENT' });
+});
+
 test('file policy rejects traversal, denied names, junctions/symlinks, hard links and Windows aliases', async t => {
   const f = await fixture(), tools = new Tools(f.config);
   t.after(async () => { await tools.close(); await f.cleanup(); });

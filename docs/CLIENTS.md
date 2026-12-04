@@ -4,7 +4,7 @@
 
 Originally verified 2026-10-26. Client UIs and account permissions may change; this project provides no model service and requires no model API key.
 
-For day-to-day coding, prefer the current [Development Workflow](DEVELOPMENT_WORKFLOW.md): `list_devices` / `get_project_context` → `search_files` / `read_files` (plus the `lsp_*` tools for symbol navigation and diagnostics) → `edit_files` / `apply_unified_diff` (with bounded `fuzz` relocation) → `run_command` or `run_shell` with `wait_process` → `git_diff` → `git_commit_paths` → `save_project_note`. All original tools remain available.
+Use the five delegation tools in [Runtime](RUNTIME.md): `list_runners` → `delegate_run` → `inspect_runs`, then `steer_or_reply` or `resolve_approval` when needed. The [Development Workflow](DEVELOPMENT_WORKFLOW.md) describes retained administrator internals, which are absent from public MCP.
 
 ## Common Prerequisites
 
@@ -94,39 +94,13 @@ npx @modelcontextprotocol/inspector
 In the Inspector choose Streamable HTTP, enter the `/mcp` URL, and provide a Bearer Token or complete OAuth. Initialize first, list tools, then call:
 
 ```json
-{"name":"list_devices","arguments":{}}
+{"name":"list_runners","arguments":{}}
 ```
 
-After obtaining the allowed devices and projects:
+Choose the exact returned bound scope, then submit a task:
 
 ```json
-{
-  "name": "read_file",
-  "arguments": {
-    "deviceId": "actual-device-uuid",
-    "projectId": "my-app",
-    "path": "README.md"
-  }
-}
+{"name":"delegate_run","arguments":{"scope_key":"actual-device-uuid:my-app","prompt":"Inspect failing tests and propose a fix","harness":"codex","isolated_worktree":true,"dedupe_key":"task-unique-delivery-id"}}
 ```
 
-Long-job example:
-
-```json
-{
-  "name": "start_process",
-  "arguments": {
-    "deviceId": "actual-device-uuid",
-    "projectId": "my-app",
-    "executable": "/usr/bin/node",
-    "args": ["--test"],
-    "cwd": ".",
-    "timeoutMs": 3600000,
-    "idempotencyKey": "a-unique-key-generated-and-kept-for-this-launch"
-  }
-}
-```
-
-When reading output, use the returned `id` as `processId` and set the next `cursor` to the previous `nextCursor`. Another client principal cannot query that job. OAuth refresh keeps the same principal; a new independent PAT is a different principal.
-
-If a tool call times out or disconnects, read the file or Git status first to confirm the result of a write/commit; a process launch can be retried with the same `idempotencyKey` and exactly identical arguments, returning the original job within the 48-hour receipt window without launching again. Changing the key, changing arguments, or requests after expiry are outside that guarantee. You can also inspect retained job metadata in the Dashboard and read output / stop a job on the exact online instance.
+The tool returns `run_id`, `event_id` and queue status immediately. Retry identical arguments with the same `dedupe_key`; changing the key can dispatch another task. Use `inspect_runs` for progress and `steer_or_reply` for continuation. `resolve_approval` accepts `decision: approve/reject`. Dispatch and approval require `write` for that project; read-only clients discover query tools only. See [Runtime](RUNTIME.md) for full arguments.

@@ -82,19 +82,18 @@ test('consent double submission uses one same-origin completion and one encrypte
   assert.equal(f.relay.store.all('codes').length, 0);
 });
 
-test('directory-free OAuth supervisors preserve role, binding and stable principal across refreshes without sharing another consent identity', async t => {
-  const f = await consentFixture(t), request = await f.begin('tasks:self tasks:dispatch tasks:review calendar:read');
-  const body = new URLSearchParams({ request, _csrf: f.session.csrf, decision: 'allow', agentRole: 'supervisor', bindingMode: 'none' });
-  for (const scope of ['tasks:self', 'tasks:dispatch', 'tasks:review', 'calendar:read']) body.append('scopes', scope);
-  const response = await fetch(f.base + '/consent', { method: 'POST', redirect: 'manual', headers: { cookie: f.session.cookie, origin: f.base, 'content-type': 'application/x-www-form-urlencoded' }, body });
+test('project-bound OAuth clients preserve a distinct identity and narrowed grants across refreshes', async t => {
+  const f = await consentFixture(t), request = await f.begin('read write');
+  const response = await f.submit(request, { scopes: 'read', agentRole: 'supervisor', bindingMode: 'none' });
   assert.equal(response.status, 303);
   const callback = await f.callback(response.headers.get('location')!);
   const tokens = await f.relay.oauth.exchangeAuthorizationCode(f.relay.oauth.clientsStore.getClient(f.client.client_id)!, callback.searchParams.get('code')!, undefined, 'https://client.example/callback');
   const principal = f.relay.store.token(tokens.access_token)!;
-  assert.equal(principal.agentRole, 'supervisor'); assert.equal(principal.bindingMode, 'none'); assert.deepEqual(principal.devices, []);
-  const refreshed = await f.relay.oauth.exchangeRefreshToken(f.relay.oauth.clientsStore.getClient(f.client.client_id)!, tokens.refresh_token!, ['tasks:self']);
+  assert.equal(principal.bindingMode, 'bound_projects'); assert.deepEqual(principal.devices, [f.deviceId]);
+  assert.notEqual(principal.agentRole, 'supervisor', 'obsolete role fields grant no authority');
+  const refreshed = await f.relay.oauth.exchangeRefreshToken(f.relay.oauth.clientsStore.getClient(f.client.client_id)!, tokens.refresh_token!, ['read']);
   const current = f.relay.store.token(refreshed.access_token)!;
-  assert.equal(current.id, principal.id); assert.equal(current.agentRole, 'supervisor'); assert.equal(current.bindingMode, 'none'); assert.deepEqual(current.scopes, ['tasks:self']);
+  assert.equal(current.id, principal.id); assert.equal(current.bindingMode, 'bound_projects'); assert.deepEqual(current.scopes, ['read']);
   const nextRequest = await f.begin();
   const otherResponse = await f.submit(nextRequest);
   const otherCallback = await f.callback(otherResponse.headers.get('location')!);

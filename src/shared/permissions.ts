@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SCOPES, AGENT_ROLES, BINDING_MODES } from './agent.js';
+import { SCOPES, BINDING_MODES } from './agent.js';
 
 export const commandAliasesSchema = z.record(z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/), z.object({
   executable: z.string().min(1).max(4096), args: z.array(z.string().max(8192)).max(256).default([]),
@@ -35,7 +35,6 @@ export type RemotePermissions = z.infer<typeof remotePermissionsSchema>;
 export type PermissionProject = z.infer<typeof permissionProjectSchema>;
 export const grantPermissionsSchema = z.object({
   scopes: z.array(z.enum(SCOPES)).max(8),
-  agentRole: z.enum(AGENT_ROLES).optional(),
   bindingMode: z.enum(BINDING_MODES).optional(),
   displayName: z.string().trim().min(1).max(128).optional(),
   devices: z.array(z.string().uuid()).max(100),

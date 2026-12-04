@@ -2,10 +2,11 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-Every guide in `docs/` is available in two languages. The unsuffixed file (for example `DEPLOYMENT.md`) is the canonical English version; the `.zh-CN.md` file is the aligned Simplified Chinese translation. CLI commands, configuration keys and API paths are identical across languages and platforms.
+Operational guides in `docs/` are available in two languages; supplied design and execution records retain their original language. The unsuffixed file (for example `DEPLOYMENT.md`) is the canonical English version; the `.zh-CN.md` file is the aligned Simplified Chinese translation. CLI commands, configuration keys and API paths are identical across languages and platforms.
 
 ## Usage
 
+- [v2 local CLI runtime](RUNTIME.md): CLI setup, delegated tasks, scopes, timers, memory, approvals, notifications and recovery.
 - [Deployment, Pairing, and Operations](DEPLOYMENT.md): native/Compose setup, HTTPS, reverse proxies, Runner, autostart, backups.
 - [Connecting AI Clients](CLIENTS.md): OAuth/PAT, protocol and tool-call examples.
 - [Daily Remote Development Workflow](DEVELOPMENT_WORKFLOW.md): command profiles, line-range reads, multi-file edits, output tails, safe commits and session handoff.

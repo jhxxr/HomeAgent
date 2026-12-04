@@ -84,7 +84,7 @@ if (sources.has('package.json') && sources.has('package-lock.json')) {
   if (manifest.private === true) problems.push('package.json: the public npm package must not be private');
   if (manifest.publishConfig?.access !== 'public' || manifest.publishConfig?.registry !== 'https://registry.npmjs.org/') problems.push('package.json: explicitly select public npm publishing');
   if (manifest.name !== 'homeagent-server') problems.push('package.json: Server package must be named homeagent-server');
-  if (!Array.isArray(manifest.files) || !manifest.files.includes('dist/server/**/*.js') || !manifest.files.includes('dist/shared/**/*.js')) problems.push('package.json: explicit Server package file list required');
+  if (!Array.isArray(manifest.files) || !manifest.files.includes('dist/server/**/*.js') || !manifest.files.includes('dist/runtime/**/*.js') || !manifest.files.includes('dist/shared/**/*.js')) problems.push('package.json: explicit Server/runtime package file list required');
   const serverEntry = manifest.bin?.['homeagent-server'];
   if (!serverEntry || !sources.get(serverEntry)?.startsWith('#!/usr/bin/env node\n')) problems.push('package.json: missing executable entry for homeagent-server');
   if (runner.name !== 'homeagent-runner') problems.push('runner-package.json: Runner package must be named homeagent-runner');

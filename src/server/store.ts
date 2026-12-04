@@ -71,7 +71,7 @@ export class Store extends EventEmitter<{ revoked: [string]; permissionsChanged:
     const scopes = grant?.scopes ?? value.scopes;
     const principal = normalizePrincipal({
       ...value,
-      ...(grant ? { scopes: grant.scopes, devices: grant.devices, projects: null, projectGrants: grant.projectGrants, tools: grant.tools ?? undefined, machineAccess: grant.machineAccess, unrestrictedExecution: grant.unrestrictedExecution, agentRole: grant.agentRole, bindingMode: grant.bindingMode, displayName: grant.displayName } : {}),
+      ...(grant ? { scopes: grant.scopes, devices: grant.devices, projects: null, projectGrants: grant.projectGrants, tools: grant.tools ?? undefined, machineAccess: grant.machineAccess, unrestrictedExecution: grant.unrestrictedExecution, bindingMode: grant.bindingMode, displayName: grant.displayName } : {}),
       scopes: value.scopeLimit ? scopes.filter(scope => value.scopeLimit!.includes(scope)) : scopes,
       authorizationId: value.family, authorizationExpiresAt: temporary?.expiresAt,
       authorizationRevision: policy?.revision ?? 0,

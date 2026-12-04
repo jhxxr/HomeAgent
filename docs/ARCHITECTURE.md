@@ -2,15 +2,11 @@
 
 **English** · [简体中文](ARCHITECTURE.zh-CN.md)
 
-HomeAgent v0.5.1 builds on the v0.3 context/editor/output-log/patch foundation with a permission protocol, a Dashboard permission editor, controlled Git network tools, fuzzy unified diffs, persistent stateful shell sessions and lightweight LSP integration. The MCP catalogue now contains **60 tools** (59 Zod schemas in `src/shared/tools.ts` plus the separately defined `list_devices`). Device capability ceilings and client authorizations are stored separately; temporary grants expire and trigger job revocation. Execution semantics and persistence/recovery of the newer tools are covered in the [Development Workflow](DEVELOPMENT_WORKFLOW.md).
+HomeAgent v2 places a durable sleeping control plane above authenticated outbound Runners. The Server queues events and maintains timers, session pointers, approvals and outbox; local Claude/Codex/Pi CLIs execute on the Runner. Public MCP exposes five asynchronous delegation tools. See [runtime configuration and recovery](RUNTIME.md).
 
 ## Data Flow and Trust Boundaries
 
-Agent roles, task scopes and workspace bindings also govern the Server-side task
-tools. Directory-free supervisors cannot invoke Runner tools. Task/calendar scopes
-stay on the Server and are removed from protocol-v2 machine call frames for older
-Runner compatibility. The optional calendar adapter caches busy/deadline context
-and writes task reminders to a separate calendar. See [Agent dispatch](AGENT_DISPATCH.md).
+Committed events wake a serialized InboxWorker, which sends a complete `run.execute` over WSS. Schedules/webhooks start fresh sessions; replies, follow-ups and approvals retain their exact worktree and vendor pointer. Engine handoffs transfer the last summary and shared memory. SQLite runtime tables retain historical records. No task role or lease is required. Calendar synchronization is read-only.
 
 ```mermaid
 flowchart LR

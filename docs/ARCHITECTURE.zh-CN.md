@@ -2,14 +2,11 @@
 
 [English](ARCHITECTURE.md) · **简体中文**
 
-HomeAgent v0.5.1 在 v0.3 的 context/editor/output-log/patch 基础上，增加权限协议、Dashboard 权限编辑器、受控 Git 网络工具、统一 diff 模糊重定位、持久状态化 Shell 会话与轻量 LSP 集成。MCP 目录当前共 **60 个工具**（`src/shared/tools.ts` 中的 59 个 Zod schema，加上单独定义的 `list_devices`）。设备能力上限与客户端授权分层保存，临时授权可过期并触发任务收回。新增工具的执行语义和持久化恢复详见 [日常开发工作流](DEVELOPMENT_WORKFLOW.zh-CN.md)。
+HomeAgent v2 在出站 WSS Runner 之上提供持久休眠控制面：Server 调度事件并维护定时器、会话指针、审批和 Outbox；本地 Claude/Codex/Pi CLI 在 Runner 上执行。公共 MCP 提供五个异步委托工具，详见[配置与恢复](RUNTIME.zh-CN.md)。
 
 ## 数据流与信任边界
 
-Server 端任务工具还受 Agent 角色、任务 scope 与目录绑定控制。无目录主管不能调用
-Runner 工具。任务／日历 scope 留在 Server，转发协议 v2 机器调用时会移除，以兼容旧版
-Runner。可选日历适配器缓存忙闲与 DDL，并将任务提醒回写独立副日历，详见
-[Agent 调度](AGENT_DISPATCH.zh-CN.md)。
+事件落盘后唤醒串行 InboxWorker，经 WSS 下发完整 `run.execute`。计划／Webhook 新建会话，回复／follow-up／审批续接原工作树和原生会话指针；跨引擎通过摘要与共享记忆接力。SQLite 保留历史记录，不再需要工单角色或租约。日历同步只读。
 
 ```mermaid
 flowchart LR

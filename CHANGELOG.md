@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0 — Event-driven sleeping runtime (source branch)
+
+- Drive local Claude Code and Codex through supervised JSON/RPC pipes; add read-only Pi maintenance, native session resume and cross-engine worktree handoffs.
+- Add automatic isolated worktrees, authenticated local MCP bridges, 45-second hot approvals, four-hour cold resumes and one-shot command digests.
+- Restrict public MCP to five delegation tools, preserve per-scope hourly run budgets and synchronize bounded project memory.
+
+- Replace task claims, leases, multi-role dispatch and the Kanban interface with a durable scope-serialized event inbox, sessions, timers, deferred approvals and acknowledged outbox delivery. Existing records remain historical data.
+- Add Anthropic/OpenAI-compatible inference and a restricted outbound Runner Claude CLI bridge; background commands retain current device permissions and exact approval snapshots.
+- Add bounded filesystem memory, archive-before-compaction, memory-only nightly consolidation, SHA-256 probes and strict token/turn/follow-up limits.
+- Add the three-column runtime console, signed webhook ingress, MCP event submission, opt-in encrypted WebPush/PWA, WeCom and Telegram delivery.
+- Preserve outbound WSS, process-tree isolation, safe file editing, manual MCP access, pairing, OAuth/PAT and Remote Assist. This source change does not publish or deploy packages.
+
 ## 0.5.1 — Complete dashboard device and client overview
 
 - Show every paired device and every authorized client on the home dashboard,
@@ -26,7 +38,7 @@
 - Extend the Web board to five columns with Agent perspectives, directory-aware
   assignment, risk/deadline badges and selected 30-minute unblock permissions.
 - Add optional Google/CalDAV busy/deadline caches and isolated task-calendar writeback,
-  disabled by default, with no new dependencies. See [Agent dispatch](docs/AGENT_DISPATCH.md).
+  disabled by default, with no new dependencies. See [Agent dispatch](docs/RUNTIME.md).
 - Cover cloud credentials, role/scope enforcement, compatibility aliases, review gates,
   OAuth rotation, calendar failures and a real protocol-v2 Runner dispatch workflow.
 

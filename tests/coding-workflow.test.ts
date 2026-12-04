@@ -19,7 +19,7 @@ const payload = (result: ToolResult) => {
   return JSON.parse(result.content[0]!.text);
 };
 
-test('2026 MCP coding workflow: diagnose failing Node tests, batch read, patch, retest, isolated commit, then resume after relay restart', async t => {
+test('administrator-internal WSS coding workflow: diagnose failing Node tests, batch read, patch, retest, isolated commit, then resume after relay restart', async t => {
   const f = await fixture(), port = await freePort(), base = `http://127.0.0.1:${port}`;
   const git = (...args: string[]) => exec('git', ['-C', f.root, ...args]);
   await writeFile(path.join(f.root, 'calc.cjs'), 'module.exports = (a, b) => a - b;\n');
@@ -47,12 +47,19 @@ test('2026 MCP coding workflow: diagnose failing Node tests, batch read, patch, 
     const client = new Client({ name: 'coding-workflow', version: '1' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
     clients.push(client);
     await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['delegate_run', 'inspect_runs', 'list_runners', 'resolve_approval', 'steer_or_reply']);
     return client;
   };
   await waitFor(() => relay.hub.devices().some(device => device.online && device.permissionAppliedRevision === 0));
   assert.deepEqual((relay.hub.devices()[0]!.projects[0] as unknown as { commandAliasNames: string[] }).commandAliasNames, ['tests']);
   let client = await connect(), calls = 0;
-  const call = async (name: string, args: object = {}) => { calls++; return payload(await client.callTool({ name, arguments: { deviceId, projectId: 'workspace', ...args } }) as ToolResult); };
+  const invoke = (name: string, args: object = {}) => {
+    calls++;
+    const principal = relay.store.token(token)!;
+    return relay.hub.invoke(principal, name, { deviceId, projectId: 'workspace', ...args }, undefined,
+      { family: principal.family, tokenHash: principal.tokenHash });
+  };
+  const call = async (name: string, args: object = {}) => payload(await invoke(name, args));
   const context = await call('get_project_context');
   assert.equal(context.aliases[0].name, 'tests'); assert.ok(context.instructions[0].text.includes('Run the project test'));
   const failed = await call('run_command', { executable: 'tests', waitMs: 10000, idempotencyKey: 'baseline-test' });
@@ -64,7 +71,7 @@ test('2026 MCP coding workflow: diagnose failing Node tests, batch read, patch, 
   await call('apply_unified_diff', { diff, expectedSha256: { 'calc.cjs': read.files[0].sha256, 'README.md': null } });
   const passed = await call('run_command', { executable: 'tests', waitMs: 10000, idempotencyKey: 'fixed-test' });
   assert.equal(passed.state, 'exited'); assert.equal(passed.exitCode, 0);
-  const review = await client.callTool({ name: 'git_diff', arguments: { deviceId, projectId: 'workspace' } }) as ToolResult; calls++;
+  const review = await invoke('git_diff');
   assert.ok(review.content[0]!.text.includes('a + b'));
   const commit = await call('git_commit_paths', { files: [{ path: 'calc.cjs', expectedSha256: sha256('module.exports = (a, b) => a + b;\n') }, { path: 'README.md', expectedSha256: sha256('Addition is verified by the project test.\n') }], expectedHead: context.git.head, message: 'Fix addition and document test coverage' });
   assert.ok(commit.commit); assert.equal((await git('diff', '--cached', '--name-only')).stdout.trim(), 'user.txt');

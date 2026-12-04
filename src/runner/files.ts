@@ -32,7 +32,12 @@ export class Files {
   }
   async read(project: ProjectConfig, args: { path: string; offset: number; length: number; expectedRevision?: string }) {
     const filename = await this.policy.resolve(project, args.path);
-    const handle = await open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    let handle: FileHandle;
+    try { handle = await open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new AppError('not_found', 'File does not exist');
+      throw error;
+    }
     try {
       const stat = await handle.stat();
       if (!stat.isFile() || stat.nlink > 1) throw new AppError('not_file', 'Expected a regular file');
@@ -47,7 +52,7 @@ export class Files {
       return { text: bytes.toString('utf8'), offset: args.offset, nextOffset: args.offset + bytesRead, size: stat.size, eof: args.offset + bytesRead >= stat.size, revision, sha256: digest };
     } finally { await handle.close(); }
   }
-  async atomic(filename: string, content: Buffer, guard?: () => void) {
+  async atomic(filename: string, content: Buffer, guard?: () => void | Promise<void>) {
     const temporary = path.join(path.dirname(filename), `.ha-${randomUUID()}.tmp`);
     let mode = 0o600;
     try { mode = (await lstat(filename)).mode & 0o777; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
@@ -55,7 +60,7 @@ export class Files {
       const handle = await open(temporary, 'wx', mode);
       try { await handle.writeFile(content); await handle.sync(); }
       finally { await handle.close(); }
-      guard?.();
+      await guard?.();
       await rename(temporary, filename);
     }
     finally { await unlink(temporary).catch(() => {}); }
@@ -101,17 +106,25 @@ export class Files {
     }
     return { files: results, bytesReturned: args.maxBytes - remaining, budgetBytes: args.maxBytes };
   }
-  async write(project: ProjectConfig, args: { path: string; content: string; append: boolean; expectedSha256?: string }) {
+  async write(project: ProjectConfig, args: { path: string; content: string; append: boolean; expectedSha256?: string | null }) {
     const filename = await this.policy.resolve(project, args.path, true);
     let prior = Buffer.alloc(0);
-    if (args.append || args.expectedSha256) {
+    let exists = false;
+    if (args.append || args.expectedSha256 !== undefined) {
       try { prior = await this.readSafe(filename); }
-      catch (error) { if (!args.expectedSha256 && (error as NodeJS.ErrnoException).code === 'ENOENT') {} else throw error; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT' && args.expectedSha256 !== undefined && args.expectedSha256 === null) {} else if ((error as NodeJS.ErrnoException).code === 'ENOENT' && args.expectedSha256 === undefined && args.append) {} else throw error; }
     }
-    if (args.expectedSha256 && sha256(prior) !== args.expectedSha256) throw new AppError('conflict', 'File changed since it was read');
+    try { await lstat(filename); exists = true; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    if (args.expectedSha256 === null && exists || typeof args.expectedSha256 === 'string' && (!exists || sha256(prior) !== args.expectedSha256)) throw new AppError('conflict', 'File changed since it was read');
     const next = args.append ? Buffer.concat([prior, Buffer.from(args.content)]) : Buffer.from(args.content);
     if (next.length > MAX_FILE) throw new AppError('file_limit', 'Result exceeds 1 MiB; split the file');
-    await this.atomic(filename, next, () => this.policy.check(project));
+    await this.atomic(filename, next, async () => {
+      this.policy.check(project);
+      if (args.expectedSha256 !== undefined) {
+        const current = await this.snapshot(project, args.path, true);
+        if (current.sha256 !== args.expectedSha256) throw new AppError('conflict', 'File changed after approval preflight');
+      }
+    });
     return { written: next.length, sha256: sha256(next) };
   }
   async edit(project: ProjectConfig, args: { path: string; oldText: string; newText: string; expectedSha256?: string }) {
@@ -123,7 +136,13 @@ export class Files {
     if (index < 0 || text.indexOf(args.oldText, index + 1) >= 0) throw new AppError('not_unique', 'oldText must match exactly once');
     const next = Buffer.from(text.slice(0, index) + args.newText + text.slice(index + args.oldText.length));
     if (next.length > MAX_FILE) throw new AppError('file_limit', 'Result exceeds file limit');
-    await this.atomic(filename, next, () => this.policy.check(project));
+    await this.atomic(filename, next, async () => {
+      this.policy.check(project);
+      if (args.expectedSha256) {
+        const current = await this.snapshot(project, args.path, true);
+        if (current.sha256 !== args.expectedSha256) throw new AppError('conflict', 'File changed after approval preflight');
+      }
+    });
     return { written: next.length, sha256: sha256(next) };
   }
   async list(project: ProjectConfig, args: { path: string; limit: number; offset?: number }) {

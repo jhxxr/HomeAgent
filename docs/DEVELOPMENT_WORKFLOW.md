@@ -1,8 +1,10 @@
 # Daily Remote Development Workflow
 
+This is a reference for retained administrator and Runner internals. Public v2 MCP uses the [five delegation tools](RUNTIME.md); the low-level calls below are unavailable through `/mcp`.
+
 **English** · [简体中文](DEVELOPMENT_WORKFLOW.zh-CN.md)
 
-This workflow serves a single AI / single-operator cycle of "take over → search → edit → verify → review and commit → recover after disconnect". The v0.3 release added practical tools on top of the v0.2 permission, pairing and job protocol; v0.4.17 later added fuzzy unified diffs, persistent stateful shell sessions and lightweight LSP tools. Clients keep connecting to the same `/mcp`; upgrade Server and Runner together and refresh the client tool list.
+This workflow serves a single AI / single-operator cycle of "take over → search → edit → verify → review and commit → recover after disconnect". The v0.3 release added practical tools on top of the v0.2 permission, pairing and job protocol; v0.4.17 later added fuzzy unified diffs, persistent stateful shell sessions and lightweight LSP tools. These operations now use administrator/internal access. For public delegation, upgrade Server and Runner together and refresh the five-tool client catalog.
 
 ## Recommended Tool Flow
 
@@ -117,7 +119,7 @@ This does not prove every line of a file was written by the current AI; review t
 
 `git_switch_branch` creates/switches local branches only when both worktree and staging area are clean; it never force-overwrites or pushes. `git_branches` returns the exact HEAD, current branch, up to 100 local branches and status.
 
-An existing linked worktree can explicitly set the project's `gitCommonDir` to the canonical `.git` directory of its owning repository. The Runner validates that gitdir is under its `worktrees` subdirectory and that `commondir` and the bidirectional backlink agree; by default a `.git` file pointing to unauthorized Git metadata is still refused. The fully automatic flow of creating a worktree, registering a derived project and granting client permissions is not implemented; the operator registers it manually.
+An existing linked worktree can explicitly set the project's `gitCommonDir` to the canonical `.git` directory of its owning repository. The Runner validates that gitdir is under its `worktrees` subdirectory and that `commondir` and the bidirectional backlink agree; by default a `.git` file pointing to unauthorized Git metadata is still refused. This describes explicit registration for internal tools. The v2 local CLI runtime creates session worktrees automatically without registering derived paths as new client project grants.
 
 `git_diff` filters directory arguments per file against local exclusion rules; `git_add` was tightened to explicit files so excluded files inside a directory are not staged implicitly. Git log/status remain metadata within the authorized project repository.
 
@@ -125,4 +127,4 @@ An existing linked worktree can explicitly set the project's `gitCommonDir` to t
 
 Automated tests include genuinely running Node tests and Python unittest, plus a full chain with the official MCP 2026 Client: failing test → batch read → multi-file diff → re-test passing → review → commit only selected files → save handoff → recover after Server restart. This chain is a reproducible SDK scenario test; **it does not claim a real AI client was signed in or prove a model's autonomous completion rate**. Later v0.4.17 additions (fuzzy diffs, persistent stateful shell sessions and lightweight LSP tools) extend the toolchain beyond that original scenario.
 
-Still not implemented: interactive PTY, a detached supervisor that keeps running across a Runner restart, port preview and browser acceptance, an artifact channel, automatic worktree registration and a full Workflow Session. Persistent stateful shell sessions added in v0.4.17 are bounded, supervised sessions — **not** an interactive PTY or a detached supervisor. The existing profiles/aliases provide a stable entry point for common non-interactive toolchains. Real AI client acceptance still requires choosing a client and a modifiable real project; no model keys need to be provided to the repository.
+Still not implemented: interactive PTY, a detached supervisor that keeps running across a Runner restart, port preview and browser acceptance, an artifact channel, and automatic derived-project registration/full Workflow Sessions for the internal manual tools. Persistent stateful shell sessions added in v0.4.17 are bounded, supervised sessions — **not** an interactive PTY or a detached supervisor. The existing profiles/aliases provide a stable entry point for common non-interactive toolchains. Real AI client acceptance still requires choosing a client and a modifiable real project; no model keys need to be provided to the repository.

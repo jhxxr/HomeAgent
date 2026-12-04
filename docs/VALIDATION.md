@@ -2,11 +2,23 @@
 
 **English** · [简体中文](VALIDATION.zh-CN.md)
 
-This file is a chronological verification record. Historical per-version counts, dates, environments and conclusions are preserved as written; the current release is v0.5.1.
+This file is a chronological verification record. Historical per-version counts, dates, environments and conclusions are preserved as written. The v2.0.0 development branch is not a published release.
+
+The continuing December 4, 2026 verification is recorded in the [current acceptance record](ALWAYS_ON_V2_ACCEPTANCE_2026-12-04.md). Actual account, phone and platform checks follow the [external acceptance checklist](ALWAYS_ON_V2_EXTERNAL_ACCEPTANCE.md); earlier 456-test counts below remain historical.
 
 Date: 2026-10-27. Tests use temporary directories, temporary credentials and the project's own MCP SDK client, never real project keys.
 
 This file keeps the verification facts of local, temporary Linux environments and public CI, marked by version and execution scope. Git history was tidied for public release; historical records use version identifiers and do not reference old private commit IDs. The released source is defined by the corresponding Git tag and archive manifest.
+
+## v2.0.0 Local CLI Orchestration (Development Branch)
+
+2026-12-04, local Windows Node 24.14.1: `npm run verify` passed type checking, a clean build, **456/456 tests**, and the release inventory/credential/Markdown-link checks. No tests failed or were skipped.
+
+Coverage includes three-engine JSON/RPC mock processes, safe Windows shim resolution, process-tree cleanup, real temporary Git worktrees, local MCP/IPC context binding, outbound WSS execution, vendor session pointers, engine handoffs, hot/cold approval recovery, exact one-shot digests, protected patch paths, hourly budgets, shared-memory bounds, five-tool MCP grants, dashboard models and notification ACK/deduplication. Phone transports use simulated responses; no real messages or paid model requests were sent.
+
+`npm run release:npm` generated local Server and Runner 2.0.0 archives. `npm run test:package` installed both into isolated prefixes and verified their CLI shims, new runtime/adapter modules, live Server, Dashboard assets, pairing, remembered configuration and Runner project application. Dependency notices match all 112 locked production packages. No publish, deployment or Git commit was performed.
+
+Pi is read-only because its RPC interface does not provide a reliable per-write approval gate. Real authenticated CLI sessions, phone delivery, Linux/macOS machines, Docker builds, browser rendering and public CI were not exercised in this round. See the [execution record](ALWAYS_ON_V2_EXECUTION.md) and [runtime guide](RUNTIME.md).
 
 ## Early Dual-Package Verification (Unpublished at the Time)
 

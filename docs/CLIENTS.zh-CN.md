@@ -4,7 +4,7 @@
 
 原核对日期：2026-10-26。客户端界面和账户权限可能变化；本项目不提供模型服务，也不要求模型 API Key。
 
-日常编码优先采用当前 [开发工作流](DEVELOPMENT_WORKFLOW.zh-CN.md)：`list_devices` / `get_project_context` → `search_files` / `read_files`（需要符号跳转或诊断时配合 `lsp_*` 工具）→ `edit_files` / `apply_unified_diff`（支持有界 `fuzz` 重定位）→ `run_command` 或 `run_shell` 配合 `wait_process` → `git_diff` → `git_commit_paths` → `save_project_note`。原有工具继续可用。
+公共 MCP 使用[运行时指南](RUNTIME.zh-CN.md)中的五个委托工具：`list_runners` → `delegate_run` → `inspect_runs`，再按需 `steer_or_reply` 或 `resolve_approval`。[开发工作流](DEVELOPMENT_WORKFLOW.zh-CN.md)描述保留的管理员内部工具，不属于公共 MCP。
 
 ## 共同前提
 
@@ -94,39 +94,13 @@ npx @modelcontextprotocol/inspector
 在 Inspector 选择 Streamable HTTP，填写 `/mcp` URL，提供 Bearer Token 或完成 OAuth。先初始化、列出工具，再调用：
 
 ```json
-{"name":"list_devices","arguments":{}}
+{"name":"list_runners","arguments":{}}
 ```
 
-取得允许的设备和项目后：
+从返回的绑定选择准确 Scope，再提交任务：
 
 ```json
-{
-  "name": "read_file",
-  "arguments": {
-    "deviceId": "实际设备 UUID",
-    "projectId": "my-app",
-    "path": "README.md"
-  }
-}
+{"name":"delegate_run","arguments":{"scope_key":"actual-device-uuid:my-app","prompt":"检查测试失败并提出修复","harness":"codex","isolated_worktree":true,"dedupe_key":"task-unique-delivery-id"}}
 ```
 
-长任务示例：
-
-```json
-{
-  "name": "start_process",
-  "arguments": {
-    "deviceId": "实际设备 UUID",
-    "projectId": "my-app",
-    "executable": "/usr/bin/node",
-    "args": ["--test"],
-    "cwd": ".",
-    "timeoutMs": 3600000,
-    "idempotencyKey": "为本次启动生成并保留的唯一键"
-  }
-}
-```
-
-读取输出时使用返回的 `id` 作为 `processId`，把下一次 `cursor` 设为前次 `nextCursor`。不能向另一个客户端主体查询该任务。OAuth 刷新仍使用同一主体，新的独立 PAT 则是另一个主体。
-
-如果工具调用超时或断线，写入/提交先读取文件或 Git 状态确认；进程启动可用相同 `idempotencyKey` 和完全相同参数重试，在 48 小时收据窗口内返回原任务而不再次启动。换 key、改参数、过期后的请求不在这个保证内。也可以在 Dashboard 查看保留的任务元数据并对在线的准确实例读取输出/停止。
+工具立即返回 `run_id`、`event_id` 和队列状态。相同参数可用同一 `dedupe_key` 重试；不要更换键重复派单。使用 `inspect_runs` 查看运行，使用 `steer_or_reply` 继续会话。审批通过 `resolve_approval`，其 `decision` 为 `approve` 或 `reject`。派单与审批需要此项目的 `write`；只读凭据只发现查询工具。详细参数见[运行时指南](RUNTIME.zh-CN.md)。

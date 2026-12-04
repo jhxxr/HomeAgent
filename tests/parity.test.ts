@@ -158,7 +158,9 @@ test('Dashboard observes and controls exact Runner jobs without persisting outpu
   assert.equal(state.sessions.length, 2); assert.ok(!('csrf' in otherSession));
   const revoked = await fetch(base + `/api/sessions/${otherSession.id}/revoke`, { method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json', 'x-csrf-token': state.csrf }, body: '{}' });
   assert.equal(revoked.status, 200); assert.equal((await fetch(base + '/api/state', { headers: { cookie: otherCookie }, redirect: 'manual' })).status, 401);
-  const started = data(await client.callTool({ name: 'start_process', arguments: { deviceId, projectId: 'workspace', executable: process.execPath, args: ['-e', 'console.log("sensitive-job-output");setInterval(()=>{},1000)'], idempotencyKey: 'dashboard-job-test' } }) as ToolResult);
+  const principal = relay.store.token(token)!;
+  const started = data(await relay.hub.invoke(principal, 'start_process', { deviceId, projectId: 'workspace', executable: process.execPath, args: ['-e', 'console.log("sensitive-job-output");setInterval(()=>{},1000)'], idempotencyKey: 'dashboard-job-test' }, undefined,
+    { family: principal.family, tokenHash: principal.tokenHash }));
   await waitFor(() => relay.hub.jobs().find(job => job.id === started.id && job.outputBytes > 0 && job.available));
   state = await (await fetch(base + '/api/state', { headers: { cookie } })).json() as any;
   assert.ok(state.jobs.some((job: { id: string }) => job.id === started.id));

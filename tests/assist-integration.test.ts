@@ -39,15 +39,23 @@ test('one-time Assist invitation, local activation, unchanged MCP token and admi
   const claims = await Promise.all([claim(), claim()]); assert.deepEqual(claims.map(value => value.status).sort(), [201, 410]);
   const claimed = await claims.find(value => value.status === 201)!.json() as any;
   await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { Authorization: `Bearer ${raw}` } } }));
-  assert.deepEqual(data(await client.callTool({ name: 'list_devices', arguments: {} }) as ToolResult), []);
+  assert.deepEqual((await client.listTools()).tools, [], 'An Assist-only credential has no ordinary project grant for autonomous delegation');
+  assert.equal((await client.callTool({ name: 'read_file', arguments: { deviceId: claimed.descriptor.deviceId, projectId: 'assist', path: 'hello.txt' } })).isError, true,
+    'MCP no longer exposes Runner file operations');
   f.config.server = base;
   const consent = new AssistConsent(approval); consent.bind(claimed.descriptor);
   const runnerLogs: string[] = [];
   agent = new Agent(f.config, { server: base, deviceId: claimed.descriptor.deviceId, token: claimed.token }, message => runnerLogs.push(message), () => {}, consent); agent.start();
   await waitFor(() => server.hub.assist.get(claimed.descriptor.sessionId)?.state === 'active');
-  const discovered = data(await client.callTool({ name: 'list_devices', arguments: {} }) as ToolResult);
+  const operator = server.store.token(raw)!;
+  const discovered = server.hub.devices(operator);
   assert.equal(discovered[0].id, claimed.descriptor.deviceId);
-  const call = (name: string, args: object = {}) => client.callTool({ name, arguments: { deviceId: claimed.descriptor.deviceId, projectId: 'assist', ...args } }) as Promise<ToolResult>;
+  // Exercise the existing narrowly-scoped Runner enforcement internally; these tools are not part of public MCP.
+  const call = (name: string, args: object = {}) => {
+    const principal = server.store.token(raw)!;
+    return server.hub.invoke(principal, name, { deviceId: claimed.descriptor.deviceId, projectId: 'assist', ...args }, undefined,
+      { family: principal.family, tokenHash: principal.tokenHash });
+  };
   await writeFile(path.join(f.root, 'hello.txt'), 'hello');
   assert.equal(data(await call('read_file', { path: 'hello.txt' })).text, 'hello');
   assert.equal((await call('write_file', { path: 'new.txt', content: 'from assist' })).isError, undefined);
@@ -67,7 +75,7 @@ test('one-time Assist invitation, local activation, unchanged MCP token and admi
   t.mock.method(agent.tools.processes, 'stopAllAndWait', async () => { throw new Error('Injected task termination failure'); });
   await agent.stopAssist('local_stop');
   await waitFor(() => server.hub.assist.get(claimed.descriptor.sessionId)?.cleanup === 'failed');
-  assert.equal((await call('read_file', { path: 'hello.txt' })).isError, true, 'cleanup failure must not reopen access');
+  await assert.rejects(call('read_file', { path: 'hello.txt' }), /assist|session|authorized/i, 'cleanup failure must not reopen access');
   agent.tools.processes.stopAllAndWait = stopTasks;
   await agent.stopAssist('local_stop_retry');
   try { await waitFor(() => server.hub.assist.get(claimed.descriptor.sessionId)?.cleanup === 'confirmed'); }
@@ -75,7 +83,7 @@ test('one-time Assist invitation, local activation, unchanged MCP token and admi
   assert.equal(agent.tools.processes.snapshot().find(item => item.id === job.id)?.state, 'stopped');
   await waitFor(() => server.hub.jobMirror.get(claimed.descriptor.deviceId, job.id)?.state === 'stopped');
   assert.equal(server.hub.jobs().find(item => item.id === job.id)?.observation, 'retained');
-  assert.equal((await call('read_file', { path: 'hello.txt' })).isError, true);
+  await assert.rejects(call('read_file', { path: 'hello.txt' }), /assist|session|authorized/i);
   assert.equal((await api(`/api/devices/${claimed.descriptor.deviceId}/resume`, {})).status, 404);
 });
 test('local deadline stops an admitted process without a server expiration update', async t => {
