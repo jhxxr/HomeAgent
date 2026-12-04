@@ -38,7 +38,7 @@
 
 Lightweight **Runners** connect outbound over authenticated WebSockets (`WSS`) to your self-hosted **HomeAgent Server** and launch locally signed-in Claude Code, Codex, or Pi CLI tools to perform permitted work—without opening inbound firewall ports on developer machines. In local CLI mode, HomeAgent needs no Server model API key: full conversations stay with the CLI, while the control plane retains session pointers, progress summaries, and diff statistics.
 
-> **v2 source branch:** the Server owns background wakeups; task claims, leases and Kanban are removed. [Configure and run v2 from this checkout](docs/RUNTIME.md). This change has not published npm packages; release installation instructions below refer to published packages.
+> **v2:** the Server owns background wakeups; task claims, leases and Kanban are removed. [Configure and run v2](docs/RUNTIME.md). v2.0.0 is published as the source archive and the `homeagent-server`/`homeagent-runner` npm packages.
 
 ## Key Features
 
@@ -62,7 +62,7 @@ flowchart TB
 
 - **Protocol Compatibility**: Built on the official MCP SDK v2 (`Streamable HTTP` at `/mcp`), supporting both `2026-07-28` discovery/envelopes and `2025` legacy protocol clients.
 - **Authentication**: Supports Web Dashboard sign-in via admin password or [XAuth](https://github.com/jhxxr/XAuth) OIDC (binding the first XAuth account as the sole administrator), plus OAuth 2.1 authorization-code flow with `S256` PKCE, scoped Personal Access Tokens (`Bearer`), and one-time browser or pairing-code device enrollment.
-- **Branch Scope**: **v2.0.0** supports a single administrator, exact workspace scopes, local CLI execution, automatic isolated worktrees, session resume, persistent approval recovery and multiple devices/projects. CLI output uses JSON/RPC pipes; see [runtime configuration and validation limits](docs/RUNTIME.md).
+- **Release Scope**: **v2.0.0** supports a single administrator, exact workspace scopes, local CLI execution, automatic isolated worktrees, session resume, persistent approval recovery and multiple devices/projects. CLI output uses JSON/RPC pipes; see [runtime configuration and validation limits](docs/RUNTIME.md).
 
 ## Interface Preview
 
@@ -118,7 +118,7 @@ Follow this sequence: **1. Deploy the Server → 2. Pair a Runner → 3. Connect
 Requires Docker Engine, Docker Compose v2, and Git. Point your domain's DNS record to the server and open inbound TCP ports `80` and `443`. Replace `mcp.example.com` below with your own domain:
 
 ```sh
-git clone --branch v0.5.1 --depth 1 https://github.com/jhxxr/HomeAgent.git
+git clone --branch v2.0.0 --depth 1 https://github.com/jhxxr/HomeAgent.git
 cd HomeAgent
 
 # Generate random ADMIN_PASSWORD and SESSION_SECRET in .env without installing Node.js on the host
@@ -191,7 +191,7 @@ homeagent
 
 - **OAuth 2.1**: Point your MCP client to `https://mcp.example.com/mcp` and approve the requested device, project, and scope permissions in your browser.
 - **Personal Access Token (`Bearer`)**: Issue a scoped token (`read`, `write`, `execute`, `git`) in the Dashboard and configure your client with `Authorization: Bearer <token>`.
-- **Version Alignment**: Prefer `homeagent-server` and `homeagent-runner` on the same version (`v2.0.0` in this source branch). Local CLI orchestration requires the matching Runner with the negotiated `local_harness_v2` capability; older Runners cannot execute these runs. Check versions anytime with `homeagent-server --version`, `homeagent --version`, or in the Dashboard header.
+- **Version Alignment**: Prefer `homeagent-server` and `homeagent-runner` on the same version (`v2.0.0`). Local CLI orchestration requires the matching Runner with the negotiated `local_harness_v2` capability; older Runners cannot execute these runs. Check versions anytime with `homeagent-server --version`, `homeagent --version`, or in the Dashboard header.
 - **Client Guides**: See [Connecting AI Clients](docs/CLIENTS.md) for step-by-step instructions across Claude, ChatGPT, Cursor, and the MCP SDK.
 
 ## AI Prompting Guide

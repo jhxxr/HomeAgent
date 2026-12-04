@@ -42,7 +42,7 @@
 - [x] npm 双包与安装后冒烟检查：Server/Runner 2.0.0 安装、CLI 垫片、真实 Server、页面资源、配对与项目配置应用均通过。
 - [x] `npm run notices:check` 与最终 `npm run release:check` 通过；`git diff --check` 无错误。
 
-验证日期为 2026-12-04，本地环境为 Windows、Node 24.14.1。生成的本地安装包为 `release/homeagent-server-2.0.0.tgz` 与 `release/homeagent-runner-2.0.0.tgz`；未执行 npm publish、部署或 Git 提交。
+验证日期为 2026-12-04，本地环境为 Windows、Node 24.14.1。生成的本地安装包为 `release/homeagent-server-2.0.0.tgz` 与 `release/homeagent-runner-2.0.0.tgz`；本轮未执行 npm publish、部署或 Git 提交，随后这些成果已合入 `main` 并以 `v2.0.0` 标签发布。
 
 ## 集成结果与验收边界
 
@@ -55,4 +55,4 @@
 - Pi RPC 当前不能可靠门控写操作，因此只读运行，并禁用写入、命令、MCP 扩展；修改任务及桥接调度使用 Claude/Codex。
 - `MEMORY.md` 面板修改暂存至下一轮运行同步，其他面板文件为 Server 笔记。夜间只读运行提交有界索引建议，由 Runner 应用并回传镜像。
 - 自动验收覆盖真实临时 Git 仓库、本地 IPC、模拟 CLI 子进程和真实出站 WSS；真实账号 CLI、Linux/macOS 实机及手机渠道仍需外部验收。
-- 全部改动保留在施工分支，未提交、未发布、未部署；工作区原有未提交成果保留。
+- 本轮结束时全部改动保留在施工分支，未提交、未发布、未部署；工作区原有未提交成果保留。随后这些改动已合入 `main`，并以 `v2.0.0` 标签发布。

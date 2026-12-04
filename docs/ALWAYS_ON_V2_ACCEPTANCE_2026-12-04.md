@@ -75,6 +75,6 @@
 - 本机 Claude / Codex / Pi 三种协议握手通过，`modelPromptsSent: 0`。
 - 112 个锁定生产依赖的许可证声明一致；发布清单、凭据模式和本地 Markdown 链接检查通过；`git diff --check` 无错误。
 - 本轮两份 Server / Runner 2.0.0 npm 包重新生成，隔离安装、CLI shim、实际 Server、Dashboard 资源、配对、配置记忆和 Runner 项目应用冒烟均通过。
-- 最终全量回归：执行中，完成后回填总数与结果。
+- 最终全量回归：591/591 通过，0 失败、0 跳过；`npm audit --omit=dev --audit-level=high` 为 0 漏洞。
 
 真实账号续聊、手机投递及 Linux/macOS 实机仍未执行；可直接依照[外部验收操作单](ALWAYS_ON_V2_EXTERNAL_ACCEPTANCE.md)继续。全部成果保留在当前工作区，未提交、发布或部署。

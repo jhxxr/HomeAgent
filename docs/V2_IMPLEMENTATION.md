@@ -44,7 +44,7 @@ Run strict TypeScript, focused tests for persistence, serialization, exact appro
 
 ## Integration decisions
 
-- The source branch is `v2-always-on`, with version 2.0.0. No package publishing or deployment is performed.
+- This release is tagged `v2.0.0` on `main` and ships the source archive plus the two npm packages; no production deployment is included.
 - Persistent tables use a `runtime_` prefix alongside legacy records. Scope rows anchor the directory hash and device permission revision; administrators must reconfirm after either changes.
 - Seven parallel tasks covered the five implementation areas, encrypted PWA delivery and an independent integration review. The parent integrated their changes and added real outbound WSS tests.
 - Webhook HMAC v1 covers the timestamp, canonical scope key, delivery ID and raw body. Sign `"v1\n" + timestamp + "\n" + scopeKey + "\n" + deliveryId + "\n" + rawBody` so a captured request cannot be retargeted.

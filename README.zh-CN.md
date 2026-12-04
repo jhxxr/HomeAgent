@@ -38,7 +38,7 @@
 
 被控端的 **Runner** 通过认证的 WebSocket（`WSS`）主动连出，在本地使用已登录的官方 CLI 执行获准操作，无需在开发机开放入站端口。本地模式不需要 Server 模型 Key，完整会话留在各 CLI，控制面保存指针和摘要。
 
-> **v2 源码分支**：后台控制权已收归 Server，移除了工单认领、续租和拖拽看板。[从当前源码启动并配置 v2](docs/RUNTIME.zh-CN.md)。本次修改未发布 npm 包；下方发布版安装流程针对已发布包。
+> **v2**：后台控制权已收归 Server，移除了工单认领、续租和拖拽看板。[启动并配置 v2](docs/RUNTIME.zh-CN.md)。v2.0.0 已以源码归档和 `homeagent-server`／`homeagent-runner` npm 包发布。
 
 ## 核心特性
 
@@ -62,7 +62,7 @@ flowchart TB
 
 - **协议兼容**：基于 MCP 官方 SDK v2 实现 Streamable HTTP（`/mcp`），同时支持 `2026-07-28` 发现与信封规范及 `2025` 协议兼容。
 - **认证体系**：控制台支持管理员密码与 [XAuth](https://github.com/jhxxr/XAuth) OIDC 登录（首个登录的 XAuth 账号自动绑定为唯一管理员）；客户端支持带 `S256` PKCE 的 OAuth 2.1 授权码流程、按范围受限的 Bearer 令牌（PAT），以及浏览器/配对码一次性设备绑定。
-- **分支边界**：**v2.0.0** 支持单管理员、精确工作区绑定、本地 CLI、自动隔离工作树、会话续接、持久审批恢复、多设备与多项目。CLI 使用 JSON/RPC 管道，详见[配置与验证范围](docs/RUNTIME.zh-CN.md)。
+- **发布范围**：**v2.0.0** 支持单管理员、精确工作区绑定、本地 CLI、自动隔离工作树、会话续接、持久审批恢复、多设备与多项目。CLI 使用 JSON/RPC 管道，详见[配置与验证范围](docs/RUNTIME.zh-CN.md)。
 
 ## 界面预览
 
@@ -118,7 +118,7 @@ Server 与 Runner 拆分为两个独立的 npm 包，分别安装在中继服务
 准备 Docker Engine、Docker Compose v2 和 Git，将域名解析到服务器并放行 TCP `80` / `443` 端口。将下方示例中的 `mcp.example.com` 替换为你的域名：
 
 ```sh
-git clone --branch v0.5.1 --depth 1 https://github.com/jhxxr/HomeAgent.git
+git clone --branch v2.0.0 --depth 1 https://github.com/jhxxr/HomeAgent.git
 cd HomeAgent
 
 # 使用容器生成随机密码和会话密钥，无需在宿主机安装 Node.js
@@ -191,7 +191,7 @@ homeagent
 
 - **OAuth 2.1 连接**：在 MCP 客户端填入 `https://mcp.example.com/mcp`，在弹出的浏览器页面中勾选允许访问的设备、项目与权限范围。
 - **Bearer 令牌（PAT）连接**：在控制台为已配对设备签发指定 `read / write / execute / git` 范围的客户端令牌，并以 `Authorization: Bearer <token>` 方式接入。
-- **版本一致性**：建议 `homeagent-server` 与 `homeagent-runner` 使用同一版本（当前源码分支为 `v2.0.0`）；本地 CLI 编排要求匹配版本且协商 `local_harness_v2` 能力的 Runner；旧 Runner 无法执行此类运行。可通过 `homeagent-server --version`、`homeagent --version` 或控制台顶部查看。
+- **版本一致性**：建议 `homeagent-server` 与 `homeagent-runner` 使用同一版本（`v2.0.0`）；本地 CLI 编排要求匹配版本且协商 `local_harness_v2` 能力的 Runner；旧 Runner 无法执行此类运行。可通过 `homeagent-server --version`、`homeagent --version` 或控制台顶部查看。
 - **客户端配置详情**：各客户端完整接入步骤见 [AI 客户端连接指南](docs/CLIENTS.zh-CN.md)。
 
 ## AI 远程开发教程与提示词模板

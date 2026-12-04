@@ -2,7 +2,7 @@
 
 **English** · [简体中文](VALIDATION.zh-CN.md)
 
-This file is a chronological verification record. Historical per-version counts, dates, environments and conclusions are preserved as written. The v2.0.0 development branch is not a published release.
+This file is a chronological verification record. Historical per-version counts, dates, environments and conclusions are preserved as written; the current release is v2.0.0.
 
 The continuing December 4, 2026 verification is recorded in the [current acceptance record](ALWAYS_ON_V2_ACCEPTANCE_2026-12-04.md). Actual account, phone and platform checks follow the [external acceptance checklist](ALWAYS_ON_V2_EXTERNAL_ACCEPTANCE.md); earlier 456-test counts below remain historical.
 
@@ -10,13 +10,15 @@ Date: 2026-10-27. Tests use temporary directories, temporary credentials and the
 
 This file keeps the verification facts of local, temporary Linux environments and public CI, marked by version and execution scope. Git history was tidied for public release; historical records use version identifiers and do not reference old private commit IDs. The released source is defined by the corresponding Git tag and archive manifest.
 
-## v2.0.0 Local CLI Orchestration (Development Branch)
+## v2.0.0 Local CLI Orchestration
 
-2026-12-04, local Windows Node 24.14.1: `npm run verify` passed type checking, a clean build, **456/456 tests**, and the release inventory/credential/Markdown-link checks. No tests failed or were skipped.
+2026-12-04, local Windows Node 24.14.1: `npm run verify` passed type checking, a clean build, **591/591 tests**, and the release inventory/credential/Markdown-link checks. The inventory covered 242 tracked files, `npm run notices:check` matched all 112 locked production packages and `npm audit --omit=dev --audit-level=high` reported 0 vulnerabilities. No tests failed or were skipped.
+
+The `licenses/http_ece-1.2.0-LICENSE.txt` notice had lost its trailing newline, so its SHA-256 no longer matched the audited upstream file. It was restored byte-for-byte to the upstream license at the pinned commit (SHA-256 `717363ac0c7f0883042868db171cfed1f4b423119249eac9bce5131291017ea8`) rather than editing the recorded checksum.
 
 Coverage includes three-engine JSON/RPC mock processes, safe Windows shim resolution, process-tree cleanup, real temporary Git worktrees, local MCP/IPC context binding, outbound WSS execution, vendor session pointers, engine handoffs, hot/cold approval recovery, exact one-shot digests, protected patch paths, hourly budgets, shared-memory bounds, five-tool MCP grants, dashboard models and notification ACK/deduplication. Phone transports use simulated responses; no real messages or paid model requests were sent.
 
-`npm run release:npm` generated local Server and Runner 2.0.0 archives. `npm run test:package` installed both into isolated prefixes and verified their CLI shims, new runtime/adapter modules, live Server, Dashboard assets, pairing, remembered configuration and Runner project application. Dependency notices match all 112 locked production packages. No publish, deployment or Git commit was performed.
+`npm run release:npm` generated local Server and Runner 2.0.0 archives. `npm run test:package` installed both into isolated prefixes and verified their CLI shims, new runtime/adapter modules, live Server, Dashboard assets, pairing, remembered configuration and Runner project application. Dependency notices match all 112 locked production packages. Publication is driven by the `v2.0.0` tag: the release workflow reruns the same checks on Linux and Windows at that exact commit before publishing the source archive, the two npm packages and the GitHub Release.
 
 Pi is read-only because its RPC interface does not provide a reliable per-write approval gate. Real authenticated CLI sessions, phone delivery, Linux/macOS machines, Docker builds, browser rendering and public CI were not exercised in this round. See the [execution record](ALWAYS_ON_V2_EXECUTION.md) and [runtime guide](RUNTIME.md).
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 — Event-driven sleeping runtime (source branch)
+## 2.0.0 — Event-driven sleeping runtime
 
 - Drive local Claude Code and Codex through supervised JSON/RPC pipes; add read-only Pi maintenance, native session resume and cross-engine worktree handoffs.
 - Add automatic isolated worktrees, authenticated local MCP bridges, 45-second hot approvals, four-hour cold resumes and one-shot command digests.
@@ -10,7 +10,7 @@
 - Add Anthropic/OpenAI-compatible inference and a restricted outbound Runner Claude CLI bridge; background commands retain current device permissions and exact approval snapshots.
 - Add bounded filesystem memory, archive-before-compaction, memory-only nightly consolidation, SHA-256 probes and strict token/turn/follow-up limits.
 - Add the three-column runtime console, signed webhook ingress, MCP event submission, opt-in encrypted WebPush/PWA, WeCom and Telegram delivery.
-- Preserve outbound WSS, process-tree isolation, safe file editing, manual MCP access, pairing, OAuth/PAT and Remote Assist. This source change does not publish or deploy packages.
+- Preserve outbound WSS, process-tree isolation, safe file editing, manual MCP access, pairing, OAuth/PAT and Remote Assist. This release ships the source archive and the two npm CLI packages; it does not deploy a service or publish a Docker image.
 
 ## 0.5.1 — Complete dashboard device and client overview
 
