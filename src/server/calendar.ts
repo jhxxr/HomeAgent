@@ -1,6 +1,4 @@
-import { randomUUID } from 'node:crypto';
 import { hash, type Store } from './store.js';
-import { normalizeTask, type KanbanTask } from './kanban.js';
 
 export interface CalendarConfig {
   provider: 'none' | 'google' | 'caldav';
@@ -37,12 +35,10 @@ interface CalendarSnapshot {
   source: string; syncedAt: number; from: number; until: number;
   busy: Interval[]; deadlines: Array<Interval & { title: string }>;
 }
-interface EventLink { id: string; signature: string; etag?: string }
 const WEEK = 7 * 86400000;
 const GOOGLE = 'https://www.googleapis.com/calendar/v3';
 const iso = (value: number) => new Date(value).toISOString();
 const utc = (value: number) => iso(value).replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-const icsText = (value: string) => value.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/;/g, '\\;').replace(/,/g, '\\,');
 const xmlText = (value: string) => value.replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/, '$1')
   .replace(/&#(x[0-9a-f]+|\d+);|&(lt|gt|quot|apos|amp);/gi, (_, code: string | undefined, name: string) => {
     if (code) { const point = code[0]!.toLowerCase() === 'x' ? parseInt(code.slice(1), 16) : Number(code); return point <= 0x10ffff ? String.fromCodePoint(point) : ''; }
@@ -217,53 +213,6 @@ export class Calendar {
     }
     throw new CalendarError('calendar_response_limit');
   }
-  private async tasksCalendar() {
-    if (this.config.tasksCalendarId) return this.config.tasksCalendarId;
-    const key = `googleTasks:${this.source}`, cached = this.store.get<{ id: string }>('calendarCache', key);
-    if (cached) return cached.id;
-    const { data } = await this.google('/calendars', { method: 'POST', body: JSON.stringify({ summary: 'HomeAgent Tasks', description: 'Task deadlines and human review reminders managed by HomeAgent.' }) });
-    if (typeof data.id !== 'string') throw new CalendarError('calendar_response_invalid');
-    this.store.put('calendarCache', key, { id: data.id }); return data.id;
-  }
-  private async writeTask(task: KanbanTask, calendarId: string | null, instance: string) {
-    const key = `event:${this.source}:${task.id}`, link = this.store.get<EventLink>('calendarCache', key);
-    const wanted = task.status !== 'done' && (!!task.dueAt || task.riskLevel === 'high' && task.status === 'review');
-    if (!wanted && !link) return;
-    const id = link?.id ?? `ha${hash(`${instance}:${task.id}`)}`;
-    const start = task.dueAt ?? task.updatedAt, end = start + 15 * 60000;
-    const title = `${task.riskLevel === 'high' && task.status === 'review' ? '[REVIEW]' : '[DDL]'} ${task.id} ${task.title}`;
-    const signature = hash(JSON.stringify([title, start, task.status, task.riskLevel]));
-    if (wanted && link?.signature === signature) return;
-    let etag: string | undefined;
-    if (this.config.provider === 'google') {
-      const base = `/calendars/${encodeURIComponent(calendarId!)}/events`;
-      if (!wanted) await this.google(`${base}/${encodeURIComponent(id)}`, { method: 'DELETE' }, [404, 410]);
-      else {
-        const event = { summary: title, start: { dateTime: iso(start) }, end: { dateTime: iso(end) }, transparency: 'transparent', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 0 }] }, description: `HomeAgent ${task.id} · ${task.status} · ${task.riskLevel}`, extendedProperties: { private: { homeagentTask: task.id, homeagentInstance: instance } } };
-        if (link) {
-          const updated = await this.google(`${base}/${id}`, { method: 'PATCH', body: JSON.stringify(event) }, [404, 410]);
-          if ([404, 410].includes(updated.status)) await this.google(base, { method: 'POST', body: JSON.stringify({ ...event, id }) });
-        } else {
-          const created = await this.google(base, { method: 'POST', body: JSON.stringify({ ...event, id }) }, [409]);
-          if (created.status === 409) await this.google(`${base}/${id}`, { method: 'PATCH', body: JSON.stringify(event) });
-        }
-      }
-    } else {
-      const url = new URL(`${id}.ics`, this.config.tasksUrl!).href;
-      if (!wanted) await this.caldav(url, { method: 'DELETE', headers: link?.etag ? { 'if-match': link.etag } : {} }, [404, 410]);
-      else {
-        const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//HomeAgent//Tasks//EN', 'BEGIN:VEVENT', `UID:${id}@homeagent`, `DTSTAMP:${utc(Date.now())}`, `DTSTART:${utc(start)}`, `DTEND:${utc(end)}`, `SUMMARY:${icsText(title)}`, 'TRANSP:TRANSPARENT', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:PT0S', `DESCRIPTION:${icsText(title)}`, 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'];
-        // Fold at UTF-8 octet boundaries, including continuation spaces (RFC 5545).
-        const folded = lines.map(line => { let out = '', width = 0; for (const ch of line) { const bytes = Buffer.byteLength(ch); if (width + bytes > 74) { out += '\r\n '; width = 1; } out += ch; width += bytes; } return out; }).join('\r\n') + '\r\n';
-        const output = await this.caldav(url, { method: 'PUT', headers: { 'content-type': 'text/calendar; charset=utf-8', ...(link?.etag ? { 'if-match': link.etag } : !link ? { 'if-none-match': '*' } : {}) }, body: folded });
-        etag = output.response.headers.get('etag') ?? undefined;
-      }
-    }
-    if (this.closed) return;
-    if (wanted) this.store.put('calendarCache', key, { id, signature, etag }); else this.store.delete('calendarCache', key);
-    const current = this.store.get<KanbanTask>('tasks', task.id);
-    if (current) { current.calendarEventId = wanted ? id : null; this.store.put('tasks', current.id, current); }
-  }
   private async performSync() {
     const from = Date.now(), until = from + WEEK;
     const events = await this.read(from, until);
@@ -272,14 +221,6 @@ export class Calendar {
       busy: mergeIntervals(events.filter(event => !event.transparent), from, until),
       deadlines: events.filter(event => /\[DDL\]/i.test(event.title)).map(({ start, end, title }) => ({ start, end, title })),
     } satisfies CalendarSnapshot);
-    const tasks = this.store.all<KanbanTask>('tasks').map(normalizeTask);
-    if (this.config.provider === 'google' || this.config.tasksUrl) {
-      let instance = this.store.get<{ id: string }>('calendarCache', 'instance')?.id;
-      if (!instance) { instance = randomUUID(); this.store.put('calendarCache', 'instance', { id: instance }); }
-      const pending = tasks.filter(task => task.calendarEventId || task.status !== 'done' && (task.dueAt || task.riskLevel === 'high' && task.status === 'review'));
-      const calendarId = this.config.provider === 'google' && pending.length ? await this.tasksCalendar() : null;
-      for (const task of pending) { if (this.closed) return; await this.writeTask(task, calendarId, instance); }
-    }
     if (!this.closed) this.store.delete('calendarCache', `error:${this.source}`);
   }
   async close() {

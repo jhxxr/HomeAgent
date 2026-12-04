@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { access, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, readdir, writeFile, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,11 +10,15 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const metadata = JSON.parse(await readFile(path.join(root, 'release/npm-packages.json'), 'utf8'));
+const rootManifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 assert.ok(Array.isArray(metadata.packages) && metadata.packages.length === 2);
+assert.equal(metadata.version, rootManifest.version, 'Package metadata must match the current checkout version; run npm run release:npm first');
 const serverMetadata = metadata.packages.find(item => item.name === 'homeagent-server');
 const runnerMetadata = metadata.packages.find(item => item.name === 'homeagent-runner');
 assert.ok(serverMetadata);
 assert.ok(runnerMetadata);
+assert.equal(serverMetadata.version, rootManifest.version);
+assert.equal(runnerMetadata.version, rootManifest.version);
 assert.ok(process.env.npm_execpath, 'Run this command with npm run test:package');
 
 for (const info of [serverMetadata, runnerMetadata]) {
@@ -78,8 +82,22 @@ try {
   assert.match(runnerPackage.run(['--help']), /assist \[invitation-link\]/);
   runnerPackage.run(['assist', '--plain'], temporary, 1);
   for (const module of ['assist.js', 'assist-consent.js']) await access(path.join(runnerPackage.packageRoot, 'dist/runner', module));
+  for (const module of ['cli-bridge.js', 'watch-probe.js']) await access(path.join(runnerPackage.packageRoot, 'dist/runner', module));
+  await access(path.join(runnerPackage.packageRoot, 'dist/runner/harness-runtime.js'));
+  for (const module of ['claude-adapter.js', 'codex-adapter.js', 'pi-adapter.js', 'pi-permission-extension.js', 'resolve-cli.js', 'harness-process.js', 'ha-local-bridge.js', 'local-ipc.js', 'worktree-manager.js', 'shared-memory.js', 'local-git.js']) {
+    await access(path.join(runnerPackage.packageRoot, 'dist/runner/harnesses', module));
+  }
+  for (const installed of [runnerPackage, serverPackage]) {
+    for (const module of ['protocol-v2.js', 'approval-digest.js', 'delegation.js']) await access(path.join(installed.packageRoot, 'dist/shared', module));
+  }
+  for (const module of ['inbox-worker.js', 'approval-gate.js', 'limits.js']) await access(path.join(serverPackage.packageRoot, 'dist/server/runtime', module));
   await access(path.join(serverPackage.packageRoot, 'dist/server/assist.js'));
   for (const installed of [runnerPackage, serverPackage]) await access(path.join(installed.packageRoot, 'dist/shared/assist.js'));
+  for (const module of ['config.js', 'credential-proxy.js', 'defer-hook.js', 'llm-driver.js', 'memory-store.js', 'outbox.js', 'scope-worker.js', 'store.js', 'timers.js', 'types.js']) {
+    await access(path.join(serverPackage.packageRoot, 'dist/runtime', module));
+  }
+  const packagedServerModules = await readdir(path.join(serverPackage.packageRoot, 'dist/server'));
+  assert.ok(!packagedServerModules.some(name => /^kanban(?:-routes|-view)?\.js$/.test(name)), 'Stale removed Kanban modules must not ship');
 
   const working = path.join(temporary, 'working');
   await mkdir(working);
@@ -125,7 +143,7 @@ try {
     await delay(100);
   }
   assert.ok(ready, `Installed server failed to start: ${output}`);
-  for (const resource of ['/assets/auth.js', '/assets/dashboard.js', '/assets/assist.js', '/assets/console.js', '/assets/console-model.js', '/assets/console.css', '/assets/consent.js', '/assets/permissions.js', '/assets/ui.js', '/assets/version.js', '/assets/style.css']) {
+  for (const resource of ['/assets/auth.js', '/assets/dashboard.js', '/assets/assist.js', '/assets/console.js', '/assets/console-model.js', '/assets/console.css', '/assets/consent.js', '/assets/permissions.js', '/assets/runtime.js', '/assets/runtime-model.js', '/assets/runtime.css', '/assets/push.js', '/assets/ui.js', '/assets/version.js', '/assets/style.css', '/sw.js', '/manifest.webmanifest']) {
     assert.equal((await fetch(`${origin}${resource}`)).status, 200, `Missing packaged asset: ${resource}`);
   }
   assert.equal((await fetch(`${origin}/assist`)).status, 200);

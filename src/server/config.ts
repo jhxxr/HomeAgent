@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { validateCalendarConfig, type CalendarConfig } from './calendar.js';
+import { loadRuntimeConfig } from '../runtime/config.js';
+import type { RuntimeConfig } from '../runtime/types.js';
 
 export interface XAuthConfig {
   issuer: string;
@@ -11,6 +13,7 @@ export interface ServerConfig {
   host: string; port: number; publicUrl: string; db: string;
   password?: string; xauth?: XAuthConfig; sessionSecret: string; trustProxyHops: number; retentionDays: number;
   calendar?: CalendarConfig;
+  runtime?: RuntimeConfig;
 }
 function parseOrigin(raw: string, label: string): string {
   let url: URL;
@@ -66,6 +69,7 @@ export function loadServerConfig(env = process.env): ServerConfig {
       timeZone: env.CALENDAR_TIMEZONE || undefined,
     }),
     sessionSecret: parsed.SESSION_SECRET,
+    runtime: loadRuntimeConfig(env, path.resolve(parsed.HOMEAGENT_DB)),
     trustProxyHops: parsed.TRUST_PROXY_HOPS, retentionDays: parsed.AUDIT_RETENTION_DAYS,
   };
 }

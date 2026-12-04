@@ -1,0 +1,91 @@
+import type { InstalledHarnessInfo } from '../../shared/protocol-v2.js';
+
+export type { HarnessKind, InstalledHarnessInfo } from '../../shared/protocol-v2.js';
+export type ApprovalDecision = 'allow' | 'deny' | 'defer';
+
+export interface HarnessTurnOptions {
+  harnessInfo: InstalledHarnessInfo;
+  worktreePath: string;
+  bridgeScriptPath: string;
+  /** Complete Node arguments for the bridge, including loaders in source mode. */
+  bridgeArgs?: string[];
+  ipcPath: string;
+  ipcToken: string;
+  eventId: string;
+  sessionId: string;
+  scopeKey: string;
+  vendorSessionId?: string;
+  prompt: string;
+  maxTurns: number;
+  readOnly?: boolean;
+  /** Exact device-policy exclusions carried only to the local CLI launch. */
+  deniedNames?: string[];
+  signal?: AbortSignal;
+  onInitSession: (vendorSessionId: string) => void;
+  onProgress: (summary: string) => void;
+  onApprovalGate: (toolName: string, args: Record<string, unknown>) => Promise<ApprovalDecision>;
+  wasDeferredRef: { deferred: boolean };
+  /** Independent safety deadline, also useful to callers without an AbortSignal. */
+  timeoutMs?: number;
+  rpcTimeoutMs?: number;
+  shutdownGraceMs?: number;
+}
+
+export interface HarnessTurnResult {
+  vendorSessionId: string;
+  finalText: string;
+  deferred: boolean;
+}
+
+export interface SpawnSpec { command: string; prefixArgs: string[] }
+
+export const MAX_FINAL_BYTES = 65536;
+export const BRIDGE_TOOL_NAMES = ['ha_set_followup', 'ha_delegate_peer', 'ha_send_outbox'] as const;
+
+export function boundedText(text: string, bytes = MAX_FINAL_BYTES): string {
+  const data = Buffer.from(text);
+  if (data.length <= bytes) return text;
+  // Buffer decoding an incomplete UTF-8 character would add a replacement character.
+  let end = bytes;
+  while (end > 0 && (data[end]! & 0xc0) === 0x80) end--;
+  return data.subarray(0, end).toString('utf8');
+}
+
+export function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid harness protocol object');
+  return value as Record<string, unknown>;
+}
+
+export function sessionId(value: unknown): string {
+  if (typeof value !== 'string' || !value || Buffer.byteLength(value) > 4096 || /[\0\r\n]/.test(value)) {
+    throw new Error('Harness did not return a valid resumable session ID');
+  }
+  return value;
+}
+
+export function validateTurn(options: HarnessTurnOptions, kind: InstalledHarnessInfo['kind']): void {
+  options.signal?.throwIfAborted();
+  if (options.harnessInfo.kind !== kind) throw new Error('Harness kind does not match adapter');
+  if (!Number.isInteger(options.maxTurns) || options.maxTurns < 1 || options.maxTurns > 20) throw new Error('Invalid harness turn limit');
+  if (typeof options.prompt !== 'string' || !options.prompt || Buffer.byteLength(options.prompt) > 131072) throw new Error('Invalid harness prompt');
+  if (options.vendorSessionId !== undefined) sessionId(options.vendorSessionId);
+  if (options.bridgeArgs !== undefined && (!Array.isArray(options.bridgeArgs) || options.bridgeArgs.length === 0 || options.bridgeArgs.length > 32
+    || options.bridgeArgs.some(value => typeof value !== 'string' || !value || Buffer.byteLength(value) > 16384 || /[\0\r\n]/.test(value)))) throw new Error('Invalid harness bridge arguments');
+  for (const value of [options.worktreePath, options.bridgeScriptPath, options.ipcPath, options.ipcToken, options.eventId, options.sessionId, options.scopeKey]) {
+    if (typeof value !== 'string' || !value || /[\0\r\n]/.test(value)) throw new Error('Invalid harness execution context');
+  }
+  for (const [value, maximum] of [[options.timeoutMs, 3600000], [options.rpcTimeoutMs, 3600000], [options.shutdownGraceMs, 10000]] as const) {
+    if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > maximum)) throw new Error('Invalid harness deadline');
+  }
+}
+
+export function harnessEnvironment(options: HarnessTurnOptions): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HA_RUNNER_IPC_PATH: options.ipcPath,
+    HA_RUNNER_IPC_TOKEN: options.ipcToken,
+    HA_EVENT_ID: options.eventId,
+    HA_SESSION_ID: options.sessionId,
+    HA_SCOPE_KEY: options.scopeKey,
+  };
+}

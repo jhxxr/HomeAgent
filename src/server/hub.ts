@@ -3,39 +3,14 @@ import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { agentMessageSchema, AppError, MAX_FRAME, MACHINE_SCOPES, RUNNER_PROTOCOL, normalizePrincipal, principalSchema, projectGranted, result, terminalJob, type Principal, type ToolResult } from '../shared/protocol.js';
 import { hash, Store, type Device, type ClientToken } from './store.js';
-import { taskToolSchemas, toolSchemas, toolScope, toolVisible, type ToolName, type TaskToolName } from '../shared/tools.js';
+import { toolSchemas, toolScope, type ToolName } from '../shared/tools.js';
 import { AssistSessions } from './assist.js';
 import { assistFeature, ASSIST_MULTI_FEATURE } from '../shared/assist.js';
 import { JobMirror, type JobRecord } from './jobs.js';
 import { configuredProjects, projectCatalog } from './projects.js';
-import { Kanban, agentTaskView } from './kanban.js';
-import { listAgentCapabilities } from './permissions.js';
 import { Calendar, type CalendarConfig } from './calendar.js';
-
-/** Extract target file paths from file-mutating tool arguments for review-fingerprint checks. */
-function extractMutationPaths(tool: string, args: Record<string, unknown>): string[] {
-  switch (tool) {
-    case 'edit_files': {
-      const changes = args.changes as Array<{ path: string }> | undefined;
-      return changes?.map(c => c.path) ?? [];
-    }
-    case 'apply_unified_diff': {
-      const hashes = args.expectedSha256 as Record<string, unknown> | undefined;
-      return hashes ? Object.keys(hashes) : [];
-    }
-    case 'write_file':
-    case 'edit_block': {
-      const p = args.path as string | undefined;
-      return p ? [p] : [];
-    }
-    case 'move_file': {
-      const src = args.source as string | undefined;
-      const dst = args.destination as string | undefined;
-      return [src, dst].filter((p): p is string => !!p);
-    }
-    default: return [];
-  }
-}
+import type { ProbeCommand, ScopeBinding } from '../runtime/types.js';
+import { LOCAL_HARNESS_CAPABILITY, runnerToServerV2Schema, runExecuteSchema, type RunExecute, type RunFinished, type RunBridgeRequest, type RunBridgeResponse, type RunnerToServerMsg } from '../shared/protocol-v2.js';
 
 interface Connection {
   socket: WebSocket; ready: boolean; alive: boolean; inFlight: number; instanceId: string; reconciled: boolean;
@@ -44,7 +19,18 @@ interface Connection {
 }
 interface Pending { deviceId: string; connection: Connection; family?: string; cancel: (error?: AppError) => void; resolve: (v: ToolResult) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
 interface InvocationContext { family?: string; tokenHash?: string; expires?: number; actorId?: string }
+interface LocalRun {
+  connection: Connection; scope: ScopeBinding; frame: RunExecute;
+  resolve: (result: RunFinished) => void; reject: (error: Error) => void;
+  onUpdate: (message: RunnerToServerMsg) => void; timer: NodeJS.Timeout; cleanup: () => void;
+}
 export class Hub {
+  runtimeScopes: () => ScopeBinding[] = () => [];
+  onRuntimeFailure?: (deviceId: string, projectId: string, jobId: string, eventId: string) => 'accepted' | 'ignored';
+  onRuntimeDeviceChange?: (deviceId: string) => void;
+  onHarnessBridge?: (deviceId: string, request: RunBridgeRequest) => Promise<Omit<RunBridgeResponse, 'type' | 'requestId'>>;
+  private localRuns = new Map<string, LocalRun>();
+  private bridgeRequests = new Set<string>();
   private connections = new Map<string, Connection>();
   private closed = false;
   private pending = new Map<string, Pending>();
@@ -52,7 +38,6 @@ export class Hub {
   private permissionTimer: NodeJS.Timeout;
   readonly jobMirror: JobMirror;
   readonly assist: AssistSessions;
-  readonly kanban: Kanban;
   readonly calendar: Calendar;
   private endAssist = (id: string) => {
     const session = this.assist.get(id);
@@ -65,6 +50,7 @@ export class Hub {
     }
   };
   private revoke = (family: string) => {
+    for (const run of [...this.localRuns.values()]) if (`runtime:${run.scope.scopeKey}` === family) this.endLocalRun(run.frame.eventId, new AppError('credential_revoked', 'Runtime authority changed', 403));
     for (const session of this.store.all<import('../shared/assist.js').AssistSession>('assistSessions')) if (session.authorizationId === family && session.state !== 'ended') this.assist.end(session.sessionId, 'authorization_changed');
     for (const pending of [...this.pending.values()]) if (pending.family === family) pending.cancel(new AppError('credential_revoked', 'Credential revoked while the call was pending', 403));
     for (const connection of this.connections.values()) if (connection.ready && connection.socket.readyState === 1) {
@@ -76,11 +62,10 @@ export class Hub {
     store.on('assistEnded', this.endAssist);
     this.assist.sweep(true);
     this.jobMirror = new JobMirror(store);
-    this.kanban = new Kanban(store);
     this.calendar = new Calendar(store, calendarConfig); this.calendar.start();
     store.on('revoked', this.revoke);
     store.on('permissionsChanged', this.revoke);
-    this.permissionTimer = setInterval(() => { store.expireAuthorizations(); this.assist.sweep(); this.kanban.sweepLeases(); }, 1000).unref();
+    this.permissionTimer = setInterval(() => { store.expireAuthorizations(); this.assist.sweep(); }, 1000).unref();
     this.timer = setInterval(() => {
       for (const [id, connection] of this.connections) {
         if (!connection.alive) { connection.socket.terminate(); continue; }
@@ -101,7 +86,37 @@ export class Hub {
     socket.on('message', data => {
       try {
         if (this.connections.get(device.id) !== connection) return;
-        const message = agentMessageSchema.parse(JSON.parse(data.toString()));
+        const raw = JSON.parse(data.toString());
+        if (typeof raw.type === 'string' && /^(runner\.|run\.)/.test(raw.type)) {
+          if (!connection.ready || !connection.permissionsReady || device.assistSessionId) throw new Error('Current ordinary Runner required');
+          const message = runnerToServerV2Schema.parse(raw);
+          if (message.type === 'runner.hello') {
+            if (message.runnerId !== device.id) throw new Error('Runner identity mismatch');
+            const current = this.store.get<Device>('devices', device.id)!;
+            if (!current.capabilities?.includes(LOCAL_HARNESS_CAPABILITY)) throw new Error('Harness capability missing');
+            const allowed = new Set(configuredProjects(current).map(project => project.id));
+            if (Object.keys(message.workspaces).some(project => !allowed.has(project))) throw new Error('Unknown workspace');
+            this.store.put('runnerHarnesses', device.id, { ...message, updatedAt: Date.now() });
+            return;
+          }
+          const run = this.localRuns.get(message.eventId);
+          if (!run || run.connection !== connection) return;
+          if (message.sessionId !== run.frame.sessionId) throw new Error('Session identity mismatch');
+          if (message.type === 'run.bridge_request') {
+            if (message.scopeKey !== run.scope.scopeKey || this.bridgeRequests.has(message.requestId) || this.bridgeRequests.size >= 256) throw new Error('Invalid bridge binding');
+            this.bridgeRequests.add(message.requestId);
+            void Promise.resolve().then(() => {
+              if (!this.onHarnessBridge) throw new Error('Runtime bridge unavailable');
+              return this.onHarnessBridge(device.id, message);
+            }).catch(() => ({ ok: false, decision: 'deny' as const, message: 'Runtime rejected the bridge request' })).then(response => {
+              if (this.localRuns.get(message.eventId) === run && connection.socket.readyState === 1) connection.socket.send(JSON.stringify({ ...response, type: 'run.bridge_response', requestId: message.requestId }));
+            }).finally(() => this.bridgeRequests.delete(message.requestId));
+          } else if (message.type === 'run.finished') {
+            this.localRuns.delete(message.eventId); run.cleanup(); run.resolve(message);
+          } else run.onUpdate(message);
+          return;
+        }
+        const message = agentMessageSchema.parse(raw);
         if (message.type === 'hello') {
           if (connection.ready) throw new Error('Duplicate hello');
           clearTimeout(helloTimer);
@@ -130,8 +145,9 @@ export class Hub {
             return;
           }
           const families = [...new Set(this.store.all<ClientToken>('tokens').filter(token => !token.revoked && token.expires > Date.now()).map(token => token.family))].slice(0, 10000);
-          const authorizations = families.map(id => ({ id, revision: this.store.get<{ revision: number }>('authorizations', id)?.revision ?? 0 }));
-          socket.send(JSON.stringify({ type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId: device.id, authorizations, permissions: current.permissions ?? { revision: 0, projects: [], expiresAt: null, fallbackProjects: [] } }));
+          const authorizations = [...families.map(id => ({ id, revision: this.store.get<{ revision: number }>('authorizations', id)?.revision ?? 0 })),
+            ...this.runtimeGrants(device.id)];
+          socket.send(JSON.stringify({ type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId: device.id, authorizations, runtimeFeatures: [LOCAL_HARNESS_CAPABILITY], permissions: current.permissions ?? { revision: 0, projects: [], expiresAt: null, fallbackProjects: [] } }));
         } else if (message.type === 'assist_approved' || message.type === 'assist_ended') {
           const current = this.store.get<Device>('devices', device.id), session = current && this.assist.forDevice(current);
           if (!connection.ready || !session || session.sessionId !== message.sessionId || session.runnerInstanceId !== connection.instanceId || message.localConsentRevision !== session.localConsentRevision) throw new Error('Invalid local consent receipt');
@@ -151,6 +167,32 @@ export class Hub {
           current.projects = message.projects; current.permissionAppliedRevision = message.error ? undefined : message.revision; current.permissionError = message.error;
           this.store.put('devices', device.id, current);
           if (current.assistSessionId) { if (message.error) this.assist.end(current.assistSessionId, 'permissions_failed'); else this.activateAssist(current, connection); }
+          else this.syncRuntimeAuthorizations(device.id);
+        } else if (message.type === 'watch_probe_result' || message.type === 'llm_result') {
+          if (!connection.ready || device.assistSessionId) throw new Error('Background frame requires a current ordinary device');
+          const pending = this.pending.get(message.id);
+          if (!pending || pending.connection !== connection) return;
+          // Permission updates retire requests before their cancelled Runner replies arrive.
+          if (!connection.permissionsReady) throw new Error('Background frame requires current permissions');
+          clearTimeout(pending.timer); this.pending.delete(message.id); connection.inFlight--;
+          if (message.error) pending.reject(new AppError(message.error, 'Runner rejected background execution', 409));
+          else pending.resolve(result(message.type === 'watch_probe_result' ? { hash: message.hash } : { text: message.text, claudeSessionId: message.claudeSessionId }));
+        } else if (message.type === 'runtime_event') {
+          if (!connection.ready || !connection.permissionsReady || device.assistSessionId) throw new Error('Background event requires an ordinary current Runner');
+          const job = this.jobMirror.get(device.id, message.payload.jobId);
+          if (!job || job.runnerInstanceId !== connection.instanceId || job.projectId !== message.projectId || job.owner !== message.payload.owner
+            || job.assist || !job.finished || !['failed', 'timed_out', 'interrupted'].includes(job.state) && !(job.state === 'exited' && job.exitCode)
+            || job.authorizationId !== message.payload.authorizationId || job.authorizationRevision !== message.payload.authorizationRevision) return;
+          const acknowledge = (disposition: 'persisted' | 'ignored') => {
+            if (this.store.get<Device>('devices', device.id)?.capabilities?.includes('runtime_event_ack')) socket.send(JSON.stringify({ type: 'runtime_event_ack', eventId: message.eventId, disposition }));
+          };
+          if (job.authorizationId && !job.authorizationId.startsWith('runtime:')) {
+            const policy = this.store.get<{ revision: number }>('authorizations', job.authorizationId);
+            const valid = this.store.all<ClientToken>('tokens').some(token => token.family === job.authorizationId && token.id === job.owner && !token.revoked && token.expires > Date.now());
+            if (!valid || (policy?.revision ?? 0) !== (job.authorizationRevision ?? 0)) { acknowledge('ignored'); return; }
+          }
+          try { acknowledge(this.onRuntimeFailure?.(device.id, message.projectId, job.id, message.eventId) === 'accepted' ? 'persisted' : 'ignored'); }
+          catch { /* No ACK until durable admission succeeds; the Runner retries its persisted event. */ }
         } else if (message.type === 'result') {
           if (!connection.ready) throw new Error('Hello required');
           if (this.connections.get(device.id) !== connection) return;
@@ -178,6 +220,8 @@ export class Hub {
       } catch { socket.close(4400, 'Invalid protocol frame'); }
     });
     socket.on('close', () => {
+      for (const run of [...this.localRuns.values()]) if (run.connection === connection) this.endLocalRun(run.frame.eventId, new AppError('device_disconnected', 'Runner disconnected; inspect the saved worktree before retrying', 503));
+      if (!this.closed && this.connections.get(device.id) === connection) this.onRuntimeDeviceChange?.(device.id);
       if (!this.closed && device.assistSessionId) {
         this.assist.end(device.assistSessionId, 'disconnected');
         const session = this.assist.get(device.assistSessionId);
@@ -235,61 +279,74 @@ export class Hub {
   }
   disconnect(id: string, revoked = false) { this.connections.get(id)?.socket.close(revoked ? 4401 : 4403, 'Device access disabled'); }
   sendPermissions(id: string) {
+    for (const run of [...this.localRuns.values()]) if (run.scope.deviceId === id) this.endLocalRun(run.frame.eventId, new AppError('permissions_changed', 'Device permissions changed', 403));
+    this.onRuntimeDeviceChange?.(id);
     const device = this.store.get<Device>('devices', id), connection = this.connections.get(id);
     if (!device?.permissions || !connection?.ready) return;
     connection.permissionsReady = false;
     for (const pending of [...this.pending.values()]) if (pending.deviceId === id) pending.cancel(new AppError('permissions_changed', 'Device permissions changed while a call was pending', 403));
     connection.socket.send(JSON.stringify({ type: 'permissions', permissions: device.permissions }));
   }
-  private handleKanban(tool: ToolName, args: Record<string, unknown>, projectId: string, principal: Principal, deviceId: string): unknown {
-    if (tool !== 'kanban_list_tasks' && tool !== 'kanban_create_task') {
-      const task = this.kanban.task(args.taskId as string);
-      if (task.projectId !== projectId || task.deviceId && task.deviceId !== deviceId) throw new AppError('assignment_forbidden', 'Task belongs to another workspace', 403);
-      if (tool !== 'kanban_claim_task' && task.status === 'in_progress' && (!task.leaseExpiresAt || task.leaseExpiresAt <= Date.now())) throw new AppError('lease_expired', 'Task lease expired; refresh your inbox', 409);
-    }
-    switch (tool) {
-      case 'kanban_list_tasks': return this.kanban.list(projectId, args.status as string | undefined).filter(task => !task.deviceId || projectGranted(principal, task.deviceId, projectId));
-      case 'kanban_create_task': return this.kanban.create(projectId, args as { title: string; description: string; targetPaths?: string[]; requiresReview: boolean }, principal.id);
-      case 'kanban_claim_task': return this.kanban.claim(args.taskId as string, projectId, principal.id, deviceId);
-      case 'kanban_update_task': return this.kanban.update(args.taskId as string, projectId, args as { actualPaths?: string[]; message?: string }, principal.id);
-      case 'kanban_submit_review': return this.kanban.submitReview(args.taskId as string, projectId, args as { proposedCommitMessage: string; aiSummary: string; fileHashes: Record<string, string> }, principal.id);
-      case 'kanban_complete_task': return this.kanban.complete(args.taskId as string, projectId, args as { skipReview: boolean }, principal.id);
-      default: throw new AppError('unknown_tool', `Unknown kanban tool: ${tool}`);
-    }
+  private runtimeGrants(deviceId: string) {
+    return this.runtimeScopes().filter(scope => scope.enabled && scope.deviceId === deviceId).map(scope => ({ id: `runtime:${scope.scopeKey}`, revision: scope.updatedAt }));
   }
-  private handleTasks(tool: TaskToolName, input: Record<string, unknown>, principal: Principal): unknown {
-    if (!toolVisible(principal, tool)) throw new AppError('forbidden', 'Agent role, scope or tool grant does not allow this task operation', 403);
-    switch (tool) {
-      case 'task_inbox': {
-        taskToolSchemas.task_inbox.parse(input);
-        const items = this.kanban.inboxForPrincipal(principal).sort((a, b) =>
-          Number(a.task.status === 'done') - Number(b.task.status === 'done')
-          || Number(b.task.assigneePrincipalId === principal.id) - Number(a.task.assigneePrincipalId === principal.id)
-          || a.task.priority.localeCompare(b.task.priority) || b.task.updatedAt - a.task.updatedAt);
-        const tasks: unknown[] = []; let bytes = 0;
-        for (const { task, workspace } of items) {
-          const note = workspace?.root && principal.scopes.includes('read')
-            ? this.store.get('projectNotes', hash(JSON.stringify([principal.id, workspace.deviceId, workspace.projectId, workspace.root]))) ?? null : null;
-          const view = { ...agentTaskView(task), workspace: workspace ? { ...workspace, online: !!this.connections.get(workspace.deviceId)?.ready } : null, project_note: note };
-          bytes += Buffer.byteLength(JSON.stringify(view));
-          if (tasks.length >= 200 || bytes > MAX_FRAME / 3) break;
-          tasks.push(view);
-        }
-        return { tasks, total: items.length, truncated: tasks.length < items.length, serverTime: Date.now() };
-      }
-      case 'agent_directory': taskToolSchemas.agent_directory.parse(input); return { agents: listAgentCapabilities(this.store, this) };
-      case 'task_dispatch': return agentTaskView(this.kanban.dispatchTask(taskToolSchemas.task_dispatch.parse(input), principal));
-      case 'task_review': {
-        const args = taskToolSchemas.task_review.parse(input);
-        return agentTaskView(this.kanban.reviewTask(principal, args.taskId, args.expectedRevision, args.action, args.reason));
-      }
-      case 'calendar_context': taskToolSchemas.calendar_context.parse(input); return this.calendar.context();
-      default: {
-        const args = taskToolSchemas[tool].parse(input);
-        const output = this.kanban.workerAction(principal, args.taskId, args.expectedRevision, tool === 'task_claim' ? 'claim' : tool === 'task_update' ? 'update' : tool === 'task_block' ? 'block' : 'submit', args);
-        return 'task' in output ? { ...output, task: agentTaskView(output.task) } : agentTaskView(output);
-      }
-    }
+  syncRuntimeAuthorizations(deviceId: string) {
+    const device = this.store.get<Device>('devices', deviceId), connection = this.connections.get(deviceId);
+    if (!device || device.assistSessionId || !connection?.ready || !device.capabilities?.includes('runtime_authorizations')) return;
+    connection.socket.send(JSON.stringify({ type: 'runtime_authorizations', authorizations: this.runtimeGrants(deviceId) }));
+  }
+  cancelRuntimeScope(scopeKey: string) { this.revoke(`runtime:${scopeKey}`); }
+  private endLocalRun(eventId: string, error: Error) {
+    const run = this.localRuns.get(eventId);
+    if (!run) return;
+    this.localRuns.delete(eventId); run.cleanup();
+    if (run.connection.socket.readyState === 1) run.connection.socket.send(JSON.stringify({ type: 'run.cancel', eventId, reason: error.message.slice(0, 2048) }));
+    run.reject(error);
+  }
+  executeLocal(scope: ScopeBinding, input: RunExecute, onUpdate: (message: RunnerToServerMsg) => void, signal?: AbortSignal): Promise<RunFinished> {
+    const frame = runExecuteSchema.parse(input), connection = this.connections.get(scope.deviceId), device = this.store.get<Device>('devices', scope.deviceId);
+    const binding = this.runtimeScopes().find(item => item.scopeKey === scope.scopeKey);
+    if (!binding?.enabled || JSON.stringify(binding) !== JSON.stringify(scope)) throw new AppError('scope_changed', 'Runtime binding changed', 409);
+    if (!connection?.ready || !connection.permissionsReady || !device || device.revoked || device.paused || device.assistSessionId) throw new AppError('device_unavailable', 'Runner is unavailable', 503);
+    if (!device.capabilities?.includes(LOCAL_HARNESS_CAPABILITY)) throw new AppError('capability_unavailable', 'Runner requires local CLI support', 409);
+    if (frame.scopeKey !== scope.scopeKey || frame.projectSlug !== scope.projectId || frame.principal.authorizationId !== `runtime:${scope.scopeKey}` || frame.principal.authorizationRevision !== scope.updatedAt || !projectGranted(frame.principal, scope.deviceId, scope.projectId)) throw new AppError('scope_forbidden', 'Run does not match its bound scope', 403);
+    if (this.localRuns.has(frame.eventId) || this.localRuns.size >= 64 || [...this.localRuns.values()].some(run => run.scope.scopeKey === scope.scopeKey)) throw new AppError('scope_busy', 'Scope already has an active CLI run', 409);
+    if (signal?.aborted) throw new AppError('cancelled', 'Run cancelled', 408);
+    return new Promise((resolve, reject) => {
+      const abort = () => this.endLocalRun(frame.eventId, new AppError('cancelled', 'Runtime run cancelled', 408));
+      const timer = setTimeout(() => this.endLocalRun(frame.eventId, new AppError('run_timeout', 'CLI exceeded the run time limit', 408)), frame.timeoutMs + 5000).unref();
+      this.localRuns.set(frame.eventId, { scope, frame, connection, resolve, reject, onUpdate, timer, cleanup: () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); } });
+      signal?.addEventListener('abort', abort, { once: true });
+      connection.socket.send(JSON.stringify(frame), error => { if (error) this.endLocalRun(frame.eventId, new AppError('device_disconnected', 'CLI run dispatch failed', 503)); });
+    });
+  }
+  private backgroundPrincipal(scope: ScopeBinding): Principal {
+    return { id: `runtime:${scope.scopeKey}`, authorizationId: `runtime:${scope.scopeKey}`, authorizationRevision: scope.updatedAt,
+      scopes: ['read', ...(scope.allowExecution ? ['execute' as const] : [])], devices: [scope.deviceId], projects: [scope.projectId],
+      projectGrants: { [scope.deviceId]: [scope.projectId] }, bindingMode: 'bound_projects', machineAccess: false, unrestrictedExecution: scope.allowExecution };
+  }
+  private async background(scope: ScopeBinding, frame: Record<string, unknown>, signal?: AbortSignal, timeoutMs = 15000) {
+    const binding = this.runtimeScopes().find(item => item.scopeKey === scope.scopeKey);
+    if (!binding || !binding.enabled || JSON.stringify(binding) !== JSON.stringify(scope)) throw new AppError('scope_changed', 'Background scope is no longer current', 409);
+    const device = this.store.get<Device>('devices', scope.deviceId), connection = this.connections.get(scope.deviceId);
+    const tool = String(frame.type);
+    if (!scope.allowExecution || !device || device.revoked || device.paused || device.assistSessionId || !connection?.ready || !connection.permissionsReady) throw new AppError('device_unavailable', 'Runner is not ready for background execution', 503);
+    if (!device.capabilities?.includes(tool)) throw new AppError('capability_unavailable', 'Runner must be upgraded and configured for this capability', 409);
+    if (connection.inFlight >= 32 || this.pending.size >= 256) throw new AppError('busy', 'Too many concurrent calls', 429);
+    return this.dispatch(connection, scope.deviceId, this.backgroundPrincipal(scope), tool, {}, signal,
+      { family: `runtime:${scope.scopeKey}` }, frame, timeoutMs);
+  }
+  async watchProbe(scope: ScopeBinding, command: ProbeCommand, signal?: AbortSignal): Promise<string> {
+    const output = await this.background(scope, { type: 'watch_probe', projectId: scope.projectId, ...command }, signal);
+    const receipt = output.structuredContent as { hash?: string } | undefined;
+    if (!receipt?.hash || !/^[a-f0-9]{64}$/.test(receipt.hash)) throw new AppError('invalid_probe', 'Runner returned an invalid probe receipt', 502);
+    return receipt.hash;
+  }
+  async generateLocal(scope: ScopeBinding, prompt: string, signal?: AbortSignal, executable?: string): Promise<string> {
+    const output = await this.background(scope, { type: 'llm_generate', projectId: scope.projectId, prompt, ...(executable ? { executable } : {}) }, signal, 300000);
+    const receipt = output.structuredContent as { text?: string } | undefined;
+    if (typeof receipt?.text !== 'string') throw new AppError('invalid_cli_result', 'Runner returned an invalid CLI result', 502);
+    return receipt.text;
   }
   async invoke(principal: Principal, tool: string, input: Record<string, unknown>, signal?: AbortSignal, context?: InvocationContext): Promise<ToolResult> {
     const started = Date.now();
@@ -305,49 +362,10 @@ export class Hub {
         principal.credentialExpiresAt = credential.expires;
       }
       principal = normalizePrincipal(principal);
-      if (Object.hasOwn(taskToolSchemas, tool)) {
-        if (signal?.aborted) throw new AppError('cancelled', 'Call cancelled', 408);
-        const output = result(this.handleTasks(tool as TaskToolName, input, principal));
-        status = output.isError ? 'tool_error' : 'ok';
-        if (!output.isError) this.calendar.requestSync();
-        return output;
-      }
-      if (principal.bindingMode === 'none') throw new AppError('ERR_NO_WORKSPACE_BINDING', 'Cloud Agent has no workspace binding; use the task tools', 403);
+      if (principal.bindingMode === 'none') throw new AppError('ERR_NO_WORKSPACE_BINDING', 'Client has no workspace binding', 403);
       if (!Object.hasOwn(toolSchemas, tool)) throw new AppError('unknown_tool', 'Unknown tool');
       const name = tool as ToolName;
       const args = toolSchemas[name].parse(input);
-      if (principal.agentRole === 'observer' && toolScope(name) !== 'read') throw new AppError('forbidden', 'Observer agents have read-only access', 403);
-      // Server-side tools can use offline devices, but still require a live device/project grant.
-      if (name.startsWith('kanban_')) {
-        if (deviceId) {
-          const device = this.store.get<Device>('devices', deviceId);
-          if (!device || device.revoked || device.paused) throw new AppError('device_unavailable', 'Device is paused, revoked or unknown', 503);
-          if (device.assistSessionId) {
-            if (!context?.tokenHash || context.family !== principal.authorizationId) throw new AppError('assist_forbidden', 'A bound client credential is required', 403);
-            const effective = this.assist.principal(device, principal, projectId);
-            if (!effective) throw new AppError('assist_forbidden', 'Client is not authorized for this assistance session or project', 403);
-            principal = effective;
-          }
-          if (!projectGranted(principal, deviceId, projectId)) throw new AppError('forbidden', 'Device/project pair is outside token grants', 403);
-          if (!configuredProjects(device).some(project => project.id === projectId)) throw new AppError('unknown_project', 'Project is not registered');
-        } else {
-          const candidates = this.store.all<Device>('devices').filter(device =>
-            !device.revoked && !device.paused && !device.assistSessionId
-            && projectGranted(principal, device.id, projectId)
-            && configuredProjects(device).some(project => project.id === projectId));
-          if (!candidates.length) throw new AppError('forbidden', 'No authorized device/project pair is available', 403);
-          const online = candidates.filter(device => this.connections.get(device.id)?.ready);
-          const preferred = online.length ? online : candidates;
-          if (preferred.length === 1) deviceId = preferred[0]!.id;
-          if (name === 'kanban_claim_task' && !deviceId) throw new AppError('device_required', 'Specify deviceId; more than one authorized device covers this project', 400);
-        }
-        if (principal.tools && !principal.tools.includes(name)) throw new AppError('tool_forbidden', 'Tool is disabled for this client authorization', 403);
-        if (!principal.scopes.includes(toolScope(name))) throw new AppError('forbidden', 'Token lacks the required tool scope', 403);
-        const output = result(this.handleKanban(name, args as Record<string, unknown>, projectId, principal, deviceId));
-        this.calendar.requestSync();
-        if (!output.isError && deviceId) this.kanban.renewLease(projectId, principal.id, deviceId);
-        status = output.isError ? 'tool_error' : 'ok'; return output;
-      }
       if (!deviceId) {
         const devices = this.devices(principal).filter(device => device.online && !device.paused);
         if (devices.length !== 1) throw new AppError('device_required', 'Specify deviceId; no unambiguous online device');
@@ -375,49 +393,14 @@ export class Hub {
       if (connection.inFlight >= 32 || this.pending.size >= 256) throw new AppError('busy', 'Too many concurrent calls', 429);
       const registered = this.store.get<Device>('devices', deviceId)!;
       if (registered.capabilities && !registered.capabilities.includes(name)) throw new AppError('capability_unavailable', 'Runner does not advertise this tool');
-      const mutationPaths = extractMutationPaths(name, args as Record<string, unknown>);
-      const reviewWarnings = mutationPaths.length ? this.kanban.checkReviewFingerprint(projectId, mutationPaths, deviceId) : [];
       if (signal?.aborted) throw new AppError('cancelled', 'Call cancelled', 408);
-      // Activity is scoped to the actual worker, not the Runner's device-wide heartbeat.
-      this.kanban.renewLease(projectId, principal.id, deviceId);
-      let output = await this.dispatch(connection, deviceId, principal, name, args, signal, context);
-      if (!output.isError) {
-        if (!principal.assist && !selectedDevice?.assistSessionId && (name === 'save_project_note' || name === 'get_project_context')) {
-          // Advisory caching must not replace a successful Runner receipt after a concurrent policy edit.
-          try {
-            const contextProject = output.structuredContent?.project as { root?: string } | undefined;
-            const policy = this.kanban.workspaceFor(principal, projectId, deviceId);
-            const note = name === 'save_project_note' ? { text: toolSchemas.save_project_note.parse(args).text, updated: Date.now() } : output.structuredContent?.note as { text?: unknown; updated?: unknown } | undefined;
-            if (policy.root && (!contextProject?.root || contextProject.root === policy.root)) {
-              const key = hash(JSON.stringify([principal.id, deviceId, projectId, policy.root]));
-              if (typeof note?.text === 'string') this.store.put('projectNotes', key, { text: note.text.slice(0, 8192), updated: typeof note.updated === 'number' && Number.isFinite(note.updated) ? note.updated : Date.now() });
-              else if (name === 'get_project_context') this.store.delete('projectNotes', key);
-            }
-          } catch { /* The cache is optional context, never the outcome of a machine operation. */ }
-        }
-        this.kanban.renewLease(projectId, principal.id, deviceId);
-        if (mutationPaths.length && !('dryRun' in args && args.dryRun)) {
-          // Diff receipts list only changed files; expectedSha256 may contain unused entries.
-          const changes = output.structuredContent?.changes;
-          const actualPaths = name === 'apply_unified_diff'
-            ? (Array.isArray(changes) ? changes.flatMap(change => typeof change?.path === 'string' ? [change.path] : []) : [])
-            : mutationPaths;
-          this.kanban.recordActualPaths(projectId, principal.id, deviceId, actualPaths);
-        }
-        if (reviewWarnings.length) {
-          const warned = output.structuredContent
-            ? result({ ...output.structuredContent, reviewWarnings })
-            : { ...output, content: output.content.map((item, index) => index === 0 ? { ...item, text: `${item.text}\nReview fingerprint warnings:\n${reviewWarnings.join('\n')}` } : item) };
-          // Advisory metadata must not turn a completed mutation into a transport error.
-          if (!warned.isError && Buffer.byteLength(JSON.stringify(warned)) < MAX_FRAME) output = warned;
-        }
-      }
+      const output = await this.dispatch(connection, deviceId, principal, name, args, signal, context);
       status = output.isError ? 'tool_error' : 'ok'; return output;
     } finally {
       this.store.audit({ principal: context?.actorId ?? principal.id, deviceId, projectId, tool, argsHash: hash(JSON.stringify(input)), status, durationMs: Date.now() - started });
     }
   }
-  private dispatch(connection: Connection, deviceId: string, principal: Principal, tool: string, args: Record<string, unknown>, signal?: AbortSignal, context?: InvocationContext): Promise<ToolResult> {
+  private dispatch(connection: Connection, deviceId: string, principal: Principal, tool: string, args: Record<string, unknown>, signal?: AbortSignal, context?: InvocationContext, frame?: Record<string, unknown>, timeoutMs = 45000): Promise<ToolResult> {
     return new Promise((resolve, reject) => {
       const id = randomUUID();
       const cancel = (error?: AppError) => {
@@ -431,7 +414,7 @@ export class Hub {
       const abort = () => cancel();
       if (signal?.aborted) { reject(new AppError('cancelled', 'Call cancelled', 408)); return; }
       const finish = <T>(callback: (value: T) => void) => (value: T) => { signal?.removeEventListener('abort', abort); callback(value); };
-      const deadline = Math.min(45000, context?.expires ? context.expires - Date.now() : 45000);
+      const deadline = Math.min(timeoutMs, context?.expires ? context.expires - Date.now() : timeoutMs);
       if (deadline <= 0) { reject(new AppError('credential_expired', 'Credential expired before dispatch', 401)); return; }
       const timer = setTimeout(cancel, deadline).unref();
       this.pending.set(id, { deviceId, connection, family: context?.family, cancel, timer, resolve: finish(resolve), reject: finish(reject) });
@@ -440,11 +423,12 @@ export class Hub {
       // Protocol-v2 Runners released before v0.5.0 only recognize machine scopes.
       // Task/calendar authority is enforced here and must never enter a Runner call.
       const runnerPrincipal = principalSchema.parse({ ...principal, scopes: principal.scopes.filter(scope => MACHINE_SCOPES.some(machine => machine === scope)) });
-      connection.socket.send(JSON.stringify({ type: 'call', id, tool, args, principal: runnerPrincipal }), error => { if (error) cancel(); });
+      connection.socket.send(JSON.stringify(frame ? { ...frame, id, principal: runnerPrincipal } : { type: 'call', id, tool, args, principal: runnerPrincipal }), error => { if (error) cancel(); });
     });
   }
   close() {
     this.closed = true;
+    for (const run of [...this.localRuns.values()]) this.endLocalRun(run.frame.eventId, new Error('Server shutdown'));
     clearInterval(this.timer);
     clearInterval(this.permissionTimer);
     this.store.off('assistEnded', this.endAssist);

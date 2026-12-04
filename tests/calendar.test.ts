@@ -2,16 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { Calendar, parseCalendarData, validateCalendarConfig } from '../src/server/calendar.js';
-import { Kanban } from '../src/server/kanban.js';
 import { Store } from '../src/server/store.js';
 import { loadServerConfig } from '../src/server/config.js';
 import { fixture } from './helpers.js';
 
 async function setup(t: { after: (callback: () => Promise<void>) => void }) {
-  const f = await fixture(), store = new Store(path.join(f.directory, 'calendar.sqlite')), kanban = new Kanban(store), calendars: Calendar[] = [];
+  const f = await fixture(), store = new Store(path.join(f.directory, 'calendar.sqlite')), calendars: Calendar[] = [];
   t.after(async () => { for (const calendar of calendars) await calendar.close(); store.close(); await f.cleanup(); });
   const calendar = (config: ConstructorParameters<typeof Calendar>[1], request: typeof fetch) => { const calendar = new Calendar(store, config, request); calendars.push(calendar); return calendar; };
-  return { store, kanban, calendar };
+  return { store, calendar };
 }
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 
@@ -83,34 +82,6 @@ test('Google all-day events use the calendar timezone rather than assuming UTC m
   assert.deepEqual(adapter.context().busy, [{ start: Date.parse(`${date}T00:00:00+08:00`), end: Date.parse(`${end}T00:00:00+08:00`) }]);
 });
 
-test('high-risk reviews and deadlines write idempotently to a separate Google calendar, then update and remove', async t => {
-  const { store, kanban, calendar } = await setup(t);
-  const task = kanban.create(null, { title: 'Risky review', description: '', requiresReview: true, riskLevel: 'high' }, 'admin');
-  kanban.claim(task.id, null, 'cloud', null); kanban.submitReview(task.id, null, { proposedCommitMessage: '', aiSummary: 'Evidence', fileHashes: {} });
-  const revision = kanban.task(task.id).revision, methods: string[] = [];
-  let eventId = '';
-  const adapter = calendar({ provider: 'google', accessToken: 'test', calendarId: 'personal' }, async (input, init) => {
-    const url = String(input), method = init?.method ?? 'GET';
-    methods.push(`${method} ${url}`);
-    if (method === 'GET') return json({ items: [] });
-    if (url.endsWith('/calendars')) { assert.equal(JSON.parse(String(init?.body)).summary, 'HomeAgent Tasks'); return json({ id: 'tasks-calendar' }); }
-    assert.ok(url.includes('/calendars/tasks-calendar/events'));
-    if (method === 'DELETE') return new Response(null, { status: 204 });
-    const body = JSON.parse(String(init?.body));
-    assert.ok(body.summary.startsWith('[REVIEW]')); assert.equal(body.transparency, 'transparent');
-    eventId = body.id ?? eventId;
-    return json({ id: eventId });
-  });
-  await adapter.sync();
-  assert.ok(eventId); assert.equal(kanban.task(task.id).calendarEventId, eventId); assert.equal(kanban.task(task.id).revision, revision, 'calendar metadata cannot create form conflicts');
-  await adapter.sync(); assert.equal(methods.filter(method => method.startsWith('POST')).length, 2, 'calendar and event created only once');
-  const current = kanban.task(task.id); current.title = 'Updated title'; store.put('tasks', current.id, current);
-  await adapter.sync(); assert.equal(methods.filter(method => method.startsWith('PATCH')).length, 1);
-  kanban.administer(task.id, null, revision, { action: 'approve' });
-  await adapter.sync(); assert.equal(methods.filter(method => method.startsWith('DELETE')).length, 1); assert.equal(kanban.task(task.id).calendarEventId, null);
-  await adapter.sync(); assert.equal(methods.filter(method => method.startsWith('DELETE')).length, 1);
-});
-
 test('Google refresh tokens renew access without leaking credentials and concurrent syncs share one request', async t => {
   const { calendar } = await setup(t); let refreshes = 0, reads = 0;
   const adapter = calendar({ provider: 'google', clientId: 'test-client', clientSecret: 'test-secret', refreshToken: 'test-refresh' }, async (input, init) => {
@@ -135,24 +106,6 @@ test('CalDAV parsing handles UTC expansion, all-day events, folded text and dura
   assert.throws(() => parseCalendarData(calendarXml(ics.replace('DURATION:PT1H', 'RRULE:FREQ=DAILY'))));
   assert.throws(() => parseCalendarData(calendarXml(ics).replace('200 OK', '403 Forbidden')));
   assert.throws(() => parseCalendarData('<html>not a calendar</html>'));
-});
-
-test('CalDAV reads with expanded REPORT, writes folded UTC task events to a dedicated collection and removes completion', async t => {
-  const { kanban, calendar } = await setup(t), now = Date.now(), calls: Array<{ url: string; method: string; body: string }> = [];
-  const task = kanban.create(null, { title: 'Deadline\n' + '中文'.repeat(60), description: '', requiresReview: false, riskLevel: 'low', dueAt: now + 3600000 }, 'admin');
-  const adapter = calendar({ provider: 'caldav', url: 'https://calendar.example/personal/', tasksUrl: 'https://calendar.example/tasks/', username: 'calendar-user', password: 'calendar-secret' }, async (input, init) => {
-    const url = String(input), method = init?.method ?? 'GET', body = String(init?.body ?? ''); calls.push({ url, method, body });
-    if (method === 'REPORT') { assert.ok(body.includes('<C:expand')); return new Response('<D:multistatus xmlns:D="DAV:"/>', { status: 207 }); }
-    assert.ok(url.startsWith('https://calendar.example/tasks/'));
-    if (method === 'DELETE') return new Response(null, { status: 204 });
-    assert.equal(method, 'PUT'); assert.ok(body.includes('TRANSP:TRANSPARENT'));
-    assert.ok(body.includes('\\n')); for (const line of body.split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75);
-    return new Response(null, { status: 201, headers: { etag: '"v1"' } });
-  });
-  await adapter.sync(); assert.ok(kanban.task(task.id).calendarEventId);
-  await adapter.sync(); assert.equal(calls.filter(call => call.method === 'PUT').length, 1);
-  kanban.claim(task.id, null, 'cloud', null); kanban.submitReview(task.id, null, { proposedCommitMessage: '', aiSummary: '', fileHashes: {} });
-  await adapter.sync(); assert.equal(calls.filter(call => call.method === 'DELETE').length, 1);
 });
 
 test('oversized or malformed provider responses fail closed and do not create free-time claims', async t => {

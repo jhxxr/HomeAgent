@@ -1,6 +1,7 @@
 import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const lock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
@@ -8,6 +9,11 @@ const packages = Object.entries(lock.packages)
   .filter(([location, entry]) => location.startsWith('node_modules/') && !entry.dev && !entry.link)
   .sort(([a], [b]) => a.localeCompare(b, 'en'));
 const sections = [];
+// http_ece's npm tarball omits LICENSE. Audited from its npm gitHead, not a floating branch.
+const reviewedLicenses = {
+  'http_ece@1.2.0': { file: 'licenses/http_ece-1.2.0-LICENSE.txt', sha256: '717363ac0c7f0883042868db171cfed1f4b423119249eac9bce5131291017ea8',
+    upstream: 'web-push-libs/encrypted-content-encoding@0562510a30819f52424724a6fd5504becacd98a1/LICENSE' },
+};
 for (const [location, entry] of packages) {
   const directory = path.join(root, location);
   let manifest;
@@ -17,8 +23,14 @@ for (const [location, entry] of packages) {
   const files = (await readdir(directory))
     .filter(name => /^(licen[cs]e|copying|notice)(?:$|[.-])/i.test(name))
     .sort();
-  if (!files.length) throw new Error(`No license/notice file found in ${location}; review its distribution manually`);
   const texts = [];
+  if (!files.length) {
+    const reviewed = reviewedLicenses[`${manifest.name}@${manifest.version}`];
+    if (!reviewed) throw new Error(`No license/notice file found in ${location}; review its distribution manually`);
+    const bytes = await readFile(path.join(root, reviewed.file));
+    if (createHash('sha256').update(bytes).digest('hex') !== reviewed.sha256) throw new Error(`Reviewed upstream license changed: ${reviewed.file}`);
+    texts.push(`--- LICENSE (npm tarball omission; upstream ${reviewed.upstream}) ---\n${bytes.toString('utf8').replace(/\r\n/g, '\n').trim()}`);
+  }
   for (const name of files) {
     const text = (await readFile(path.join(directory, name), 'utf8')).replace(/\r\n/g, '\n').trim();
     texts.push(`--- ${name} ---\n${text}`);

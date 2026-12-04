@@ -1,0 +1,208 @@
+import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { opendir } from 'node:fs/promises';
+import path from 'node:path';
+import { AppError } from '../shared/protocol.js';
+import type { BridgeAction, InstalledHarnessInfo, RunBridgeResponse, RunExecute, RunFinished, RunnerToServerMsg } from '../shared/protocol-v2.js';
+import { approvalDigest } from '../shared/approval-digest.js';
+import { inside, type ProjectConfig, type RunnerConfig } from './config.js';
+import { runHarnessTurn, resolveInstalledHarnesses } from './harnesses/index.js';
+import type { HarnessTurnOptions } from './harnesses/types.js';
+import { createLocalIpc } from './harnesses/local-ipc.js';
+import { prepareWorktree } from './harnesses/worktree-manager.js';
+import { ensureSharedMemory, readSharedMemory, writeSharedMemory, recordRecentAlert, SHARED_MEMORY_FILES } from './harnesses/shared-memory.js';
+import { localGitArgs, localGitEnvironment } from './harnesses/local-git.js';
+import { Policy } from './policy.js';
+
+const exec = promisify(execFile);
+let discovered: Promise<InstalledHarnessInfo[]> | undefined;
+export interface HarnessRuntimeOptions {
+  harnesses?: InstalledHarnessInfo[];
+  runTurn?: (options: HarnessTurnOptions) => Promise<{ vendorSessionId: string; finalText: string; deferred: boolean }>;
+}
+interface Reply { resolve: (value: { ok: boolean; decision?: 'allow' | 'deny' | 'defer'; message?: string }) => void; timer: NodeJS.Timeout; eventId: string }
+const truncate = (text: string, max: number) => { const bytes = Buffer.from(text); return bytes.length <= max ? text : bytes.subarray(0, max).toString('utf8').replace(/\uFFFD$/, ''); };
+
+/** Source development uses the same bridge through the installed tsx loader. */
+export function localBridgeLaunch(): { bridgeScriptPath: string; bridgeArgs: string[] } {
+  const source = import.meta.url.endsWith('.ts');
+  const bridgeScriptPath = fileURLToPath(new URL(source ? './harnesses/ha-local-bridge.ts' : './harnesses/ha-local-bridge.js', import.meta.url));
+  return { bridgeScriptPath, bridgeArgs: source ? ['--import', import.meta.resolve('tsx'), bridgeScriptPath] : [bridgeScriptPath] };
+}
+
+/** Owns local bridge lifetimes. No CLI process, socket or pending call survives a run. */
+export class HarnessRuntime {
+  private replies = new Map<string, Reply>();
+  constructor(private config: RunnerConfig, private authorize: (frame: RunExecute) => ProjectConfig, private options: HarnessRuntimeOptions = {}) {}
+  async installed() { return this.options.harnesses ?? await (discovered ??= Promise.resolve(resolveInstalledHarnesses())); }
+  respond(message: RunBridgeResponse) {
+    const pending = this.replies.get(message.requestId);
+    if (pending) { clearTimeout(pending.timer); this.replies.delete(message.requestId); pending.resolve({ ok: message.ok, ...(message.decision ? { decision: message.decision } : {}), ...(message.message ? { message: message.message } : {}) }); }
+  }
+  private request(frame: RunExecute, action: BridgeAction, send: (frame: RunnerToServerMsg) => void) {
+    return new Promise<{ ok: boolean; decision?: 'allow' | 'deny' | 'defer'; message?: string }>(resolve => {
+      const requestId = randomUUID();
+      const timer = setTimeout(() => { this.replies.delete(requestId); resolve({ ok: false, decision: 'defer', message: 'Control-plane bridge response timed out' }); }, 60000).unref();
+      this.replies.set(requestId, { resolve, timer, eventId: frame.eventId });
+      send({ type: 'run.bridge_request', requestId, eventId: frame.eventId, sessionId: frame.sessionId, scopeKey: frame.scopeKey, action });
+    });
+  }
+  async execute(frame: RunExecute, send: (message: RunnerToServerMsg) => void, signal: AbortSignal): Promise<RunFinished> {
+    let vendorId = frame.vendorSessionId, finalText = '', deferred = false;
+    const base = { type: 'run.finished' as const, eventId: frame.eventId, sessionId: frame.sessionId };
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+    const timeout = setTimeout(() => controller.abort(new Error('CLI time limit exceeded')), frame.timeoutMs).unref();
+    let bridge: Awaited<ReturnType<typeof createLocalIpc>> | undefined;
+    try {
+      controller.signal.throwIfAborted();
+      const project = this.authorize(frame);
+      const info = (await this.installed()).find(item => item.kind === frame.harness);
+      if (!info) throw new AppError('harness_unavailable', `The Runner does not have ${frame.harness} installed`, 409);
+      controller.signal.throwIfAborted();
+      const worktree = await prepareWorktree({ projectRoot: project.root, stateDir: this.config.stateDir, sessionId: frame.sessionId, isolated: frame.worktreePath ? path.resolve(frame.worktreePath) !== path.resolve(project.root) : frame.useIsolatedWorktree, resumePath: frame.worktreePath, branchName: frame.branchName, signal: controller.signal });
+      controller.signal.throwIfAborted();
+      this.authorize(frame);
+      if (frame.principal.runtimeWorktreeOnly && path.resolve(worktree.worktreePath) === path.resolve(project.root)) throw new AppError('worktree_required', 'This scope requires an isolated worktree', 403);
+      let memory = await ensureSharedMemory(worktree.worktreePath, { initialIndex: frame.memoryIndex });
+      if (frame.replaceMemoryIndex) {
+        if (frame.memoryIndex === undefined) throw new AppError('memory_draft_missing', 'An explicit memory draft requires its content');
+        await writeSharedMemory(worktree.worktreePath, 'MEMORY.md', frame.memoryIndex);
+        memory = await ensureSharedMemory(worktree.worktreePath);
+      }
+      const initialMemoryIndex = await readSharedMemory(worktree.worktreePath, 'MEMORY.md');
+      for (const alert of frame.recentAlerts ?? []) await recordRecentAlert(worktree.worktreePath, alert);
+      // Registered session worktrees live under Runner state. Only that exact
+      // directory becomes readable; retain the normal path/name/link checks.
+      const localPolicy = new Policy({ ...this.config, stateDir: path.join(worktree.worktreePath, '.homeagent'),
+        protectedPaths: (this.config.protectedPaths ?? []).filter(item => !inside(item, worktree.worktreePath)) });
+      const localProject = { ...project, root: worktree.worktreePath, filesystemScope: 'project' as const };
+      const memoryPolicy = new Policy({ ...localPolicy.config, stateDir: path.join(worktree.worktreePath, '.homeagent', '.ha-memory-sync.json') });
+      const memoryProject = { ...localProject, deniedNames: project.deniedNames.filter(name => name.toLowerCase() !== '.homeagent') };
+      const entries: string[] = [];
+      const list = async (relative = '.', depth = 0): Promise<void> => {
+        if (entries.length >= 160 || depth > 2) return;
+        for await (const item of await opendir(path.join(worktree.worktreePath, relative))) {
+          if (entries.length >= 160 || controller.signal.aborted) break;
+          const name = path.join(relative, item.name);
+          try { await localPolicy.resolve(localProject, name); } catch { continue; }
+          entries.push(`${name.replace(/\\/g, '/')}${item.isDirectory() ? '/' : ''}`);
+          if (item.isDirectory()) await list(name, depth + 1);
+        }
+      };
+      await list();
+      let consumed = false;
+      const wasDeferredRef = { deferred: false };
+      const permission = async (toolName: string, args: Record<string, unknown>): Promise<'allow' | 'deny' | 'defer'> => {
+        if (controller.signal.aborted) return 'deny';
+        this.authorize(frame);
+        const lower = toolName.toLowerCase();
+        const read = /^(?:read|glob|grep|ls|read_file|list_files)$/.test(lower);
+        const file = /write|edit|filechange|apply.?patch|notebook/i.test(toolName);
+        const command = /bash|shell|commandexecution|exec|terminal/i.test(toolName);
+        const shellGranted = frame.principal.scopes.includes('execute') && frame.principal.unrestrictedExecution
+          && project.commandMode === 'unrestricted' && frame.principal.scopes.includes('git')
+          && project.allowGitWrite && project.allowGitNetwork && project.allowGitPush;
+        if (!read && (frame.readOnly || file && (!frame.principal.scopes.includes('write') || project.readOnly) || command && (!shellGranted || project.readOnly))) return 'deny';
+        // Native permission callbacks have provider-specific argument names. Paths remain bound to this worktree.
+        const paths: string[] = [];
+        const collect = (value: unknown, depth = 0): boolean => {
+          if (depth > 12) return false;
+          if (Array.isArray(value)) return value.every(item => collect(item, depth + 1));
+          if (value && typeof value === 'object') for (const [key, child] of Object.entries(value)) {
+            if (['path', 'file_path', 'move_path', 'cwd', 'workdir', 'workingDirectory', 'grantRoot'].includes(key) && typeof child === 'string') paths.push(child);
+            else if (key === 'paths' && Array.isArray(child)) {
+              if (!child.every(item => typeof item === 'string')) return false;
+              paths.push(...child as string[]);
+            }
+            else if (key === 'pattern' && typeof child === 'string' && (path.isAbsolute(child) || /(^|[\\/])\.\.([\\/]|$)/.test(child))) return false;
+            else if (typeof child === 'object' && !collect(child, depth + 1)) return false;
+          }
+          return true;
+        };
+        if (!collect(args)) return 'deny';
+        for (const name of paths) {
+          const relative = path.relative(worktree.worktreePath, path.resolve(worktree.worktreePath, name)).replace(/\\/g, '/');
+          const equal = (left: string, right: string) => process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+          const memoryNote = SHARED_MEMORY_FILES.some(file => equal(relative, `.homeagent/${file}`));
+          // Only the three public notes are readable through the native tool gate.
+          // The directory, synchronization metadata and all other private files stay excluded.
+          try { await (memoryNote ? memoryPolicy : localPolicy).resolve(memoryNote ? memoryProject : localProject, name, !read); } catch { return 'deny'; }
+        }
+        if (read) return paths.length ? 'allow' : 'deny';
+        if (!file && !command) return 'deny';
+        const digest = approvalDigest(toolName, args, worktree.worktreePath);
+        if (!consumed && frame.oneShotApprovedDigest && frame.oneShotApprovedDigest.expiresAt > Date.now() && frame.oneShotApprovedDigest.cmdDigest === digest) {
+          consumed = true; return 'allow';
+        }
+        const preview = typeof args.diff === 'string' ? args.diff : typeof args.patch === 'string' ? args.patch
+          : Array.isArray(args.changes) ? args.changes.map(change => {
+            if (!change || typeof change !== 'object') return '';
+            const item = change as Record<string, unknown>;
+            return typeof item.diff === 'string' ? `--- ${String(item.path ?? '')}\n${item.diff}` : '';
+          }).filter(Boolean).join('\n\n')
+          : typeof args.old_string === 'string' && typeof args.new_string === 'string' ? `--- before\n${args.old_string}\n+++ after\n${args.new_string}`
+          : typeof args.content === 'string' ? args.content : undefined;
+        const response = await this.request(frame, { kind: 'ask_permission', toolName, toolArgs: args, riskReason: truncate(`Local ${frame.harness} requested ${toolName}${typeof args.reason === 'string' ? `: ${args.reason}` : ''}`, 4000),
+          ...(preview ? { diffPreview: truncate(preview, 24000) } : {}) }, send);
+        if (response.decision === 'defer') {
+          deferred = true; wasDeferredRef.deferred = true;
+          // The MCP permission hook has no SDK control response event to wake an adapter.
+          // Abort its owned process as soon as the durable control plane says to sleep.
+          queueMicrotask(() => controller.abort(new Error('Action deferred for human approval')));
+        }
+        return response.decision ?? 'deny';
+      };
+      bridge = await createLocalIpc({ eventId: frame.eventId, sessionId: frame.sessionId, scopeKey: frame.scopeKey, signal: controller.signal,
+        onAction: async action => {
+          if (action.kind === 'ask_permission') return { ok: true, decision: await permission(action.toolName, action.toolArgs) };
+          return this.request(frame, action, send);
+        } });
+      const init = (id: string) => {
+        this.authorize(frame); vendorId = id;
+        send({ type: 'run.init_ack', eventId: frame.eventId, sessionId: frame.sessionId, vendorSessionId: id, ...worktree });
+      };
+      // Establish the local directory pointer before a CLI can issue bridge calls.
+      send({ type: 'run.init_ack', eventId: frame.eventId, sessionId: frame.sessionId, ...(vendorId ? { vendorSessionId: vendorId } : {}), memoryIndex: initialMemoryIndex, ...worktree });
+      const bridgeHint = `Use the HomeAgent bridge to set a follow-up or hand work to another engine. Routine checks should finish silently. Read only permitted paths inside this worktree. A bounded entry index (not a complete tree) follows:\n${truncate(entries.join('\n'), 12000)}`;
+      const promptBudget = 131072 - Buffer.byteLength(memory.index) - Buffer.byteLength(bridgeHint) - 16;
+      const result = await (this.options.runTurn ?? runHarnessTurn)({
+        harnessInfo: info, worktreePath: worktree.worktreePath,
+        ...localBridgeLaunch(),
+        ipcPath: bridge.ipcPath, ipcToken: bridge.token, eventId: frame.eventId, sessionId: frame.sessionId, scopeKey: frame.scopeKey,
+        vendorSessionId: vendorId, prompt: `${truncate(frame.prompt, promptBudget)}\n\n${memory.index}\n\n${bridgeHint}`,
+        maxTurns: frame.maxTurns, timeoutMs: frame.timeoutMs, readOnly: frame.readOnly, deniedNames: project.deniedNames, signal: controller.signal, wasDeferredRef,
+        onInitSession: init, onProgress: summary => { this.authorize(frame); send({ type: 'run.progress', eventId: frame.eventId, sessionId: frame.sessionId, summary: truncate(summary, 2048) }); },
+        onApprovalGate: permission,
+      });
+      vendorId = result.vendorSessionId || vendorId; deferred ||= result.deferred || wasDeferredRef.deferred;
+      // A CLI may settle just as cancellation or revocation arrives. Recheck
+      // before applying its proposal; a deliberate approval defer may abort.
+      if (!deferred) { controller.signal.throwIfAborted(); this.authorize(frame); }
+      if (!deferred && frame.maintenance && result.finalText.trim().startsWith('{')) {
+        // Maintenance proposes a bounded index; the model itself receives no write tools.
+        let proposal: unknown;
+        try { proposal = JSON.parse(result.finalText); } catch { /* Ordinary read-only answers need not be JSON. */ }
+        if (proposal && typeof proposal === 'object' && typeof (proposal as { homeagentMemory?: unknown }).homeagentMemory === 'string') {
+          await writeSharedMemory(worktree.worktreePath, 'MEMORY.md', (proposal as { homeagentMemory: string }).homeagentMemory);
+        }
+      }
+      const memoryIndex = await readSharedMemory(worktree.worktreePath, 'MEMORY.md');
+      let diffStat: string | undefined;
+      try { diffStat = truncate((await exec('git', localGitArgs(['--no-optional-locks', 'diff', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD']), { cwd: worktree.worktreePath, env: localGitEnvironment(), windowsHide: true, timeout: 5000, maxBuffer: 32768, signal: controller.signal })).stdout, 16384); } catch { /* Non-Git projects have no diff stat. */ }
+      if (!deferred) { controller.signal.throwIfAborted(); this.authorize(frame); }
+      finalText = result.finalText;
+      return { ...base, vendorSessionId: vendorId, outcome: deferred ? 'deferred' : 'completed', finalText: truncate(finalText, 65536), diffStat, memoryIndex };
+    } catch (error) {
+      return { ...base, vendorSessionId: vendorId, outcome: deferred ? 'deferred' : signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed', finalText: truncate(finalText, 65536), error: truncate(error instanceof Error ? error.message : 'Local CLI failed', 2048) };
+    } finally {
+      clearTimeout(timeout); signal.removeEventListener('abort', abort);
+      for (const [id, reply] of this.replies) if (reply.eventId === frame.eventId) { clearTimeout(reply.timer); this.replies.delete(id); reply.resolve({ ok: false, decision: 'deny', message: 'Run ended' }); }
+      await bridge?.close();
+    }
+  }
+}

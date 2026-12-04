@@ -1,10 +1,10 @@
 import { RUNNER_PROTOCOL, VERSION } from '../shared/protocol.js';
-import { kanbanView } from './kanban-view.js';
+import { runtimeView } from './runtime-view.js';
 
 const paths: Record<string, string> = {
   overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   devices: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 21h8m-4-5v5"/>',
-  kanban: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16M5 8h2m4 0h2m4 0h2M5 12h2m6 0h-2"/>',
+  runtime: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   jobs: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>',
   access: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m3-12a3 3 0 0 1 0 6m0 3a5 5 0 0 1 3 3"/>',
   activity: '<path d="M9 4H5a2 2 0 0 0-2 2v14h14V6a2 2 0 0 0-2-2h-2m-4-1h4v4H9zM7 11h6m-6 4h4m9-6v12"/>',
@@ -31,7 +31,7 @@ function editor(id: string, titleId: string, title: string, formId: string, cont
   </dialog>`;
 }
 
-const consoleNav = (name: string, label: string, count = '') => `<button type="button" class="console-nav-button${name === 'overview' ? ' is-selected' : ''}" data-console-view="${name}" aria-controls="console-view-${name}"${name === 'overview' ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span>${count ? `<span id="${count}" class="console-nav-count nav-count">—</span>` : ''}</button>`;
+const consoleNav = (name: string, label: string, count = '') => `<button type="button" class="console-nav-button${name === 'runtime' ? ' is-selected' : ''}" data-console-view="${name}" aria-controls="console-view-${name}"${name === 'runtime' ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span>${count ? `<span id="${count}" class="console-nav-count nav-count">—</span>` : ''}</button>`;
 
 export const dashboard = `
 <div class="ha-console">
@@ -50,13 +50,14 @@ export const dashboard = `
     </div>
   </div>
   <nav class="console-nav" aria-label="控制台视图">
-    <div class="console-view-links" role="tablist" aria-label="控制台视图">${consoleNav('overview', '运行总览')}${consoleNav('devices', '设备与项目', 'deviceCount')}${consoleNav('kanban', '项目看板')}${consoleNav('jobs', '执行与输出', 'jobCount')}${consoleNav('access', '客户端访问', 'authorizationCount')}${consoleNav('activity', '审计日志')}${consoleNav('settings', '令牌与会话')}</div>
+    <div class="console-view-links" role="tablist" aria-label="控制台视图">${consoleNav('runtime', '事件运行时')}${consoleNav('overview', '设备总览')}${consoleNav('devices', '设备与项目', 'deviceCount')}${consoleNav('jobs', '执行与输出', 'jobCount')}${consoleNav('access', '客户端访问', 'authorizationCount')}${consoleNav('activity', '审计日志')}${consoleNav('settings', '令牌与会话')}</div>
     <div class="console-tools"><button id="consoleRefresh" type="button" class="secondary" aria-label="立即刷新状态">↻ <span>刷新</span></button><button id="consoleFullscreen" type="button" class="secondary" aria-label="进入全屏">⛶ <span>全屏</span></button><button id="logout" type="button" class="secondary">退出</button></div>
   </nav>
-  <div class="console-view-heading"><div><p class="eyebrow">WORKSPACE</p><h2 id="viewTitle" tabindex="-1">运行总览</h2><p id="viewDescription">连接你的开发环境，掌握设备、授权和任务的运行状态。</p></div></div>
+  <div class="console-view-heading"><div><p class="eyebrow">WORKSPACE</p><h2 id="viewTitle" tabindex="-1">事件运行时</h2><p id="viewDescription">提交一句话，查看会话与待批准操作，管理每个范围的记忆和定时器。</p></div></div>
   <p id="notice" role="status" aria-live="polite" aria-atomic="true"></p>
   <noscript><p class="error card">请启用 JavaScript，以查看设备并管理工作空间。</p></noscript>
-  <section id="console-view-overview" class="console-overview" data-console-panel="overview" aria-labelledby="consoleOverviewTitle">
+  ${runtimeView}
+  <section id="console-view-overview" class="console-overview" data-console-panel="overview" aria-labelledby="consoleOverviewTitle" hidden>
     <div class="console-network-panel">
       <div class="console-panel-head"><div><h2 id="consoleOverviewTitle">开发网络<span class="console-heading-note">一个入口，连接你的开发环境</span></h2></div><span class="console-route-label">CLIENT → MCP → RUNNER</span></div>
       <div class="console-network-grid">
@@ -90,7 +91,6 @@ export const dashboard = `
         <div class="toolbar"><label class="search-field">${icon('search')}<input id="deviceSearch" type="search" placeholder="搜索设备或项目" aria-label="搜索设备或项目"></label><label class="filter-field"><span class="sr-only">设备状态</span><select id="deviceFilter"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="paused">已暂停</option></select></label><span id="updated" class="toolbar-note">正在加载…</span></div><div id="devices" class="device-grid" aria-live="polite"></div>
       </section>
   </section>
-  ${kanbanView}
   <section id="console-view-jobs" class="console-management" data-console-panel="jobs" aria-label="任务与输出" hidden>
 <section data-view="jobs" id="jobs-section" aria-label="任务与输出" hidden>
         <section class="card table-card"><div class="section-title"><div><h2>任务与执行记录</h2><p>查看命令输出，或停止正在运行的任务。</p></div><label class="filter-field"><span class="sr-only">任务状态</span><select id="jobFilter"><option value="all">全部任务</option><option value="running">运行中</option><option value="exited">已完成</option><option value="failed">异常结束</option></select></label></div><div class="scroll"><table><thead><tr><th>开始时间</th><th>程序 / 任务</th><th>设备 / 项目</th><th>状态</th><th>输出</th><th>操作</th></tr></thead><tbody id="jobs"></tbody></table></div><p class="table-footnote">设备离线时，显示最近一次观察到的状态。</p></section>
@@ -102,7 +102,7 @@ export const dashboard = `
         <div class="info-banner">${icon('link')}<div><strong>优先使用 OAuth 连接</strong><p>在 AI 客户端填写下方 MCP 地址，按提示选择项目并授权。需要 Bearer Token 的客户端，可在下方创建令牌。</p></div></div>
         <section class="card connect-card"><div class="connect-heading"><span class="feature-icon">${icon('link')}</span><div><h2>让 AI 接入你的工作空间</h2><p>在 Claude、ChatGPT 或 Cursor 中添加 MCP 连接，使用 OAuth 完成授权。</p></div></div><div class="endpoint-row"><code id="endpoint">正在获取 MCP 地址…</code><button id="copyEndpoint" class="secondary" type="button">复制地址</button></div><div class="connect-footer"><span>${icon('shield')}每个客户端只访问你授权的项目</span><a href="/.well-known/oauth-authorization-server" target="_blank" rel="noreferrer">OAuth 元数据 ${icon('arrow')}</a></div></section>
         <section class="card table-card"><div class="section-title"><div><h2>客户端授权</h2><p>按项目管理访问范围，调整权限无需重新复制令牌。</p></div><span class="badge">按项目授权</span></div><div class="scroll"><table><thead><tr><th>客户端</th><th>类型</th><th>访问权限</th><th>项目范围</th><th>有效时间</th><th>操作</th></tr></thead><tbody id="authorizations"></tbody></table></div></section>
-        <details class="card token-create" open><summary>创建客户端令牌<span>Bearer Token</span></summary><p>只选择客户端需要的项目；后续新增的项目不会自动授权。</p><form id="token"><div class="form-grid"><label>客户端名称<input name="name" required maxlength="100" placeholder="例如 Cursor 工作站" autocomplete="off"></label><label>有效天数<input name="days" type="number" min="1" max="365" value="30" required></label><label>访问权限<select name="access"><option value="read">只读查看</option><option value="full">完整开发</option></select></label></div><div class="form-grid"><label>Agent 角色<select name="agentRole"><option value="worker">执行者</option><option value="supervisor">主管</option><option value="observer">观察者</option></select></label><label>目录绑定<select name="bindingMode"><option value="bound_projects">绑定设备项目</option><option value="none">无目录云端 Agent</option></select></label></div><fieldset><legend>任务与日历权限</legend><label class="permission-switch"><input type="checkbox" name="taskScopes" value="tasks:self" checked>我的任务</label><label class="permission-switch"><input type="checkbox" name="taskScopes" value="tasks:dispatch">主管派单</label><label class="permission-switch"><input type="checkbox" name="taskScopes" value="tasks:review">主管审校</label><label class="permission-switch"><input type="checkbox" name="taskScopes" value="calendar:read">日历忙闲</label></fieldset><div class="form-section-label">授权的设备与项目</div><div id="tokenDevices" class="project-targets"></div><p id="tokenStatus" role="status" class="muted"></p><div class="form-submit"><span>令牌仅在创建后显示一次，请妥善保存。</span><button>创建令牌</button></div></form><section id="newTokenPanel" hidden><p class="success">令牌已创建，请复制保存。隐藏后无法再次查看。</p><pre id="newToken"></pre><div class="actions"><button id="copyToken" class="secondary">复制令牌</button><button id="hideToken" class="secondary">隐藏令牌</button></div></section></details>
+        <details class="card token-create" open><summary>创建客户端令牌<span>Bearer Token</span></summary><p>只选择客户端需要的项目；后续新增的项目不会自动授权。</p><form id="token"><div class="form-grid"><label>客户端名称<input name="name" required maxlength="100" placeholder="例如 Cursor 工作站" autocomplete="off"></label><label>有效天数<input name="days" type="number" min="1" max="365" value="30" required></label><label>访问权限<select name="access"><option value="read">只读查看</option><option value="full">完整开发</option></select></label></div><div class="form-section-label">授权的设备与项目</div><div id="tokenDevices" class="project-targets"></div><p id="tokenStatus" role="status" class="muted"></p><div class="form-submit"><span>令牌仅在创建后显示一次，请妥善保存。</span><button>创建令牌</button></div></form><section id="newTokenPanel" hidden><p class="success">令牌已创建，请复制保存。隐藏后无法再次查看。</p><pre id="newToken"></pre><div class="actions"><button id="copyToken" class="secondary">复制令牌</button><button id="hideToken" class="secondary">隐藏令牌</button></div></section></details>
       </section>
   </section>
   <section id="console-view-activity" class="console-management" data-console-panel="activity" aria-label="审计日志" hidden>

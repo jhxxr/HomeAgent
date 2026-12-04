@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { lstat, readFile, realpath, open, copyFile, rename, unlink } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { AppError } from '../shared/protocol.js';
 import type { ProjectConfig } from './config.js';
@@ -9,6 +9,18 @@ import { toolEnvironment } from './processes.js';
 import { Files } from './files.js';
 import { inside } from './config.js';
 import { spawnOwnedProcess, stopOwnedProcess } from './process-tree.js';
+
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+function safeRemoteLabel(value: string): string {
+  try {
+    const url = new URL(value);
+    url.username = ''; url.password = ''; url.search = ''; url.hash = '';
+    return url.href;
+  } catch {
+    const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
+    return scp ? `${scp[1]}:${scp[2]}` : 'configured SSH remote';
+  }
+}
 
 export class Git {
   private owned = new Map<import('node:child_process').ChildProcess, Promise<void>>();
@@ -60,7 +72,10 @@ export class Git {
     await this.policy.resolve(project, '.');
     const entry = path.join(project.root, '.git'), stat = await lstat(entry);
     if (stat.isSymbolicLink()) throw new AppError('git_boundary', 'Symbolic Git metadata is not supported');
-    if (stat.isDirectory()) return entry;
+    if (stat.isDirectory()) {
+      if (project.requireLinkedWorktree) throw new AppError('worktree_required', 'This autonomous scope requires a registered linked worktree');
+      return entry;
+    }
     if (!stat.isFile() || stat.nlink > 1 || !project.gitCommonDir || stat.size > 8192) throw new AppError('git_boundary', 'A linked worktree requires an explicitly configured gitCommonDir');
     const text = await readFile(entry, 'utf8');
     const match = /^gitdir: (.+)\r?\n?$/.exec(text);
@@ -145,6 +160,7 @@ export class Git {
   }
   async invoke(project: ProjectConfig, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     if (args.repository && args.repository !== '.') {
+      if (project.requireLinkedWorktree) throw new AppError('worktree_target', 'Autonomous Git operations are restricted to the exact bound linked worktree');
       const root = await this.policy.resolve(project, String(args.repository));
       project = { ...project, root: await realpath(root) };
     }
@@ -153,10 +169,21 @@ export class Git {
     if (name === 'git_status') return this.run(project, ['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=all'], signal);
     if (name === 'git_log') return this.run(project, ['log', `-${args.limit}`, '--format=%h %aI %an %s'], signal);
     if (name === 'git_branches') {
-      const head = (await this.run(project, ['rev-parse', 'HEAD'], signal)).trim();
+      let head: string | null;
+      try { head = (await this.run(project, ['rev-parse', '--verify', '-q', 'HEAD'], signal)).trim() || null; }
+      catch (error) { if (error instanceof AppError && error.code === 'git_failed' && error.message === 'Git operation failed') head = null; else throw error; }
       const branch = (await this.run(project, ['rev-parse', '--abbrev-ref', 'HEAD'], signal)).trim();
       const branches = (await this.run(project, ['for-each-ref', '--count=100', '--format=%(refname:short)', 'refs/heads'], signal)).trim().split('\n').filter(Boolean);
-      return { head, branch, branches, status: await this.run(project, ['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=all'], signal) };
+      const output: Record<string, unknown> = { head, branch, branches, status: await this.run(project, ['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=all'], signal) };
+      if (args.approvalIndexTree === true) output.indexTree = (await this.run(project, ['write-tree'], signal)).trim();
+      if (typeof args.approvalRemote === 'string') {
+        const remote = args.approvalRemote;
+        if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(remote)) throw new AppError('invalid_remote', 'Select a configured remote name, not a URL or option');
+        const url = (await this.run(project, ['remote', 'get-url', ...(args.approvalPushUrl === true ? ['--push'] : []), remote], signal)).trim();
+        if (!url || url.includes('\n') || !/^(?:https:\/\/|ssh:\/\/|[A-Za-z0-9_.-]+@[^/:\s]+:)/i.test(url)) throw new AppError('git_protocol', 'Approval requires one configured HTTPS/SSH remote destination');
+        output.approvalRemote = remote; output.approvalRemoteUrlSha256 = sha256(url); output.approvalRemoteUrl = safeRemoteLabel(url);
+      }
+      return output;
     }
     if (name === 'git_diff') {
       const paths: string[] = [];
@@ -187,14 +214,27 @@ export class Git {
       const remote = String(args.remote ?? 'origin');
       if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(remote)) throw new AppError('invalid_remote', 'Select a configured remote name, not a URL or option');
       const url = (await this.run(project, ['remote', 'get-url', ...(name === 'git_push' ? ['--push'] : []), remote], signal)).trim();
+      if (!url || url.includes('\n')) throw new AppError('git_remote_ambiguous', 'Git approval supports exactly one effective remote URL');
       if (!/^(?:https:\/\/|ssh:\/\/|[A-Za-z0-9_.-]+@[^/:\s]+:)/i.test(url)) throw new AppError('git_protocol', 'Controlled network Git accepts configured HTTPS/SSH remotes only');
+      if (typeof args.expectedRemoteUrlSha256 === 'string' && sha256(url) !== args.expectedRemoteUrlSha256) throw new AppError('git_remote_changed', 'Effective remote destination changed after approval');
+      if (name !== 'git_fetch' && args.expectedHead !== undefined) {
+        let head: string | null;
+        try { head = (await this.run(project, ['rev-parse', '--verify', '-q', 'HEAD'], signal)).trim() || null; }
+        catch (error) { if (error instanceof AppError && error.code === 'git_failed' && error.message === 'Git operation failed') head = null; else throw error; }
+        const branch = (await this.run(project, ['rev-parse', '--abbrev-ref', 'HEAD'], signal)).trim();
+        if (head !== args.expectedHead || branch !== args.expectedBranch) throw new AppError('git_state_changed', 'Current HEAD or branch changed after approval');
+      }
       const branch = args.branch ? String(args.branch) : undefined;
       if (branch) {
         if (branch.startsWith('-')) throw new AppError('invalid_branch', 'Branch cannot start with an option');
         await this.run(project, ['check-ref-format', '--branch', branch], signal);
       }
       if (name === 'git_pull' && (await this.run(project, ['status', '--porcelain=v1', '--untracked-files=normal'], signal)).trim()) throw new AppError('dirty_worktree', 'Pull requires a clean worktree and index');
+      const urlKey = name === 'git_push' ? 'pushurl' : 'url';
       const flags = ['-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'protocol.ssh.allow=always', '-c', 'submodule.recurse=false'];
+      const remoteEnvironment: NodeJS.ProcessEnv = {
+        GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `remote.${remote}.${urlKey}`, GIT_CONFIG_VALUE_0: url,
+      };
       let filterKeys = '';
       try { filterKeys = await this.run(project, ['config', '--includes', '--null', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process)$'], signal, [], {}, true); }
       catch (error) { if (!(error instanceof AppError && error.message === 'Git operation failed')) throw error; }
@@ -203,14 +243,37 @@ export class Git {
         flags.push('-c', `${key}=`, '-c', `${key.slice(0, key.lastIndexOf('.'))}.required=false`);
       }
       if (name === 'git_push') {
-        const destination = branch ?? (await this.run(project, ['branch', '--show-current'], signal)).trim();
-        if (!destination || destination.startsWith('-')) throw new AppError('invalid_branch', 'Push requires a named branch');
+        const destination = branch ?? String(args.expectedBranch ?? (await this.run(project, ['branch', '--show-current'], signal)).trim());
+        if (!destination || destination === 'HEAD' || destination.startsWith('-')) throw new AppError('invalid_branch', 'Push requires a named branch');
         await this.run(project, ['check-ref-format', '--branch', destination], signal);
-        return this.run(project, ['push', '--no-verify', '--recurse-submodules=no', remote, `HEAD:refs/heads/${destination}`], signal, flags, {}, true);
+        const source = typeof args.expectedHead === 'string' ? args.expectedHead : (await this.run(project, ['rev-parse', '--verify', 'HEAD'], signal)).trim();
+        if (!source) throw new AppError('git_unborn_head', 'Cannot push before the branch has a commit');
+        return this.run(project, ['push', '--no-verify', '--recurse-submodules=no', remote, `${source}:refs/heads/${destination}`], signal, flags, remoteEnvironment, true);
       }
-      return this.run(project, [name === 'git_pull' ? 'pull' : 'fetch', ...(name === 'git_pull' ? ['--ff-only', '--no-rebase'] : []), '--recurse-submodules=no', remote, ...(branch ? [branch] : [])], signal, flags, {}, true);
+      return this.run(project, [name === 'git_pull' ? 'pull' : 'fetch', ...(name === 'git_pull' ? ['--ff-only', '--no-rebase'] : []), '--recurse-submodules=no', remote, ...(branch ? [branch] : [])], signal, flags, remoteEnvironment, true);
     }
     if (name === 'git_commit_paths') return this.commitPaths(project, gitDirectory, args as unknown as { files: { path: string; expectedSha256: string | null }[]; expectedHead: string; message: string }, signal);
+    if (name === 'git_commit' && typeof args.expectedIndexTree === 'string') {
+      const expectedHead = args.expectedHead as string | null;
+      const expectedBranch = String(args.expectedBranch);
+      let currentHead: string | null;
+      try { currentHead = (await this.run(project, ['rev-parse', '--verify', '-q', 'HEAD'], signal)).trim() || null; }
+      catch (error) { if (error instanceof AppError && error.code === 'git_failed' && error.message === 'Git operation failed') currentHead = null; else throw error; }
+      const currentBranch = (await this.run(project, ['rev-parse', '--abbrev-ref', 'HEAD'], signal)).trim();
+      if (currentHead !== expectedHead || currentBranch !== expectedBranch) throw new AppError('git_state_changed', 'Current HEAD or branch changed after approval');
+      if (expectedBranch !== 'HEAD') await this.run(project, ['check-ref-format', '--branch', expectedBranch], signal);
+      await this.run(project, ['cat-file', '-e', `${args.expectedIndexTree}^{tree}`], signal);
+      if (expectedHead) {
+        const currentTree = (await this.run(project, ['rev-parse', '--verify', `${expectedHead}^{tree}`], signal)).trim();
+        if (currentTree === args.expectedIndexTree) throw new AppError('nothing_to_commit', 'The approved index tree has no changes from HEAD');
+      }
+      const parents = expectedHead ? ['-p', expectedHead] : [];
+      const commit = (await this.run(project, ['commit-tree', String(args.expectedIndexTree), ...parents, '-m', String(args.message)], signal)).trim();
+      const reference = expectedBranch === 'HEAD' ? 'HEAD' : `refs/heads/${expectedBranch}`;
+      const previous = expectedHead ?? '0'.repeat(String(args.expectedIndexTree).length);
+      await this.run(project, ['update-ref', '--no-deref', '-m', 'HomeAgent approved commit', reference, commit, previous], signal);
+      return { committed: commit, tree: args.expectedIndexTree, branch: expectedBranch };
+    }
     if (name === 'git_switch_branch') {
       const branch = String(args.branch);
       if (branch.startsWith('-')) throw new AppError('invalid_branch', 'Branch cannot start with an option prefix');

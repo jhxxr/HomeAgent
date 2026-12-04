@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { z } from 'zod';
-import { AppError, MAX_FRAME, RUNNER_PROTOCOL, SCOPES, VERSION, AGENT_ROLES, BINDING_MODES, type ToolResult } from '../shared/protocol.js';
+import { AppError, MAX_FRAME, RUNNER_PROTOCOL, SCOPES, VERSION, type ToolResult } from '../shared/protocol.js';
 import type { ServerConfig } from './config.js';
 import { Store, hash, secret, type Pairing, type Device, type ClientToken, type BrowserSession } from './store.js';
 import { BrowserAuth, Limiter, escapeHtml as h, page } from './security.js';
@@ -15,36 +15,44 @@ import { installPermissionRoutes, permissionState } from './permissions.js';
 import { createMcpEndpoint, type AuthInfo } from './mcp.js';
 import { permissionProjectSchema } from '../shared/permissions.js';
 import { dashboard } from './dashboard.js';
-import { installKanbanRoutes } from './kanban-routes.js';
+import { ServerRuntime } from './runtime.js';
+import { installRuntimeHooks, installRuntimeRoutes, runtimeRawBodies } from './runtime-routes.js';
+import { loadRuntimeConfig } from '../runtime/config.js';
+import type { LlmDriver } from '../runtime/types.js';
+import { WebPushService, installPushRoutes, type WebPushSend } from './push.js';
 
 const tokenInput = z.object({
   name: z.string().min(1).max(100),
   scopes: z.array(z.enum(SCOPES)).min(1),
   devices: z.array(z.string().min(1)).max(100),
-  agentRole: z.enum(AGENT_ROLES).optional(),
-  bindingMode: z.enum(BINDING_MODES).optional(),
+  bindingMode: z.literal('bound_projects').optional(),
   displayName: z.string().trim().min(1).max(128).optional(),
   projects: z.array(z.string().min(1)).nullable().default(null),
   projectGrants: z.record(z.string().uuid(), z.array(z.string().min(1).max(64))).optional(),
   unrestrictedExecution: z.boolean().default(false),
   machineAccess: z.boolean().default(false),
   expiresDays: z.number().int().min(1).max(365).default(30),
-}).strict().refine(value => value.bindingMode === 'none'
-  ? value.devices.length === 0 && Object.keys(value.projectGrants ?? {}).length === 0 && !value.projects?.length
-  : value.devices.length > 0, 'Bound agents require devices; unbound agents must not select devices or projects');
+}).strict().refine(value => value.devices.length > 0, 'Select at least one device');
 const safeNext = (input: unknown) => typeof input === 'string' && input.startsWith('/') && !input.startsWith('//') && !/[\\\u0000-\u0020]/.test(input) ? input : '/';
 const jobResponse = (output: ToolResult) => {
   const value = JSON.parse(output.content[0]!.text) as { message?: string };
   if (output.isError) throw new AppError('job_tool_error', value.message ?? 'Runner rejected the job operation', 409);
   return value;
 };
-export function createHomeServer(config: ServerConfig) {
+export function createHomeServer(config: ServerConfig, options: { runtimeDriver?: LlmDriver; pushSend?: WebPushSend; approvalHotWaitMs?: number } = {}) {
   const store = new Store(config.db), hub = new Hub(store, config.calendar), browser = new BrowserAuth(store, config), oauth = new OAuth(store, browser);
+  const push = new WebPushService(store, config.publicUrl, { send: options.pushSend });
+  const runtime = new ServerRuntime(store, hub, config.runtime ?? loadRuntimeConfig({}, config.db), options.runtimeDriver, push, options);
+  hub.runtimeScopes = () => runtime.store.listScopes();
+  hub.onRuntimeFailure = (...args) => runtime.runnerFailure(...args);
+  hub.onRuntimeDeviceChange = id => {
+    for (const scope of runtime.store.listScopes().filter(scope => scope.deviceId === id)) void runtime.worker.cancelScope(scope.scopeKey);
+  };
   const app = express(), server = createServer(app);
-  const mcp = createMcpEndpoint(store, hub, config.publicUrl);
+  const mcp = createMcpEndpoint(store, hub, config.publicUrl, runtime);
   app.disable('x-powered-by'); app.set('trust proxy', config.trustProxyHops);
   app.use((req, res, next) => {
-    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" });
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" });
     if (config.publicUrl.startsWith('https:')) res.set('Strict-Transport-Security', 'max-age=31536000');
     if (req.headers.origin && req.headers.origin !== config.publicUrl) { res.status(403).json({ error: 'origin_rejected' }); return; }
     // Validate the actual Host header before trusting forwarding headers.
@@ -52,8 +60,13 @@ export function createHomeServer(config: ServerConfig) {
     if (!validHosts.has(req.headers.host ?? '')) { res.status(403).json({ error: 'host_rejected' }); return; }
     next();
   });
-  app.use(express.json({ limit: '512kb' })); app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+  app.use(express.json({ limit: '512kb', verify: (req, _res, body) => {
+    if (req.url?.startsWith('/hooks/runtime/')) runtimeRawBodies.set(req, Buffer.from(body));
+  } })); app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+  installRuntimeHooks(app, runtime);
   app.use('/assets', express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../public'), { dotfiles: 'deny', index: false }));
+  app.get('/sw.js', (_req, res) => res.type('application/javascript').set('Service-Worker-Allowed', '/').sendFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../public/sw.js')));
+  app.get('/manifest.webmanifest', (_req, res) => res.type('application/manifest+json').sendFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../public/manifest.webmanifest')));
   app.get('/health', (_req, res) => { store.db.prepare('SELECT 1').get(); res.json({ status: 'ok', version: VERSION, runnerProtocol: RUNNER_PROTOCOL }); });
   const renderLogin = (nextPath: string, errorMessage = '') => {
     const hasPassword = Boolean(config.password), hasXAuth = Boolean(config.xauth);
@@ -173,7 +186,8 @@ export function createHomeServer(config: ServerConfig) {
   });
   hub.assist.install(app, config.publicUrl, browser.requireSession);
   app.use('/api', browser.requireSession);
-  installKanbanRoutes(app, store, hub, oauth);
+  installPushRoutes(app, push);
+  installRuntimeRoutes(app, runtime, store, hub);
   installPermissionRoutes(app, store, hub);
   app.get('/api/state', (_req, res) => {
     const tokens = store.all<ClientToken>('tokens').filter(token => token.kind !== 'refresh' && token.expires > Date.now()).map(token => store.resolvePermissions(token)).map(({ tokenHash, ...token }) => ({ ...token, tokenId: tokenHash }));
@@ -253,7 +267,7 @@ export function createHomeServer(config: ServerConfig) {
       if (!body.devices.includes(deviceId) || projects.some(id => !(device?.projects as { id: string }[] | undefined)?.some(project => project.id === id))) throw new AppError('invalid_project', 'Qualified project grants must select registered projects on granted devices');
     }
     const id = randomUUID();
-    const token = store.mintToken({ id: `pat:${id}`, kind: 'pat', clientId: body.name, family: id, scopes: body.scopes, devices: body.devices, projects: body.projects, projectGrants: body.projectGrants, agentRole: body.agentRole, bindingMode: body.bindingMode, displayName: body.displayName, unrestrictedExecution: body.unrestrictedExecution, machineAccess: body.machineAccess, expires: Date.now() + body.expiresDays * 86400000 });
+    const token = store.mintToken({ id: `pat:${id}`, kind: 'pat', clientId: body.name, family: id, scopes: body.scopes, devices: body.devices, projects: body.projects, projectGrants: body.projectGrants, bindingMode: body.bindingMode, displayName: body.displayName, unrestrictedExecution: body.unrestrictedExecution, machineAccess: body.machineAccess, expires: Date.now() + body.expiresDays * 86400000 });
     store.audit({ principal: 'admin', deviceId: '', projectId: '', tool: 'token.created', argsHash: hash(id), status: 'ok', durationMs: 0 });
     res.status(201).json({ token, tokenId: hash(token) });
   });
@@ -321,10 +335,10 @@ export function createHomeServer(config: ServerConfig) {
   const prune = setInterval(() => store.prune(config.retentionDays), 3600000).unref();
   server.requestTimeout = 60000; server.headersTimeout = 15000;
   return {
-    app, server, store, hub, oauth, browser,
-    listen: () => new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, () => { server.off('error', reject); resolve(); }); }),
+    app, server, store, hub, oauth, browser, runtime, push,
+    listen: () => new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, () => { server.off('error', reject); runtime.start(); resolve(); }); }),
     close: async () => {
-      clearInterval(prune); await hub.close();
+      clearInterval(prune); await runtime.close(); await hub.close();
       await mcp.handler.close();
       for (const client of wss.clients) client.terminate();
       wss.close();

@@ -42,7 +42,10 @@ export class Tools {
       };
       guard();
       const project = this.policy.project(args.projectId, principal, toolScope(tool), this.deviceId);
-      if (this.consent) project.assertAccess = guard;
+      if (principal.runtimeWorktreeOnly && (toolScope(tool) !== 'read' || tool === 'git_branches' && (args as Record<string, unknown>).requireLinkedWorktree === true)) project.requireLinkedWorktree = true;
+      // Keep cancellation/revocation effective through the final atomic file rename,
+      // not only while a tool is initially admitted or while Assist is active.
+      project.assertAccess = guard;
       executionPolicy = project.executionPolicy;
       filesystemPolicy = project.filesystemPolicy;
       const execute = async () => {

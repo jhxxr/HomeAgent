@@ -1,8 +1,10 @@
 # 日常远程开发工作流
 
+本文是保留的管理员与 Runner 内部操作参考。公共 v2 MCP 使用[五个委托工具](RUNTIME.zh-CN.md)；下文底层调用不通过 `/mcp` 提供。
+
 [English](DEVELOPMENT_WORKFLOW.md) · **简体中文**
 
-本流程服务于单个 AI / 单个操作者完成"接手 → 检索 → 修改 → 验证 → 审查提交 → 断线恢复"。v0.3 在 v0.2 的权限、配对和任务协议上增加实用工具；v0.4.17 又补入统一 diff 模糊重定位、持久状态化 Shell 会话与轻量 LSP 工具。客户端继续连接原来的 `/mcp`，同时升级 Server 与 Runner，并刷新客户端工具列表。
+本流程服务于单个 AI / 单个操作者完成"接手 → 检索 → 修改 → 验证 → 审查提交 → 断线恢复"。v0.3 在 v0.2 的权限、配对和任务协议上增加实用工具；v0.4.17 又补入统一 diff 模糊重定位、持久状态化 Shell 会话与轻量 LSP 工具。这些操作现通过管理员内部入口使用。公共委托请同时升级 Server 与 Runner，并刷新五工具目录。
 
 ## 推荐的工具流程
 
@@ -117,7 +119,7 @@ Windows 的 npm 别名可指向 `C:/Program Files/nodejs/node.exe`，prefix args
 
 `git_switch_branch` 只在工作区和暂存区都干净时创建/切换本地分支，不强制覆盖、不 push。`git_branches` 返回准确 HEAD、当前分支、最多 100 个本地分支和状态。
 
-已有 linked worktree 可把项目的 `gitCommonDir` 显式设置为所属仓库的 canonical `.git` 目录。Runner 校验 gitdir 必须位于它的 worktrees 子目录、`commondir` 和双向 backlink 一致；默认仍拒绝指向未授权 Git 元数据的 `.git` 文件。新建 worktree、注册派生项目并授予客户端权限的完整自动流程尚未实现，请由操作者注册。
+已有 linked worktree 可把项目的 `gitCommonDir` 显式设置为所属仓库的 canonical `.git` 目录。Runner 校验 gitdir 必须位于它的 worktrees 子目录、`commondir` 和双向 backlink 一致；默认仍拒绝指向未授权 Git 元数据的 `.git` 文件。这描述内部工具的显式项目注册方式；v2 本地 CLI 运行会按会话自动创建隔离 worktree，不会将派生路径注册成新的客户端项目授权。
 
 `git_diff` 对目录参数也逐文件过滤本机排除规则；`git_add` 收紧为显式文件，防止把目录内排除文件隐式 stage。Git 日志/状态仍是授权项目仓库范围的元数据。
 
@@ -125,4 +127,4 @@ Windows 的 npm 别名可指向 `C:/Program Files/nodejs/node.exe`，prefix args
 
 自动化测试包含真正运行的 Node 测试和 Python unittest，以及官方 MCP 2026 Client 的完整串联：失败测试 → 批量读取 → 多文件 Diff → 复测通过 → 审查 → 只提交选中文件 → 保存交接 → Server 重启后恢复。这个串联是可复现的 SDK 场景测试，**没有宣称已登录真实 AI 客户端或证明模型自主完成率**。后续 v0.4.17 增加的模糊 diff、持久状态化 Shell 会话与轻量 LSP 工具，是在该原始场景之上的扩展。
 
-仍未实现：交互 PTY、跨 Runner 重启继续运行的 detached supervisor、端口预览与浏览器验收、制品通道、自动 worktree 注册，以及完整 Workflow Session。v0.4.17 增加的持久状态化 Shell 会话是有界、受监管的会话，**不是**交互 PTY，也不是 detached supervisor。现有 profiles/aliases 提供常见非交互工具链的稳定入口。真实 AI 客户端验收还需选定客户端和可修改的实际项目；不需要提供模型密钥到仓库。
+仍未实现：交互 PTY、跨 Runner 重启继续运行的 detached supervisor、端口预览与浏览器验收、制品通道，以及内部手动工具的自动派生项目注册与完整 Workflow Session。v0.4.17 增加的持久状态化 Shell 会话是有界、受监管的会话，**不是**交互 PTY，也不是 detached supervisor。现有 profiles/aliases 提供常见非交互工具链的稳定入口。真实 AI 客户端验收还需选定客户端和可修改的实际项目；不需要提供模型密钥到仓库。

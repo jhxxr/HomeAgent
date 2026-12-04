@@ -2,10 +2,11 @@
 
 [English](README.md) · **简体中文**
 
-`docs/` 下的每篇指南都提供两种语言。无后缀文件（例如 `DEPLOYMENT.md`）是英文规范版，`.zh-CN.md` 是内容对齐的简体中文版。CLI 命令、配置键与 API 路径在两种语言和各平台上完全一致。
+`docs/` 下的操作指南提供两种语言；用户提供的设计与施工记录保留原始语言。无后缀指南（例如 `DEPLOYMENT.md`）是英文版，`.zh-CN.md` 是简体中文版。CLI 命令、配置键与 API 路径在两种语言和各平台上完全一致。
 
 ## 使用
 
+- [v2 本地 CLI 运行时](RUNTIME.zh-CN.md)：CLI 配置、异步派单、范围绑定、定时器、记忆、审批、通知与恢复。
 - [部署、配对与运维](DEPLOYMENT.zh-CN.md)：原生/Compose、HTTPS、反代、Runner、自启动、备份。
 - [AI 客户端接入](CLIENTS.zh-CN.md)：OAuth/PAT、协议与调用方式。
 - [日常开发流程](DEVELOPMENT_WORKFLOW.zh-CN.md)：命令环境、按行读取、多文件编辑、日志、安全提交与接续。

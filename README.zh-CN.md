@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>让 AI 连接你的开发机器。</strong><br>
-  自托管 MCP 中继 · 本地主动执行 · 细粒度权限控制
+  事件驱动休眠运行时 · 本地主动执行 · 原位冻结审批
 </p>
 
 <p align="center">
@@ -34,15 +34,17 @@
 
 ---
 
-**HomeAgent** 是一套自托管的 [Model Context Protocol (MCP)](https://modelcontextprotocol.io) 中继服务与本地执行器，让 **Claude**、**ChatGPT**、**Cursor** 等 MCP 客户端通过你掌控的 Server，直接操作自己的 Linux 与 Windows 开发机器。
+**HomeAgent v2** 将持久事件控制面与本地 Claude Code、Codex、Pi CLI 编排结合：Server 管理会话指针、定时器、项目记忆、审批和通知；[MCP](https://modelcontextprotocol.io) 提供五个异步委托工具。
 
-被控端的 **Runner** 通过认证的 WebSocket（`WSS`）主动连出，在本地执行获准的文件读写、终端命令和 Git 操作，无需在开发机开放入站端口。系统运行无需配置模型 API Key、第三方云中继或遥测；所有工具结果直接返回给你选择的 AI 客户端。
+被控端的 **Runner** 通过认证的 WebSocket（`WSS`）主动连出，在本地使用已登录的官方 CLI 执行获准操作，无需在开发机开放入站端口。本地模式不需要 Server 模型 Key，完整会话留在各 CLI，控制面保存指针和摘要。
+
+> **v2 源码分支**：后台控制权已收归 Server，移除了工单认领、续租和拖拽看板。[从当前源码启动并配置 v2](docs/RUNTIME.zh-CN.md)。本次修改未发布 npm 包；下方发布版安装流程针对已发布包。
 
 ## 核心特性
 
 | 自己的机器，自己的控制权 | 面向真实开发工作流 |
 | --- | --- |
-| **自托管控制面**：Server、内嵌 SQLite 与审计日志全部部署在自己的云服务器或局域网中。 | **35 个内置 MCP 工具**：覆盖项目上下文、按行批量读取、正则搜索、严格 Diff 与带事务日志的多文件编辑。 |
+| **自托管控制面**：Server、内嵌 SQLite 与审计日志全部部署在自己的云服务器或局域网中。 | **本地 CLI 编排**：隔离工作树、原生会话续聊、跨引擎接力、定时复查和精确动作审批。 |
 | **Runner 主动外连**：Linux / Windows 开发机通过加密 `WSS` 主动连接，无需端口映射或暴露公网入站端口。 | **可观测的进程任务**：短命令同步返回；长任务支持等待、环形尾部日志、标准输入与进程树级停止。 |
 | **双层权限模型**：设备能力上限与客户端 OAuth / 令牌范围取交集，支持分钟级临时提权与到期自动回收。 | **安全的 Git 流程**：查看状态与差异、仅提交指定路径而不污染其他暂存区修改，并独立控制 `fetch` / `pull` / `push`。 |
 
@@ -50,21 +52,21 @@
 
 ```mermaid
 flowchart TB
-    Clients["Claude / ChatGPT / Cursor"] -->|"HTTPS · Streamable MCP · OAuth / Bearer"| Server["HomeAgent Server"]
-    Server --- Console["Web Dashboard · SQLite · 审计日志"]
-    Runner["Linux / Windows Runner"] -->|"主动外连 · WSS"| Server
-    Runner --- Files["项目文件与原子编辑"]
-    Runner --- Commands["受控本地进程与任务"]
-    Runner --- Git["受控 Git 工作流"]
+    Clients["Claude / ChatGPT / Cursor"] -->|"HTTPS · MCP · OAuth / Bearer"| Server["HomeAgent Server"]
+    Server --- Console["控制台 · SQLite · 审计日志"]
+    Server --- Runtime["事件 · 定时器 · 审批 · 记忆 · Outbox"]
+    Server -->|"通过已建立的 WSS 派发运行"| Runner["Linux / Windows Runner"]
+    Runner --> Harness["本地登录的 Claude Code / Codex / Pi"]
+    Harness --- Worktree["项目工作树"]
 ```
 
 - **协议兼容**：基于 MCP 官方 SDK v2 实现 Streamable HTTP（`/mcp`），同时支持 `2026-07-28` 发现与信封规范及 `2025` 协议兼容。
 - **认证体系**：控制台支持管理员密码与 [XAuth](https://github.com/jhxxr/XAuth) OIDC 登录（首个登录的 XAuth 账号自动绑定为唯一管理员）；客户端支持带 `S256` PKCE 的 OAuth 2.1 授权码流程、按范围受限的 Bearer 令牌（PAT），以及浏览器/配对码一次性设备绑定。
-- **版本边界**：当前版本 **v0.5.1** 支持单管理员、多设备与多项目。持久交互式 PTY 终端、跨 Runner 重启保留脱离进程、自动 worktree 注册及预览隧道不在当前实现范围内。
+- **分支边界**：**v2.0.0** 支持单管理员、精确工作区绑定、本地 CLI、自动隔离工作树、会话续接、持久审批恢复、多设备与多项目。CLI 使用 JSON/RPC 管道，详见[配置与验证范围](docs/RUNTIME.zh-CN.md)。
 
 ## 界面预览
 
-Web 控制台以 **「AI 客户端 → MCP Server → Runner」** 实时拓扑展示开发网络，集中呈现运行任务、权限提醒、审计活动与近期事件。
+默认控制台展示待批准操作、事件／会话时间线和记忆／定时器；原设备权限、执行记录与拓扑仍保留。下图为此前的拓扑视图。
 
 ![HomeAgent 大屏控制台：客户端、MCP Server 与 Runner 拓扑，以及任务、权限与审计概览](docs/screenshots/dashboard.png)
 
@@ -189,67 +191,38 @@ homeagent
 
 - **OAuth 2.1 连接**：在 MCP 客户端填入 `https://mcp.example.com/mcp`，在弹出的浏览器页面中勾选允许访问的设备、项目与权限范围。
 - **Bearer 令牌（PAT）连接**：在控制台为已配对设备签发指定 `read / write / execute / git` 范围的客户端令牌，并以 `Authorization: Bearer <token>` 方式接入。
-- **版本一致性**：建议 `homeagent-server` 与 `homeagent-runner` 使用同一版本（`v0.5.1`）；现有 v0.4.21 协议 v2 Runner 仍兼容 v0.5.0 的 Server 端 Agent 调度改造。可通过 `homeagent-server --version`、`homeagent --version` 或控制台顶部查看。
+- **版本一致性**：建议 `homeagent-server` 与 `homeagent-runner` 使用同一版本（当前源码分支为 `v2.0.0`）；本地 CLI 编排要求匹配版本且协商 `local_harness_v2` 能力的 Runner；旧 Runner 无法执行此类运行。可通过 `homeagent-server --version`、`homeagent --version` 或控制台顶部查看。
 - **客户端配置详情**：各客户端完整接入步骤见 [AI 客户端连接指南](docs/CLIENTS.zh-CN.md)。
 
 ## AI 远程开发教程与提示词模板
 
-将 AI 客户端（ChatGPT、Claude、Cursor 等）连接到 `/mcp` 后，你可以直接在对话中向 AI 下达远程开发指令。以下教程与提示词模板可帮助 AI 按照最安全、高效的工具链路操作你的远程机器。
+将上游助理连接到 `/mcp`，配对已登录本地 CLI 的 Runner，并在面板绑定项目 Scope。助理委托完整任务，立即取得异步运行回执。
 
-### 使用前准备与核心原则
+1. 调用 `list_runners`，选取已授权项目及其 `scope_key`。
+2. 调用 `delegate_run`，提供任务、可选 `harness` 和稳定的 `dedupe_key`；新会话默认使用隔离工作树。
+3. 通过 `inspect_runs` 或面板查看进度、摘要、Diff 统计和待批项；核对具体操作后再调用 `resolve_approval`。
+4. 后续使用回执中的 `run_id` 调用 `steer_or_reply`；指定另一 `harness` 可在同一工作树接力。
 
-1. **按需开启控制台权限**：发送指令前，先在 Web 控制台确认**设备项目权限**与**客户端授权**均已勾选所需能力（只读分析仅需 `read`；改代码需开启文件写入 `write`；跑测试或构建需开启 `execute` 并配置允许的程序或命令别名；提交代码需开启 `git`）。
-2. **让 AI 先调用发现工具**：在提示词中要求 AI 第一步调用 `list_devices` 和 `get_project_context`。这能让 AI 自动获取准确的 `deviceId`、`projectId`、当前 Git 分支与 HEAD、已配置的命令别名（如 `test`、`npm`、`python`）以及上次保存的交接记录。
-3. **利用哈希校验与安全提交**：HomeAgent 的编辑工具（`edit_files` / `apply_unified_diff`）要求传入 `read_files` 返回的全文 `expectedSha256`，提交工具（`git_commit_paths`）仅提交显式指定的文件并保留工作区中其他无关暂存修改，从而避免 AI 误覆盖本地改动或污染 Git 提交。
+本地操作同时受设备项目策略和 Scope 限制。上游查询需要 `read`，派单与审批需要 `write`。Pi 当前只读，完整配置与限制见[运行时指南](docs/RUNTIME.zh-CN.md)。
 
-### 常用提示词模板（可直接复制）
-
-将以下模板复制到你的 AI 客户端中，把方括号（如 `[我的开发机]`、`[my-app]`）替换为你的实际设备名、项目名和任务需求即可：
-
-#### 1. 日常功能开发 / Bug 修复（标准全流程模板）
+### 可直接复制的提示词
 
 ```text
-请通过 HomeAgent MCP 工具连接我的远程机器进行开发：
-- 目标设备：[我的开发机]（请先调用 list_devices 获取准确的 deviceId，以及项目 [my-app] 的 projectId）
-- 开发任务：[描述具体需求或 Bug，例如：修复用户列表接口分页偏移 1 页的问题，并补充单元测试]
-
-请严格按以下步骤执行：
-1. 先调用 list_devices 和 get_project_context，了解项目目录结构、当前 Git 分支/HEAD、可用的命令别名（commandAliases）以及历史交接笔记。
-2. 使用 search_files 和 read_files（按行范围）定位并阅读相关源码，记录返回的全文 sha256 哈希。
-3. 使用 edit_files 或 apply_unified_diff（带上准确的 expectedSha256）完成代码修改。
-4. 调用 run_command 运行项目配置的测试命令或别名验证改动；若任务耗时较长，请使用 wait_process 等待完成（必要时用 tail_process_output 查看末尾输出），不要重复启动相同进程。
-5. 向我展示 git_diff 变更摘要与测试结果，等我确认后再使用 git_commit_paths 仅提交本次修改的文件，最后调用 save_project_note 记录本次交接摘要。
+请通过 HomeAgent 处理设备 [我的开发机] 上的项目 [my-app]：
+1. 调用 list_runners，选择准确的已授权 Scope。
+2. 调用 delegate_run，选择 harness=codex，任务为：[具体功能或 Bug]。
+   保持 isolated_worktree=true，保存队列回执中的 run_id。
+3. 立即告诉我派单回执；我询问进度时再用 inspect_runs 查看。
+4. 遇到审批先展示具体命令、补丁与风险，再处理 resolve_approval。
+5. 要求本地引擎验证改动并提供测试结果和 Diff 摘要；
+   我补充需求时用 steer_or_reply 继续同一运行。
 ```
 
-#### 2. 只读代码走查与问题排查（不修改文件）
-
-```text
-请使用 HomeAgent MCP 以只读方式检查设备 [我的开发机] 上的项目 [my-app]：
-1. 调用 list_devices 和 get_project_context 查看项目信息、近期 git_log 与当前 git_status。
-2. 使用 search_files 和 read_files 追踪 [填写模块名 / 接口路径 / 报错信息] 的具体实现逻辑。
-3. 请勿修改任何文件或执行命令——直接向我总结问题根因、列出涉及的文件路径与行号，并给出具体的修改方案供我审阅。
-```
-
-#### 3. 跨会话断点续接（恢复上次开发进度）
-
-```text
-请通过 HomeAgent MCP 连接设备 [我的开发机] 上的项目 [my-app] 并接续上次的工作：
-1. 调用 list_devices 与 get_project_context，读取上次保存的项目交接记录（project note），并结合 git_status、git_diff 和 list_processes 检查当前工作区与后台任务状态。
-2. 先向我汇报：上次完成了哪些改动、是否有后台任务仍在运行或已结束、还剩哪些待办事项。
-3. 随后继续执行下一步：[填写下一步需求，或写“按交接记录继续完成剩余任务”]。
-```
-
-#### 4. 自动跑测、修错与安全提交闭环
-
-```text
-请连接设备 [我的开发机] 的项目 [my-app]，使用 HomeAgent 的 run_command 工具运行测试套件并修复失败用例：
-1. 先调用 get_project_context 查看当前配置的测试命令别名和 Git HEAD。
-2. 调用 run_command 执行测试（长任务配合 wait_process），结合测试报错使用 read_files 阅读对应源码。
-3. 使用 edit_files（传入 expectedSha256）修复问题并重新运行测试，直到全部通过。
-4. 测试通过后，调用 git_diff 核对改动，使用 git_commit_paths 仅提交你修改过的文件（保留我本地其他未关联的暂存内容），并用 save_project_note 保存本次修复摘要。
-```
+只读调查可委托给禁止修改与执行的 Scope，或选择 Pi。客户端只有 `read` 时可查看已有运行；新建调查任务仍需上游 `write` 派单权限。
 
 ## 远程协助
+
+Assist 凭据不获得公共 v2 委托工具。保留的邀请与本机同意能力用于管理员内部工作流，不授予自主运行能力。
 
 需要让朋友或协作者的 AI 客户端临时协助排查机器问题，但不想提供管理员账号或永久配对？
 
@@ -263,7 +236,11 @@ homeagent
 
 ## MCP 工具
 
-### 最多 60 个注册工具
+公共 `/mcp` 仅开放 `delegate_run`、`steer_or_reply`、`resolve_approval`、`inspect_runs`、`list_runners`，并按当前授权裁剪。
+
+### 保留的管理员与 Runner 内部工具
+
+下表包含内部能力；文件、进程和 Git 工具不属于公共 MCP 接口。
 
 | 类别 | 工具列表 |
 | --- | --- |
@@ -271,11 +248,11 @@ homeagent
 | **文件与代码编辑** | `list_directory`, `read_file`, `read_files`, `write_file`, `create_directory`, `move_file`, `get_file_info`, `search_files`, `edit_block`, `edit_files`, `apply_unified_diff`, `get_edit_transactions`, `recover_edit_transaction` |
 | **LSP 与代码智能** | `lsp_document_symbols`, `lsp_workspace_symbols`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_diagnostics` |
 | **进程与持久终端** | `start_process`, `run_command`, `wait_process`, `read_process_output`, `tail_process_output`, `write_process_input`, `list_processes`, `stop_process`, `start_shell`, `run_shell`, `list_shells`, `stop_shell` |
-| **Agent 调度** | `task_inbox`, `task_claim`, `task_update`, `task_block`, `task_submit`, `agent_directory`, `task_dispatch`, `task_review`, `calendar_context` |
-| **旧看板兼容（deprecated）** | `kanban_list_tasks`, `kanban_create_task`, `kanban_claim_task`, `kanban_update_task`, `kanban_submit_review`, `kanban_complete_task` |
+| **异步委托** | `delegate_run`、`steer_or_reply`、`resolve_approval`、`inspect_runs`、`list_runners` |
+| **本地协同桥** | `ha_set_followup`、`ha_delegate_peer`、`ha_send_outbox`、`ha_permission_gate` |
 | **Git 工作流** | `git_status`, `git_diff`, `git_log`, `git_add`, `git_commit`, `git_commit_paths`, `git_branches`, `git_switch_branch`, `git_fetch`, `git_pull`, `git_push` |
 
-工具目录按角色、scope、目录绑定和工具授权动态裁剪。所有 Agent 从零参 `task_inbox()` 开始；无目录云端主管无需配对设备。详见 [Agent 调度与日历联动](docs/AGENT_DISPATCH.zh-CN.md)。
+公共委托按 scope、设备／项目和工具授权裁剪；Server 持久化调度，出站 Runner 本地执行，无需客户端轮询领单。详细文件/进程工具保留为管理员内部能力，详见 [v2 运行时配置](docs/RUNTIME.zh-CN.md)。
 
 所有机器工具均通过 `projectId` 指定项目（当多台已授权设备同时在线时还须指定 `deviceId`）。进程采用由启动客户端主体和项目共同拥有的任务 UUID（不接受任意系统 PID），并通过 Linux 进程组或 Windows Job Object 管理子孙进程。详见 [日常开发工作流](docs/DEVELOPMENT_WORKFLOW.zh-CN.md) 与 [工具参考](docs/TOOLS.zh-CN.md)。
 
@@ -293,8 +270,9 @@ homeagent
 bin/            # homeagent-server 与 homeagent 的 CLI 入口
 src/
   shared/       # 版本化通信协议、工具契约与权限范围定义
-  server/       # MCP HTTP 传输、WebSocket 枢纽、OAuth、配对、SQLite 与管理 API
-  runner/       # 主动外连 Agent、本地策略校验、文件/进程/Git 执行器与全屏 TUI
+  runtime/      # 持久化事件、会话、定时器、审批、记忆与 Outbox
+  server/       # MCP HTTP 传输、WebSocket 枢纽、OAuth、配对、SQLite 与运行时 API
+  runner/       # 主动外连 Runner、本地 CLI 适配器、权限门与文件/进程/Git 执行器及 TUI
 public/         # Web 控制台前端资源（无外部 CDN 或字体依赖）
 deploy/         # Caddy 与 Nginx 反向代理配置示例
 scripts/        # 密钥初始化、SQLite 在线备份与发布合规检查脚本
@@ -306,6 +284,7 @@ licenses/       # 锁定的生产依赖许可证文本
 | 文档 | 说明 |
 | --- | --- |
 | [文档索引](docs/README.zh-CN.md) | 全部使用、运维、安全与设计文档总览 |
+| [本地 CLI 运行时](docs/RUNTIME.zh-CN.md) | CLI 配置、异步委托、Scope、定时器、审批、记忆、通知与恢复 |
 | [部署与运维](docs/DEPLOYMENT.zh-CN.md) | Docker Compose、Caddy、Nginx、Cloudflare Tunnel、配对、自启动与备份恢复 |
 | [AI 客户端连接](docs/CLIENTS.zh-CN.md) | Claude、ChatGPT、Cursor 及 MCP SDK 接入指南 |
 | [日常开发工作流](docs/DEVELOPMENT_WORKFLOW.zh-CN.md) | 命令别名与环境配置、按行读取、多文件原子编辑、恢复日志与工作流边界 |
@@ -318,7 +297,7 @@ licenses/       # 锁定的生产依赖许可证文本
 
 ## 源码开发与验证
 
-需要修改源码时可从仓库直接构建运行（日常使用推荐上方的 npm 包或 Docker Compose）：
+需要修改源码时可从仓库直接构建运行（日常使用推荐上方的 npm 包或 Docker Compose）。事件运行时默认关闭；委托任务前请按[运行时指南](docs/RUNTIME.zh-CN.md)设置 `HOMEAGENT_RUNTIME_ENABLED=true` 并绑定项目 Scope：
 
 ```sh
 git clone https://github.com/jhxxr/HomeAgent.git
