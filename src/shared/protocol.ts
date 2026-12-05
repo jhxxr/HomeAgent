@@ -5,7 +5,7 @@ import { SCOPES, MACHINE_SCOPES, BINDING_MODES } from './agent.js';
 export { SCOPES, MACHINE_SCOPES, BINDING_MODES } from './agent.js';
 export type { BindingMode } from './agent.js';
 
-export const VERSION = '2.0.1';
+export const VERSION = '2.0.3';
 export const RUNNER_PROTOCOL = 2;
 export const MAX_FRAME = 2 * 1024 * 1024;
 export type Scope = typeof SCOPES[number];

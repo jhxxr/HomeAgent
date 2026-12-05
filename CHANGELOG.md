@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.3 — Windows npm harness discovery
+
+- Discover Codex and Pi installed through Windows npm shims that rewrite `PATHEXT` inline before the Node invocation; preserve support for shims that perform the rewrite inside their Node-selection branch.
+- Extract the JavaScript entry statically and probe it with Node without executing batch commands. Continue rejecting arbitrary commands, altered rewrites, environment expansion, path traversal, missing entries and ambiguous targets.
+- Add complete Codex and Pi npm shim fixtures and regression coverage for PATH discovery, Node-only probes, mixed case and horizontal whitespace, and unsafe or unsupported shim boundaries.
+
+## 2.0.2 — Windows integration test reliability
+
+- Give Windows CLI integration tests more time to prepare isolated worktrees and synchronize project memory. Failed runs report their event, session and approval states.
+- Ship the v2 runtime, including local Claude Code and Codex sessions, isolated worktrees, resumable approvals and scheduled maintenance, with the Windows compatibility fixes from 2.0.1.
+- When upgrading from 0.5.x, use matching Server and Runner versions for local CLI runs. The event inbox and runtime console replace task claims, leases and the Kanban board. Existing records remain available as historical data.
+
 ## 2.0.1 — Windows release verification repair
 
 - Accept legitimate Windows 8.3 directory aliases in runtime memory while checking canonical parents and filesystem identity and rejecting symbolic links, junctions and hard links.
