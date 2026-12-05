@@ -42,7 +42,7 @@ Every implementation transcript was inspected for read calls, shell commands, st
 
 All original optional Markdown files went unopened. Every worker read the root plus source/tests/configuration; search filenames do not count as content reads. A and C therefore received identical root text in practice. No additional document was observed to help or hurt. B's domain paragraph was injected, but no causal benefit can be established without the complete registered grading. This is a text-availability test with a detailed task prompt, one feature, one implementation model and a likely ceiling effect; it does not test forcing the full corpus into the model or general coding performance.
 
-Sanitized exposure evidence, artifact hashes and automatic outcomes are in [the scorecard](scorecard.json). Full original transcripts and complete gate logs remain in the ignored local audit directory; hashes bind those records. The nine task implementations remain isolated evaluation artifacts.
+Sanitized exposure evidence, artifact hashes and automatic outcomes are in the scorecard (`scorecard.json`). Full original transcripts and complete gate logs remain in the ignored local audit directory; hashes bind those records. The nine task implementations remain isolated evaluation artifacts.
 
 ## Repository verification
 

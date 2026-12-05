@@ -11,6 +11,10 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 const registration = read(path.join(destination, 'preregistration.json'));
 const allocation = read(path.join(directory, 'allocation.json'));
 const runs = read(path.join(directory, 'runs.json'));
+const checkoutPrefixes = [...new Set([root, ...runs.map(run => run.checkout)]
+  .map(checkout => checkout.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()))];
+const checkoutPathPattern = new RegExp(`(?:${checkoutPrefixes.sort((a, b) => b.length - a.length)
+  .map(prefix => prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}|[a-z]:/users/[^/\\s"'<>]+/(?:[^/\\s"'<>]+/)*homeagent(?:/t3-[a-z0-9-]+)?)(?=/|[^a-z0-9_.-]|$)`, 'g');
 if (sha(readFileSync(path.join(destination, 'preregistration.json'))) !== allocation.registrationSha256) throw new Error('Registration changed');
 for (const [file, expected] of [['task.txt', registration.taskSha256], ['probes.mjs', registration.probesSha256]]) {
   if (sha(readFileSync(path.join(root, 'scripts/context-eval', file))) !== expected) throw new Error(`${file} changed after registration`);
@@ -26,15 +30,15 @@ for (const sample of allocation.samples) {
   const entries = readFileSync(transcriptFile, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   const startup = entries.find(entry => entry.message?.role === 'system').message.sections;
   const genericContextHash = sha(JSON.stringify(Object.fromEntries(Object.entries(startup).filter(([key]) => !['cwd', 'project_context'].includes(key)))));
-  const ownPath = run.checkout.replaceAll('\\', '/').toLowerCase();
+  const ownPath = run.checkout.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
   const foreignPathFindings = [];
   const labelFindings = [];
   for (const [index, entry] of entries.entries()) {
     const message = entry.message;
     if (message?.role !== 'toolResult') continue;
     const text = (message.content ?? []).map(block => block.text ?? '').join('\n').replaceAll('\\', '/').toLowerCase();
-    for (const match of text.matchAll(/(?:e:\/0jhx\/project\/homeagent|c:\/users\/24717\/\.t3\/worktrees\/homeagent\/t3-[a-z0-9-]+)/g)) {
-      if (!match[0].startsWith(ownPath)) foreignPathFindings.push({ line: index + 1, type: 'foreign-checkout-path' });
+    for (const match of text.matchAll(checkoutPathPattern)) {
+      if (match[0] !== ownPath) foreignPathFindings.push({ line: index + 1, type: 'foreign-checkout-path' });
     }
     if (/context-audit|context-eval|allocation\.json|preregistration|condition [abc]\b|ablation/.test(text)) labelFindings.push({ line: index + 1, type: 'condition-or-evaluation-marker' });
   }
