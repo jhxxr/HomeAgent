@@ -25,9 +25,11 @@ export async function resolveNpmCmdScript(shimPath: string): Promise<string> {
   if ((await stat(shimPath)).size > 65536) throw new Error('npm shim exceeds limit');
   const body = await readFile(shimPath, 'utf8');
   const prefix = String.raw`%(?:~dp0|dp0%)`;
-  // npm emits either a direct invocation or this exact endLocal preamble.
+  // npm emits a direct invocation or this endLocal chain, optionally followed
+  // by its fixed PATHEXT rewrite. Only these known invocation prefixes match.
   // A Node-shaped substring in echo/rem/:: text is not an executable entry.
-  const preamble = String.raw`(?:endLocal[\t ]+&[\t ]+goto[\t ]+#_undefined_#[\t ]+2>NUL[\t ]+\|\|[\t ]+title[\t ]+%COMSPEC%[\t ]+&[\t ]*)?`;
+  const pathextRewrite = String.raw`(?:set[\t ]+PATHEXT=%PATHEXT:;\.JS;=;%[\t ]*&[\t ]*)?`;
+  const preamble = String.raw`(?:endLocal[\t ]*&[\t ]*goto[\t ]+#_undefined_#[\t ]+2>NUL[\t ]*\|\|[\t ]*title[\t ]+%COMSPEC%[\t ]*&[\t ]*${pathextRewrite})?`;
   const invocation = new RegExp(String.raw`^[\t ]*${preamble}@?(?:"%(?:_prog|node)%"|node(?:\.exe)?|"${prefix}[\\/]*node\.exe")[\t ]+"(${prefix}[^"\r\n]*\.[cm]?js)"[\t ]+%\*[\t ]*\r?$`, 'gim');
   const candidates = new Set<string>();
   for (const match of body.matchAll(invocation)) {
