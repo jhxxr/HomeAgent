@@ -57,7 +57,26 @@ async function setup(t: TestContext, runTurn: Turn, hotWaitMs = 40) {
   const key = `${deviceId}:workspace`;
   const scope = await post('/api/runtime/scopes', { scopeKey: key, deviceId, projectId: 'workspace', allowWrites: true, allowExecution: true, allowGit: true, worktreeOnly: true });
   assert.equal(scope.status, 201, await scope.text());
-  return { f, relay, agent, key, post, deviceId };
+  const waitForRun = async <T>(condition: () => T, stage: string) => {
+    try {
+      // Creating a worktree and its shared memory starts several supervised Git processes on Windows.
+      // Allow for that startup time while still failing immediately if a run itself fails.
+      return await waitFor(() => {
+        const failed = relay.runtime.store.listEvents(key).find(event => event.status === 'failed');
+        assert.ok(!failed, `CLI run failed while ${stage}: ${failed?.error ?? failed?.id}`);
+        return condition();
+      }, process.platform === 'win32' ? 60_000 : 20_000);
+    } catch (cause) {
+      const snapshot = {
+        events: relay.runtime.store.listEvents(key).map(({ id, status, error }) => ({ id, status, error })),
+        sessions: relay.runtime.store.listSessions(key).map(({ id, status, vendorSessionId }) => ({ id, status, vendorSessionId })),
+        approvals: relay.runtime.store.listDeferred(key).map(({ id, state }) => ({ id, state })),
+        activeScopes: relay.runtime.worker.activeScopeKeys(),
+      };
+      throw new Error(`Failed while ${stage}: ${JSON.stringify(snapshot)}`, { cause });
+    }
+  };
+  return { f, relay, agent, key, post, deviceId, waitForRun };
 }
 
 test('local CLI execution uses outbound WSS, isolated worktree, durable pointers and outcome outbox without an API driver', async t => {
@@ -70,7 +89,8 @@ test('local CLI execution uses outbound WSS, isolated worktree, durable pointers
   assert.equal(f.relay.runtime.localCli, true); assert.equal(calls.length, 0);
   const response = await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Implement the change', harness: 'codex', dedupeKey: 'direct-run' });
   assert.equal(response.status, 202);
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key).some(event => event.status === 'done'), 15000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).some(event => event.status === 'done'),
+    'waiting for the isolated CLI run to finish');
   const session = f.relay.runtime.store.listSessions(f.key)[0]!;
   assert.equal(session.harness, 'codex'); assert.equal(session.vendorSessionId, vendorId); assert.equal(session.messages.length, 0);
   assert.notEqual(session.worktreePath, f.f.root); assert.ok(session.branchName); assert.equal(session.turnCount, 1);
@@ -88,13 +108,16 @@ test('replies resume exact vendor session; changing engines retains worktree and
     return { vendorSessionId: id, finalText: `${options.harnessInfo.kind} wrote an evidence summary`, deferred: false };
   });
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'start', harness: 'claude' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 1, 15000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 1,
+    'waiting for the initial Claude session to finish');
   const session = f.relay.runtime.store.listSessions(f.key)[0]!;
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'continue', sessionId: session.id });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 2, 15000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 2,
+    'waiting for the Claude session to resume');
   assert.equal(calls[1]!.vendorSessionId, calls[0]!.vendorSessionId || session.vendorSessionId);
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'review', sessionId: session.id, harness: 'codex' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 3, 15000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 3,
+    'waiting for the Codex handoff to finish');
   assert.equal(calls[2]!.vendorSessionId, undefined); assert.equal(calls[2]!.worktreePath, calls[0]!.worktreePath);
   assert.ok(calls[2]!.prompt.includes('claude wrote an evidence summary'));
   assert.equal(f.relay.runtime.store.listSessions(f.key).length, 1);
@@ -144,14 +167,17 @@ test('cold approval releases worker and resumes one matching command exactly onc
     decisions.push(decision);
     return { vendorSessionId: vendorId, finalText: decision === 'allow' ? 'Approved action finished' : '', deferred: decision === 'defer' };
   });
-  await f.post('/api/runtime/events', { scopeKey: f.key, text: 'push', harness: 'claude' });
-  await waitFor(() => f.relay.runtime.store.listSessions(f.key).some(session => session.status === 'waiting_approval') && f.relay.runtime.worker.activeScopeKeys().length === 0, 15000);
+  const response = await f.post('/api/runtime/events', { scopeKey: f.key, text: 'push', harness: 'claude' });
+  assert.equal(response.status, 202, await response.text());
+  await f.waitForRun(() => f.relay.runtime.store.listSessions(f.key).some(session => session.status === 'waiting_approval')
+    && f.relay.runtime.worker.activeScopeKeys().length === 0, 'waiting for cold approval to persist and release its worker');
   assert.deepEqual(decisions, ['defer']);
   const call = f.relay.runtime.store.listDeferred(f.key)[0]!;
   assert.equal(call.preview.localHarness, true); assert.match(String(call.preview.cmdDigest), /^[a-f0-9]{64}$/);
   const approved = await f.post(`/api/runtime/approvals/${call.id}/resolve`, { decision: 'approved' });
   assert.equal(approved.status, 200, await approved.text());
-  await waitFor(() => decisions.length === 2 && f.relay.runtime.store.listSessions(f.key)[0]?.status === 'idle', 15000);
+  await f.waitForRun(() => decisions.length === 2 && f.relay.runtime.store.listSessions(f.key)[0]?.status === 'idle',
+    'waiting for the approved command to resume exactly once');
   assert.deepEqual(decisions, ['defer', 'allow']); assert.equal(paths[0], paths[1]);
   assert.equal(f.relay.runtime.store.getDeferred(call.id)?.state, 'executed');
   assert.equal((await f.post(`/api/runtime/approvals/${call.id}/resolve`, { decision: 'approved' })).status, 409);
@@ -166,10 +192,12 @@ test('hot approval continues the same local CLI turn without scheduling a second
     return { vendorSessionId: randomUUID(), finalText: 'Hot-approved edit finished', deferred: false };
   }, 4000);
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'edit', harness: 'claude' });
-  const call = await waitFor(() => f.relay.runtime.store.listDeferred(f.key)[0], 15000);
+  const call = await f.waitForRun(() => f.relay.runtime.store.listDeferred(f.key)[0],
+    'waiting for a hot approval request');
   assert.match(String(call.preview.diffPreview), /--- before\nseed\n\+\+\+ after\nnext/);
   assert.equal((await f.post(`/api/runtime/approvals/${call.id}/resolve`, { decision: 'approved' })).status, 200);
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done');
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done',
+    'waiting for the hot-approved turn to finish');
   assert.equal(calls, 1); assert.equal(f.relay.runtime.store.listEvents(f.key).length, 1);
 });
 
@@ -200,7 +228,8 @@ test('native approval snapshots reject denied paths including move targets and c
   });
   f.f.config.projects[0]!.deniedNames.push('.env');
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Check protected paths', harness: 'codex' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done', 15000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done',
+    'waiting for the protected-path checks to finish');
   assert.equal(f.relay.runtime.store.listDeferred(f.key).length, 0, 'protected paths must never be offered for human override');
 });
 
@@ -212,7 +241,7 @@ test('revoking a device aborts its local CLI and prevents further progress', asy
     throw new Error('CLI was cancelled');
   });
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'long work', harness: 'codex' });
-  await waitFor(() => started, 15000);
+  await f.waitForRun(() => started, 'waiting for the CLI run before pausing the device');
   assert.equal((await f.post(`/api/devices/${f.deviceId}/pause`, {})).status, 200);
   await waitFor(() => aborted); await waitFor(() => f.relay.runtime.worker.activeScopeKeys().length === 0);
   assert.equal(f.relay.runtime.store.listEvents(f.key)[0]?.status, 'failed');
@@ -229,7 +258,8 @@ test('native shell requests cannot bypass an omitted Git grant through human app
     allowWrites: true, allowExecution: true, allowGit: false, worktreeOnly: true });
   assert.equal(narrowed.status, 200, await narrowed.text());
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Inspect the native command ceiling', harness: 'claude' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done', 15000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done',
+    'waiting for the native command ceiling check to finish');
   assert.equal(decision, 'deny');
   assert.equal(f.relay.runtime.store.listDeferred(f.key).length, 0, 'scope ceilings cannot be overridden by an approval card');
 });
@@ -260,10 +290,12 @@ test('nightly read-only maintenance applies bounded shared memory and mirrors it
     return { vendorSessionId, finalText: options.readOnly ? JSON.stringify({ homeagentMemory: '# Shared evidence\n\nUse npm run verify.\n' }) : 'The project uses npm run verify.', deferred: false };
   });
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Inspect project', harness: 'codex' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done', 15000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done',
+    'waiting for the initial CLI session before nightly maintenance');
   f.relay.runtime.store.putTimer({ id: randomUUID(), scopeKey: f.key, kind: 'dreaming', cronExpr: null, intervalSec: 86400, sessionId: null, precheck: null, lastHash: null, nextRunAt: Date.now() - 1, prompt: 'Consolidate project memory', enabled: true, followupDepth: 0 });
   await f.relay.runtime.timers.tick();
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 2, 15000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 2,
+    'waiting for nightly maintenance to finish');
   assert.equal(calls[1]?.readOnly, true); assert.ok(calls[1]?.prompt.includes('The project uses npm run verify.'));
   assert.equal(await readFile(path.join(calls[1]!.worktreePath, '.homeagent', 'MEMORY.md'), 'utf8'), '# Shared evidence\n\nUse npm run verify.\n');
   assert.equal(await f.relay.runtime.memory.read(f.key, 'MEMORY.md'), '# Shared evidence\n\nUse npm run verify.\n');
@@ -310,27 +342,31 @@ test('new CLI sessions share local notes without replacing native memory with a 
     return { vendorSessionId: randomUUID(), finalText: 'Shared memory checked', deferred: false };
   });
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Record project knowledge' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 1, 20000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 1,
+    'waiting for the first shared-memory CLI session to finish');
   assert.equal(await f.relay.runtime.memory.read(f.key, 'MEMORY.md'), '# Native CLI knowledge\n');
   // A local human edit is newer than the control-plane mirror.
   await writeFile(path.join(f.f.root, '.homeagent', 'MEMORY.md'), '# Local human update\n');
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Start a fresh session' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 2, 20000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 2,
+    'waiting for the fresh CLI session to finish');
   assert.match(prompts[1]!, /# Local human update/);
   assert.equal(notes[0], '# Use the project environment\n');
   assert.equal(await f.relay.runtime.memory.read(f.key, 'MEMORY.md'), '# Local human update\n');
   assert.equal((await f.post('/api/runtime/memory', { scopeKey: f.key, path: 'memory.md', content: '# Explicit dashboard draft\n' })).status, 200);
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Apply the saved draft' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 3, 20000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 3,
+    'waiting for the dashboard memory draft to apply');
   assert.match(prompts[2]!, /# Explicit dashboard draft/);
   assert.equal(notes[1], '# Use the project environment\n');
   assert.equal(f.relay.store.get('runtimeMemoryDrafts', f.key), undefined);
   try {
     await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Inspect while the user writes a new draft' });
-    await waitFor(() => running, 20000);
+    await f.waitForRun(() => running, 'waiting for the fourth CLI session to start');
     await f.relay.runtime.writeMemory(f.key, 'MEMORY.md', '# Dashboard draft saved during the run\n');
   } finally { finish.resolve(); }
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 4, 20000);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 4,
+    'waiting for the in-flight dashboard draft run to finish');
   assert.equal(await f.relay.runtime.memory.read(f.key, 'MEMORY.md'), '# Dashboard draft saved during the run\n');
   assert.equal(f.relay.store.get<{ content: string }>('runtimeMemoryDrafts', f.key)?.content, '# Dashboard draft saved during the run\n');
 });
