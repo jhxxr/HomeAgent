@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import fs, { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile, chmod, link } from 'node:fs/promises';
+import fs, { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile, chmod, link, realpath } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,8 @@ function git(cwd: string, ...args: string[]) {
 }
 
 async function repository(t: { after(fn: () => void | Promise<void>): void }, name = 'project') {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'homeagent-harness-worktree-'));
+  // Windows CI TEMP can be an 8.3 alias, so keep the fixture on its canonical path.
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'homeagent-harness-worktree-')));
   const root = path.join(directory, name);
   const stateDir = path.join(directory, 'runner-state');
   await mkdir(root);
@@ -26,7 +27,7 @@ async function repository(t: { after(fn: () => void | Promise<void>): void }, na
   git(root, 'commit', '-m', 'Initial fixture');
   const originalBranch = git(root, 'branch', '--show-current');
   t.after(async () => {
-    assert.ok(path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep));
+    assert.ok(path.resolve(directory).startsWith(await realpath(os.tmpdir()) + path.sep));
     await rm(directory, { recursive: true, force: true });
   });
   return { directory, root, stateDir, originalBranch };
