@@ -2,7 +2,7 @@
 export const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 export const jsonText = value => JSON.stringify(value ?? {}, null, 2);
 const record = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-const textValue = value => typeof value === 'string' ? value : '';
+export const textValue = value => typeof value === 'string' ? value : '';
 const validScopeKey = value => value.length <= 125 && /^[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.:-]{1,120}$/.test(value);
 const harnessNames = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi' };
 const uuid = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -127,6 +127,7 @@ export function sessionPointer(response) {
 export function sessionFacts(session) {
   return [
     { label: '本地引擎', text: harnessLabel(session.harness) },
+    ...(textValue(session.model) ? [{ label: '模型', text: textValue(session.model) }] : []),
     { label: 'Runner 会话 ID', text: textValue(session.vendorSessionId) || '尚未上报' },
     { label: '工作树 / 目录', text: textValue(session.worktreePath) || '尚未上报' },
     { label: '分支', text: textValue(session.branchName) || '尚未上报' },

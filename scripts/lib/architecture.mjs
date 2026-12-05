@@ -41,6 +41,7 @@ export function architectureProblems(files) {
         const name = node.text;
         if (name === 'node-pty' || name.startsWith('node-pty/')) report(node, 'PTY dependencies bypass the JSON/RPC harness boundary');
         if (['server', 'runtime', 'shared'].includes(layer) && /^(?:node:)?child_process(?:\/|$)/.test(name)) report(node, 'process execution belongs to the Runner');
+        if (/^(?:file:|[A-Za-z]:[\\/]|\/|#|src\/)/.test(name)) report(node, 'local dependencies must use relative imports so layer boundaries can be checked');
         if (name.startsWith('.')) {
           const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), name));
           if (!target.startsWith('src/') || !layers[layer]?.has(target.split('/')[1])) report(node, `forbidden dependency ${layer} -> ${target}`);

@@ -1,6 +1,6 @@
 import { HarnessProcess, deferred } from './harness-process.js';
 import { toSpawnSpec } from './resolve-cli.js';
-import { boundedText, harnessEnvironment, record, sessionId, validateTurn, type HarnessTurnOptions, type HarnessTurnResult } from './types.js';
+import { boundedText, harnessEnvironment, harnessModel, record, sessionId, validateTurn, type HarnessTurnOptions, type HarnessTurnResult } from './types.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -50,9 +50,14 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
   let vendorId = options.vendorSessionId ?? '';
   let initialized = false;
   let finalText = '';
+  let modelId: string | undefined;
   let success = false;
   let turns = 0;
   let modelError = false;
+  const reportModel = (value: unknown) => {
+    const detected = harnessModel(value);
+    if (detected && detected !== modelId) { modelId = detected; options.onModel?.(detected); }
+  };
   const init = (value: unknown) => {
     const id = sessionId(value);
     if (!path.isAbsolute(id)) throw new Error('Pi did not return an absolute resumable session file');
@@ -63,6 +68,7 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
   const assistantMessage = (value: unknown) => {
     const message = record(value);
     if (message.role !== 'assistant') return;
+    reportModel(message.model);
     if (message.stopReason === 'error' || message.stopReason === 'aborted') modelError = true;
     else modelError = false;
     if (!Array.isArray(message.content)) throw new Error('Invalid Pi assistant content');
@@ -99,6 +105,7 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
     // No "ready" event exists in official RPC. Commands can be sent immediately.
     const state = await processHandle.request('pi', 'get_state');
     init(state.sessionFile);
+    reportModel(state.model);
     const commands = await processHandle.request('pi', 'get_commands');
     if (!hasTrustedPermissionExtension(commands.commands, piPermissionExtensionPath())) {
       throw new Error('Pi did not load the trusted HomeAgent read-permission extension');
@@ -109,7 +116,7 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
     // The prompt response and agent_end are acknowledgments, not completion.
     await processHandle.race(Promise.race([done.promise, processHandle.deferredSignal.promise]));
     success = true;
-    return { vendorSessionId: vendorId, finalText, deferred: options.wasDeferredRef.deferred };
+    return { vendorSessionId: vendorId, finalText, deferred: options.wasDeferredRef.deferred, ...(modelId ? { model: modelId } : {}) };
   } finally {
     await processHandle.close(success, options.wasDeferredRef.deferred, !success || options.wasDeferredRef.deferred ? { id: 'ha-abort', type: 'abort' } : undefined);
   }

@@ -16,6 +16,8 @@ export interface RunnerCardInfo {
   device: string;
   server: string;
   config: string;
+  harnesses?: string[];
+  workspaces?: number;
 }
 
 export interface RenderOptions {
@@ -32,6 +34,8 @@ export interface RunnerScreenOptions extends RenderOptions {
   mouse?: boolean;
   pointer?: { x: number; y: number };
   pressed?: { action: string; choice?: number };
+  /** Number of activity lines behind the live tail; zero follows new activity. */
+  activityScroll?: number;
 }
 
 export interface TuiHitRegion {
@@ -46,7 +50,7 @@ export interface TuiHitRegion {
 
 export interface TuiChoice { value: string; label: string; detail?: string }
 export interface TuiDialog {
-  kind: 'select' | 'input' | 'progress';
+  kind: 'select' | 'input' | 'progress' | 'help';
   title: string;
   description: string[];
   choices?: TuiChoice[];
@@ -103,6 +107,12 @@ export function stripAnsi(text: string): string {
 /** Keep configuration and remote messages from injecting terminal commands. */
 function safeText(text: string): string {
   return stripAnsi(text).replace(/[\p{Cc}\p{Cf}]/gu, char => char === '\u200d' ? char : '');
+}
+
+function engineSummary(info: RunnerCardInfo): string | undefined {
+  if (info.harnesses === undefined && typeof info.workspaces !== 'number') return undefined;
+  const engines = info.harnesses?.map(safeText).filter(engine => engine.trim()).join(' · ') || '—';
+  return engines + (typeof info.workspaces === 'number' ? `  范围 ${info.workspaces} 个` : '');
 }
 
 function cellWidth(segment: string): number {
@@ -188,6 +198,8 @@ export function renderRunnerCard(info: RunnerCardInfo, options: RenderOptions = 
     ['设备', info.device], ['服务', info.server], ['配置', info.config],
     ['环境', `${info.node} · ${info.platform}/${info.arch}`],
   ];
+  const engines = engineSummary(info);
+  if (engines !== undefined) entries.push(['引擎', engines]);
   const hint = 'Ctrl+C 停止 · 项目与权限在网页端配置';
   if (width < 32) return [
     `HomeAgent Runner v${safeText(info.version ?? VERSION)}`,
@@ -239,6 +251,47 @@ export function renderStatus(state: RunnerState, detail: string | undefined, col
   }
 }
 
+/** Wrap help text by terminal cells so even narrow viewports can scroll every key. */
+function wrapHelp(text: string, width: number): string[] {
+  if (width <= 0) return [];
+  const lines: string[] = [];
+  let line = '', used = 0;
+  for (const { segment } of SEGMENTS.segment(safeText(text))) {
+    const size = cellWidth(segment);
+    if (used + size > width && line) { lines.push(line); line = ''; used = 0; }
+    if (size > width) { lines.push('…'); continue; }
+    line += segment;
+    used += size;
+  }
+  if (line || lines.length === 0) lines.push(line);
+  return lines;
+}
+
+type TuiButton = [label: string, action: string];
+
+function screenButtons(state: RunnerState, dialog: TuiDialog | undefined, mouse: boolean): TuiButton[] {
+  const buttons: TuiButton[] = dialog?.kind === 'help'
+    ? [['Esc 返回', 'back'], ['? 关闭', 'help'], ['Ctrl+C 退出', 'quit']]
+    : dialog?.kind === 'input'
+      ? [['Enter 确认', 'confirm'], ['Esc 返回', 'back'], ['Ctrl+U 清空', 'clear'], ['Ctrl+C 退出', 'quit']]
+      : dialog?.kind === 'select'
+        ? [['Enter 确认', 'confirm'], ['Esc 返回', 'back'], ['Ctrl+C 退出', 'quit']]
+        : dialog?.kind === 'progress'
+          ? [
+            ...(dialog.hint?.includes('o 打开') ? [['o 打开登录页面', 'open'] as TuiButton] : []),
+            ...(dialog.hint?.includes('Esc 取消') ? [['Esc 取消', 'back'] as TuiButton] : []),
+            ['Ctrl+C 退出', 'quit'],
+          ]
+          : [
+            ...(state === 'unpaired'
+              ? [['Enter 登录', 'login'], ['s 设置', 'settings'], ['c 选择配置', 'config'], ['q 退出', 'quit']] as TuiButton[]
+              : [['s 设置', 'settings'], ['a 活动', 'activity'], ['o 网页', 'web'], ['p 暂停/连接', 'toggle'], ['q 退出', 'quit']] as TuiButton[]),
+            ['r 刷新', 'refresh'], ['? 帮助', 'help'],
+          ];
+  buttons.push([`m 鼠标${mouse ? '开' : '关'}`, 'mouse']);
+  return buttons;
+}
+
 /** A fixed-size viewport; all external text is sanitized before it is styled. */
 export function renderRunnerScreen(
   info: RunnerCardInfo,
@@ -257,6 +310,7 @@ export function renderRunnerScreen(
     version: safeText(info.version ?? VERSION), device: safeText(info.device),
     server: safeText(info.server), config: safeText(info.config),
     node: safeText(info.node), platform: safeText(info.platform), arch: safeText(info.arch),
+    harnesses: info.harnesses?.map(safeText), workspaces: info.workspaces,
   };
   const width = Math.max(0, Math.min(available, Math.floor(options.width ?? 96)));
   const left = Math.max(0, Math.floor((available - width) / 2));
@@ -270,7 +324,7 @@ export function renderRunnerScreen(
   const styled = (text: string, code = BRAND.dim) => paint(text, code, color);
   const put = (row: number, text: string, column = left, limit = width) => {
     if (row < 0 || row >= rows) return;
-    lines[row] = ' '.repeat(column) + truncate(text, Math.max(0, limit));
+    lines[row] = ' '.repeat(column) + truncate(text, Math.max(0, Math.min(limit, available - column)));
   };
   const centered = (row: number, text: string) => {
     const clipped = truncate(text, width);
@@ -280,10 +334,143 @@ export function renderRunnerScreen(
   const title = styled('›', BRAND.blue) + ' ' + styled('HomeAgent Runner', BRAND.bold) +
     styled(`  v${clean.version ?? VERSION}`);
   put(0, title);
-  if (rows < 8) {
-    if (rows > 1) put(1, status);
-    if (rows > 2) put(rows - 1, styled('Ctrl+C 停止'));
+  const renderButtons = () => {
+    const buttons = screenButtons(state, options.dialog, options.mouse !== false);
+    const priority = ['confirm', 'back', 'login', 'open', 'help', 'quit', 'settings', 'mouse', 'toggle', 'activity', 'config', 'clear', 'web', 'refresh'];
+    const kept = new Set<TuiButton>();
+    let used = 0;
+    for (const button of [...buttons].sort((a, b) => priority.indexOf(a[1]) - priority.indexOf(b[1]))) {
+      const size = displayWidth(`[${button[0]}]`) + (kept.size ? 1 : 0);
+      if (used + size <= width) { kept.add(button); used += size; }
+    }
+    let content = '';
+    for (const [label, action] of buttons.filter(button => kept.has(button))) {
+      const text = `[${label}]`;
+      const column = left + displayWidth(content);
+      region(rows - 1, column, displayWidth(text), action);
+      content += styled(text, action === 'login' || action === 'confirm' ? BRAND.blue : BRAND.dim) + ' ';
+    }
+    // Drop whole controls when space is short, including the final padding cell.
+    put(rows - 1, displayWidth(content) > width ? content.trimEnd() : content);
+  };
+  const finish = () => {
+    const pointer = options.pointer;
+    if (pointer && options.mouse !== false) {
+      const target = hits.find(hit => hit.action !== 'activity-scroll' && hit.action !== 'dialog-scroll' &&
+        hit.y === pointer.y && pointer.x >= hit.x && pointer.x < hit.x + hit.width);
+      if (target) {
+        const down = options.pressed?.action === target.action && options.pressed.choice === target.choice;
+        lines[target.y - 1] = shadeCells(lines[target.y - 1] ?? '', target.x - 1, target.width,
+          color ? (down ? BRAND.pressed : BRAND.hover) : (down ? '1;7' : '7'));
+      }
+    }
     return lines;
+  };
+  const renderDialog = (top: number, bottom: number) => {
+    const dialog = options.dialog;
+    if (!dialog || bottom <= top) return;
+    const height = bottom - top;
+    const bodyPut = (row: number, text: string) => { if (row >= top && row < bottom) put(row, text); };
+    const bodyRegion = (row: number, column: number, size: number, action: string, extra: Partial<TuiHitRegion> = {}) => {
+      if (row >= top && row < bottom) region(row, column, size, action, extra);
+    };
+    if (dialog.kind === 'help') {
+      const messages = dialog.description.flatMap(message => wrapHelp(message, width));
+      const startRow = top + (height >= 3 ? 2 : height >= 2 ? 1 : 0);
+      const count = bottom - startRow;
+      const start = Math.max(0, Math.min(dialog.scroll ?? 0, messages.length - count));
+      dialog.scroll = start;
+      if (height > 1) bodyPut(top, styled(`${safeText(dialog.title)}  ${start + 1}/${Math.max(1, messages.length)}`, `${BRAND.bold};${BRAND.blue}`));
+      messages.slice(start, start + count).forEach((message, offset) => bodyPut(startRow + offset, styled(safeText(message))));
+      for (let row = startRow; row < bottom; row++) bodyRegion(row, left, width, 'dialog-scroll');
+      return;
+    }
+    const descriptionBudget = dialog.kind === 'progress' ? Math.max(1, height - 4) : Math.max(1, Math.floor(height / 3));
+    const normalRow = top + 3 + Math.min(descriptionBudget, dialog.description.length);
+    const compact = height < 5 || (dialog.kind === 'input' ? normalRow + (dialog.error ? 2 : 0) >= bottom
+      : dialog.kind === 'select' ? normalRow + 1 >= bottom : false);
+    if (compact) {
+      let row = top;
+      if (height > 1) bodyPut(row++, styled(safeText(dialog.title), `${BRAND.bold};${BRAND.blue}`));
+      if (dialog.kind === 'select') {
+        const choices = dialog.choices ?? [];
+        const selected = Math.max(0, Math.min(dialog.selected ?? 0, choices.length - 1));
+        const count = bottom - row;
+        let start = Math.max(0, Math.min(dialog.scroll ?? 0, choices.length - count));
+        if (selected < start) start = selected;
+        if (selected >= start + count) start = selected - count + 1;
+        dialog.scroll = start;
+        if (height > 1 && choices.length > count) bodyPut(top, styled(`${safeText(dialog.title)}  ${selected + 1}/${choices.length}`, `${BRAND.bold};${BRAND.blue}`));
+        choices.slice(start, start + count).forEach((choice, offset) => {
+          bodyPut(row + offset, styled(start + offset === selected ? '› ' : '  ', BRAND.blue) + styled(safeText(choice.label), start + offset === selected ? '1;7' : BRAND.dim));
+          bodyRegion(row + offset, left, width, 'choice', { choice: start + offset });
+        });
+      } else if (dialog.kind === 'input') {
+        const segments = [...SEGMENTS.segment(safeText(dialog.value ?? ''))].map(({ segment }) => segment);
+        const cursor = Math.min(dialog.cursor ?? segments.length, segments.length);
+        let start = 0;
+        while (start < cursor && displayWidth(segments.slice(start, cursor).join('')) > Math.max(0, width - 4)) start++;
+        if (dialog.error && row + 1 >= bottom) bodyPut(row, styled(safeText(dialog.error), BRAND.red));
+        else {
+          bodyPut(row, styled('› ', BRAND.blue) + segments.slice(start, cursor).join('') + styled('▏', BRAND.blue) + segments.slice(cursor).join(''));
+          bodyRegion(row, left + 2, Math.max(0, width - 2), 'input', { inputStart: start, inputCursor: cursor });
+          if (dialog.error) bodyPut(row + 1, styled(safeText(dialog.error), BRAND.red));
+        }
+      } else {
+        const messages = dialog.error ? [...dialog.description, dialog.error] : dialog.description;
+        const count = bottom - row;
+        const start = Math.max(0, Math.min(dialog.scroll ?? 0, messages.length - count));
+        dialog.scroll = start;
+        messages.slice(start, start + count).forEach((message, offset) => bodyPut(row + offset, styled(safeText(message), dialog.error === message ? BRAND.red : BRAND.dim)));
+        for (; row < bottom; row++) bodyRegion(row, left, width, 'dialog-scroll');
+      }
+      return;
+    }
+    bodyPut(top, styled(safeText(dialog.title), `${BRAND.bold};${BRAND.blue}`));
+    let row = top + 2;
+    const start = dialog.kind === 'progress' ? Math.max(0, Math.min(dialog.scroll ?? 0, dialog.description.length - descriptionBudget)) : 0;
+    if (dialog.kind === 'progress') dialog.scroll = start;
+    for (const message of dialog.description.slice(start, start + descriptionBudget)) {
+      bodyPut(row, styled(safeText(message)));
+      if (dialog.kind === 'progress') bodyRegion(row, left, width, 'dialog-scroll');
+      row++;
+    }
+    row++;
+    if (dialog.kind === 'input') {
+      const segments = [...SEGMENTS.segment(dialog.value ?? '')].map(({ segment }) => segment);
+      const cursor = dialog.cursor ?? segments.length;
+      let start = 0;
+      while (start < cursor && displayWidth(segments.slice(start, cursor).join('')) > Math.max(1, width - 8)) start++;
+      const prefix = segments.slice(start, cursor).join('');
+      bodyPut(row, styled('› ', BRAND.blue) + safeText(prefix) + styled('▏', BRAND.blue) + safeText(segments.slice(cursor).join('')));
+      bodyRegion(row, left + 2, Math.max(0, width - 2), 'input', { inputStart: start, inputCursor: cursor });
+      if (dialog.error) bodyPut(row + 2, styled(safeText(dialog.error), BRAND.red));
+    } else if (dialog.kind === 'select') {
+      const choices = dialog.choices ?? [];
+      const count = Math.max(0, bottom - row - 1);
+      const selectedIndex = dialog.selected ?? 0;
+      let start = dialog.scroll ?? 0;
+      if (selectedIndex < start) start = selectedIndex;
+      if (selectedIndex >= start + count) start = selectedIndex - count + 1;
+      start = Math.max(0, Math.min(start, choices.length - count));
+      dialog.scroll = start;
+      choices.slice(start, start + count).forEach((choice, offset) => {
+        const selected = start + offset === (dialog.selected ?? 0);
+        const label = styled(selected ? '› ' : '  ', BRAND.blue) + styled(safeText(choice.label), selected ? '1;7' : BRAND.dim);
+        bodyPut(row + offset, label);
+        bodyRegion(row + offset, left, width, 'choice', { choice: start + offset });
+      });
+      const selected = choices[dialog.selected ?? 0];
+      if (selected?.detail) bodyPut(bottom - 1, styled(safeText(selected.detail)));
+      if (choices.length > count && row > top + 1) bodyPut(row - 1, styled(`滚轮 / ↑↓ 浏览  ${(dialog.selected ?? 0) + 1}/${choices.length}`));
+    } else if (dialog.error) bodyPut(Math.min(row, bottom - 1), styled(safeText(dialog.error), BRAND.red));
+  };
+  if (rows < 8) {
+    if (options.dialog) renderDialog(0, Math.max(0, rows - 2));
+    if (rows > 1) put(options.dialog ? rows - 2 : 1, status);
+    if (options.interactive) renderButtons();
+    else if (rows > 2) put(rows - 1, styled('Ctrl+C 停止'));
+    return finish();
   }
   put(1, styled(clean.config));
   const bodyTop = 3;
@@ -292,9 +479,11 @@ export function renderRunnerScreen(
   const showLogo = width >= 72 && bodyHeight >= 20;
   const logoWidth = width >= 92 && bodyHeight >= 28 ? 40 : 32;
   const logo = showLogo ? renderLogo(color, logoWidth) : [];
+  const engines = engineSummary(clean);
   const details = state === 'unpaired' ? [
     styled('欢迎使用 HomeAgent', `${BRAND.bold};${BRAND.blue}`),
     styled('连接你的机器，开始协作'),
+    ...(engines === undefined ? [] : [styled('引擎  ') + engines]),
     '',
     styled('尚未登录。请先登录并在浏览器中批准设备。'),
     '',
@@ -307,64 +496,30 @@ export function renderRunnerScreen(
     styled('设备  ') + clean.device,
     styled('服务  ') + clean.server,
     styled('环境  ') + `${clean.node} · ${clean.platform}/${clean.arch}`,
+    ...(engines === undefined ? [] : [styled('引擎  ') + engines]),
     '',
     status,
   ];
+  const loginRow = state === 'unpaired' ? details.indexOf(styled('Enter 登录设备', BRAND.bold)) : -1;
   const heroHeight = showLogo ? logo.length : Math.min(details.length, Math.max(1, bodyHeight - 3));
   const activityRows = Math.max(0, Math.min(5, bodyHeight - heroHeight - 2));
   const heroTop = bodyTop + Math.max(0, Math.floor((bodyHeight - heroHeight - activityRows - 2) / 2));
   if (options.dialog) {
-    const dialog = options.dialog;
-    put(bodyTop, styled(safeText(dialog.title), `${BRAND.bold};${BRAND.blue}`));
-    let row = bodyTop + 2;
-    const descriptionBudget = dialog.kind === 'progress' ? Math.max(1, bodyHeight - 4)
-      : Math.max(1, Math.floor(bodyHeight / 3));
-    for (const message of dialog.description.slice(0, descriptionBudget)) {
-      put(row++, styled(safeText(message)));
-    }
-    row++;
-    if (dialog.kind === 'input') {
-      const segments = [...SEGMENTS.segment(dialog.value ?? '')].map(({ segment }) => segment);
-      const cursor = dialog.cursor ?? segments.length;
-      let start = 0;
-      while (start < cursor && displayWidth(segments.slice(start, cursor).join('')) > Math.max(1, width - 8)) start++;
-      const prefix = segments.slice(start, cursor).join('');
-      put(row, styled('› ', BRAND.blue) + safeText(prefix) + styled('▏', BRAND.blue) + safeText(segments.slice(cursor).join('')));
-      if (row < bodyBottom) region(row, left + 2, Math.max(0, width - 2), 'input', { inputStart: start, inputCursor: cursor });
-      if (dialog.error) put(row + 2, styled(safeText(dialog.error), BRAND.red));
-    } else if (dialog.kind === 'select') {
-      const choices = dialog.choices ?? [];
-      const count = Math.max(0, bodyBottom - row - 1);
-      const selectedIndex = dialog.selected ?? 0;
-      let start = dialog.scroll ?? 0;
-      if (selectedIndex < start) start = selectedIndex;
-      if (selectedIndex >= start + count) start = selectedIndex - count + 1;
-      start = Math.max(0, Math.min(start, choices.length - count));
-      dialog.scroll = start;
-      choices.slice(start, start + count).forEach((choice, offset) => {
-        const selected = start + offset === (dialog.selected ?? 0);
-        const label = styled(selected ? '› ' : '  ', BRAND.blue) + styled(safeText(choice.label), selected ? '1;7' : BRAND.dim);
-        put(row + offset, label);
-        region(row + offset, left, width, 'choice', { choice: start + offset });
-      });
-      const selected = choices[dialog.selected ?? 0];
-      if (selected?.detail) put(bodyBottom - 1, styled(safeText(selected.detail)));
-      if (choices.length > count && row > bodyTop + 1) put(row - 1, styled(`滚轮 / ↑↓ 浏览  ${(dialog.selected ?? 0) + 1}/${choices.length}`));
-    } else if (dialog.error) put(Math.min(row, bodyBottom - 1), styled(safeText(dialog.error), BRAND.red));
+    renderDialog(bodyTop, bodyBottom);
   } else if (showLogo) {
     const detailWidth = width - logoWidth - 4;
     const offset = Math.max(0, Math.floor((logo.length - details.length) / 2));
     logo.forEach((line, row) => {
       put(heroTop + row, line + '    ' + truncate(details[row - offset] ?? '', detailWidth));
-      if (options.interactive && state === 'unpaired' && row - offset === 5) {
-        const labelWidth = displayWidth(details[5]!);
+      if (options.interactive && loginRow >= 0 && row - offset === loginRow) {
+        const labelWidth = displayWidth(details[loginRow] ?? '');
         if (labelWidth <= detailWidth) region(heroTop + row, left + logoWidth + 4, labelWidth, 'login');
       }
     });
   } else {
     details.slice(0, heroHeight).forEach((line, row) => {
       centered(heroTop + row, line);
-      if (options.interactive && state === 'unpaired' && row === 5 && displayWidth(line) <= width) {
+      if (options.interactive && row === loginRow && displayWidth(line) <= width) {
         region(heroTop + row, left + Math.max(0, Math.floor((width - displayWidth(line)) / 2)), displayWidth(line), 'login');
       }
     });
@@ -373,49 +528,22 @@ export function renderRunnerScreen(
   if (!options.dialog && activityRows > 0) {
     const activity = logs.flatMap(message => message.split(/\r?\n/).map(safeText).filter(line => line.trim()));
     const start = bodyBottom - activityRows;
-    put(start, styled('最近活动'));
-    const visible = activity.slice(-Math.max(0, activityRows - 1));
+    const count = Math.max(0, activityRows - 1);
+    const scroll = Math.max(0, Math.min(options.activityScroll ?? 0, activity.length - Math.max(1, count)));
+    put(start, styled('最近活动' + (scroll > 0 ? `  ↑ ${scroll} 行未显示` : '')));
+    const end = activity.length - scroll;
+    const visible = count > 0 ? activity.slice(Math.max(0, end - count), end) : [];
     if (visible.length === 0 && activityRows > 1) visible.push('等待设备活动…');
-    visible.slice(0, activityRows - 1).forEach((message, row) => put(start + row + 1, styled('· ') + message));
+    visible.slice(0, count).forEach((message, row) => put(start + row + 1, styled('· ') + message));
+    if (options.interactive) {
+      for (let row = start; row < bodyBottom; row++) region(row, left, width, 'activity-scroll');
+    }
   }
   put(rows - 3, styled('─'.repeat(width)));
   put(rows - 2, status + styled(`  ·  ${clean.device}`));
-  if (options.interactive) {
-    const buttons: [string, string][] = options.dialog?.kind === 'input'
-      ? [['Enter 确认', 'confirm'], ['Esc 返回', 'back'], ['Ctrl+U 清空', 'clear'], ['Ctrl+C 退出', 'quit']]
-      : options.dialog?.kind === 'select'
-        ? [['Enter 确认', 'confirm'], ['Esc 返回', 'back'], ['Ctrl+C 退出', 'quit']]
-        : options.dialog?.kind === 'progress'
-          ? [
-            ...(options.dialog.hint?.includes('o 打开') ? [['o 打开登录页面', 'open'] as [string, string]] : []),
-            ...(options.dialog.hint?.includes('Esc 取消') ? [['Esc 取消', 'back'] as [string, string]] : []),
-            ['Ctrl+C 退出', 'quit'],
-          ]
-          : state === 'unpaired'
-            ? [['Enter 登录', 'login'], ['s 设置', 'settings'], ['c 选择配置', 'config'], ['q 退出', 'quit']]
-            : [['s 设置', 'settings'], ['a 活动', 'activity'], ['o 网页', 'web'], ['p 暂停/连接', 'toggle'], ['q 退出', 'quit']];
-    // Text selection can be re-enabled without leaving the application.
-    buttons.push([`m 鼠标${options.mouse === false ? '关' : '开'}`, 'mouse']);
-    let content = '';
-    for (const [label, action] of buttons) {
-      const text = `[${label}]`;
-      const column = left + displayWidth(content);
-      if (displayWidth(content + text) > width) break;
-      region(rows - 1, column, displayWidth(text), action);
-      content += styled(text, action === 'login' || action === 'confirm' ? BRAND.blue : BRAND.dim) + ' ';
-    }
-    put(rows - 1, content);
-  } else put(rows - 1, styled('Ctrl+C 停止  ·  项目与权限在网页端配置'));
-  if (options.pointer && options.mouse !== false) {
-    const target = hits.find(hit => hit.y === options.pointer!.y &&
-      options.pointer!.x >= hit.x && options.pointer!.x < hit.x + hit.width);
-    if (target) {
-      const down = options.pressed?.action === target.action && options.pressed.choice === target.choice;
-      lines[target.y - 1] = shadeCells(lines[target.y - 1]!, target.x - 1, target.width,
-        color ? (down ? BRAND.pressed : BRAND.hover) : (down ? '1;7' : '7'));
-    }
-  }
-  return lines;
+  if (options.interactive) renderButtons();
+  else put(rows - 1, styled('Ctrl+C 停止  ·  项目与权限在网页端配置'));
+  return finish();
 }
 
 export function tuiEnabled(stream: { isTTY?: boolean } = process.stdout, env: NodeJS.ProcessEnv = process.env): boolean {
@@ -450,8 +578,11 @@ export class RunnerTui {
   private retryAt?: number;
   private frame = 0;
   private logs: string[] = [];
+  private activityScroll = 0;
+  private activityPageSize = 4;
   private started = false;
   private dialog?: TuiDialog;
+  private helpReturnDialog?: TuiDialog;
   private pending?: { resolve: (value?: string) => void; reject: (error: Error) => void; validate?: (value: string) => string | undefined };
   private progressCancel?: (error: Error) => void;
   private progressOpen?: () => Promise<void>;
@@ -535,7 +666,9 @@ export class RunnerTui {
   log(message: string) {
     const entries = message.split(/\r?\n/).map(safeText);
     if (!this.started) { this.stream.write(entries.join('\n') + '\n'); return; }
-    this.logs.push(...entries);
+    const visible = entries.filter(line => line.trim());
+    if (this.activityScroll > 0) this.activityScroll += visible.length;
+    this.logs.push(...visible);
     this.logs = this.logs.slice(-200);
     this.draw();
   }
@@ -559,6 +692,7 @@ export class RunnerTui {
     } finally {
       this.pending = undefined;
       this.dialog = undefined;
+      this.helpReturnDialog = undefined;
       if (this.started) this.draw();
     }
   }
@@ -583,8 +717,10 @@ export class RunnerTui {
   showProgress(title: string, description: string[]) {
     this.pressed = undefined;
     this.pointer = undefined;
-    this.dialog = { kind: 'progress', title, description, hint: !this.progressCancelable ? '正在应用设置，请稍候  ·  Ctrl+C 完成后退出'
+    const dialog: TuiDialog = { kind: 'progress', title, description, hint: !this.progressCancelable ? '正在应用设置，请稍候  ·  Ctrl+C 完成后退出'
       : this.progressOpen ? 'o 打开登录页面  ·  Esc 取消  ·  Ctrl+C 退出' : 'Esc 取消  ·  Ctrl+C 退出' };
+    if (this.dialog?.kind === 'help') this.helpReturnDialog = dialog;
+    else this.dialog = dialog;
     if (this.started) this.draw();
   }
 
@@ -608,6 +744,7 @@ export class RunnerTui {
       this.progressOpen = undefined;
       this.progressCancelable = true;
       this.dialog = undefined;
+      this.helpReturnDialog = undefined;
       if (this.started) this.draw();
     }
   }
@@ -619,15 +756,91 @@ export class RunnerTui {
     this.pending?.reject(error);
   }
 
+  private toggleHelp() {
+    if (this.dialog?.kind === 'input') return;
+    if (this.dialog?.kind === 'help') {
+      this.dialog = this.helpReturnDialog;
+      this.helpReturnDialog = undefined;
+    } else {
+      this.helpReturnDialog = this.dialog;
+      this.dialog = {
+        kind: 'help', title: '快捷键', scroll: 0,
+        description: [
+          '↑↓ / 滚轮  浏览选项和帮助',
+          'Enter  确认当前操作',
+          'Esc  返回 / 关闭帮助',
+          'Ctrl+C  退出',
+          'r  刷新总览',
+          'Ctrl+L  重绘当前界面',
+          '?  打开 / 关闭帮助',
+          'm  切换鼠标与终端选择',
+          'PgUp / PgDn  活动翻页',
+          'Ctrl+Home  最早活动',
+          'Ctrl+End  返回最新活动',
+          '当前可用操作',
+          ...screenButtons(this.state, this.helpReturnDialog, this.mouseEnabled)
+            .filter(([, action]) => !['help', 'mouse', 'refresh', 'quit'].includes(action))
+            .map(([label]) => label),
+          ...(this.helpReturnDialog ? [] : [
+            ...(this.state === 'unpaired' ? [] : ['Enter  打开设置', 'c  选择配置文件']),
+            'l  登录或切换服务', 'q  退出',
+          ]),
+        ],
+      };
+    }
+    this.pressed = undefined;
+    this.pointer = undefined;
+    this.draw();
+  }
+
+  private scrollActivity(amount: number) {
+    const maximum = Math.max(0, this.logs.length - Math.max(1, this.activityPageSize));
+    this.activityScroll = Math.max(0, Math.min(maximum, this.activityScroll + amount));
+    this.pressed = undefined;
+    this.draw();
+  }
+
+  private scrollDialog(amount: number) {
+    const dialog = this.dialog;
+    if (dialog?.kind !== 'help' && dialog?.kind !== 'progress') return;
+    const columns = Math.max(1, Math.floor(this.options.columns ?? this.stream.columns ?? 80));
+    const width = Math.max(0, Math.min(columns - 1, this.options.width ?? 96));
+    const length = dialog.kind === 'help' ? dialog.description.flatMap(message => wrapHelp(message, width)).length
+      : dialog.description.length + (dialog.error ? 1 : 0);
+    const count = Math.max(1, this.hitRegions.filter(hit => hit.action === 'dialog-scroll').length);
+    dialog.scroll = Math.max(0, Math.min(Math.max(0, length - count), (dialog.scroll ?? 0) + amount));
+    this.pressed = undefined;
+    this.draw();
+  }
+
   private handleKey(text: string, key: Key) {
     if (key.ctrl && key.name === 'c') { this.requestExit(); return; }
+    if (key.ctrl && key.name === 'l') { this.draw(); return; }
+    if (!key.ctrl && !key.meta && (text === '?' || key.name === '?') && this.dialog?.kind !== 'input') {
+      this.toggleHelp(); return;
+    }
     if (!key.ctrl && !key.meta && key.name === 'm' && this.dialog?.kind !== 'input') {
       this.toggleMouse(); return;
+    }
+    if (this.dialog?.kind === 'help' && (key.name === 'escape' || key.name === 'return')) {
+      this.toggleHelp(); return;
+    }
+    if (this.dialog?.kind === 'help' || this.dialog?.kind === 'progress') {
+      const count = Math.max(1, this.hitRegions.filter(hit => hit.action === 'dialog-scroll').length);
+      const amount = ({ up: -1, down: 1, pageup: -count, pagedown: count, home: -Infinity, end: Infinity } as Record<string, number>)[key.name ?? ''];
+      if (amount !== undefined) { this.scrollDialog(amount); return; }
+      if (this.dialog.kind === 'help') return;
+    }
+    if (!this.dialog) {
+      const amount = key.ctrl && key.name === 'home' ? Infinity : key.ctrl && key.name === 'end' ? -Infinity
+        : key.name === 'pageup' ? Math.max(1, this.activityPageSize) : key.name === 'pagedown' ? -Math.max(1, this.activityPageSize) : undefined;
+      if (amount !== undefined) { this.scrollActivity(amount); return; }
     }
     if (this.progressCancel) {
       if (key.name === 'escape' && this.progressCancelable) this.progressCancel(new TuiCancelError('操作已取消'));
       if (key.name === 'o' && this.progressOpen) void this.progressOpen().catch(error => {
-        if (this.dialog) { this.dialog.error = error instanceof Error ? error.message : '无法打开浏览器'; this.draw(); }
+        const dialog = this.dialog?.kind === 'help' ? this.helpReturnDialog : this.dialog;
+        if (dialog) { dialog.error = error instanceof Error ? error.message : '无法打开浏览器'; this.draw(); }
       });
       return;
     }
@@ -636,7 +849,7 @@ export class RunnerTui {
     const dialog = this.dialog;
     if (!dialog) {
       const action = key.name === 'return' ? (this.state === 'unpaired' ? 'login' : 'settings')
-        : ({ s: 'settings', a: 'activity', o: 'web', p: 'toggle', q: 'quit', c: 'config', l: 'login', '?': 'help' } as Record<string, string>)[text || key.name || ''];
+        : ({ s: 'settings', a: 'activity', o: 'web', p: 'toggle', q: 'quit', c: 'config', l: 'login', r: 'refresh' } as Record<string, string>)[text || key.name || ''];
       if (action) pending.resolve(action);
       return;
     }
@@ -645,6 +858,11 @@ export class RunnerTui {
       const count = dialog.choices?.length ?? 0;
       if (key.name === 'up') dialog.selected = ((dialog.selected ?? 0) + count - 1) % Math.max(1, count);
       if (key.name === 'down' || key.name === 'tab') dialog.selected = ((dialog.selected ?? 0) + 1) % Math.max(1, count);
+      const page = Math.max(1, this.hitRegions.filter(hit => hit.action === 'choice').length);
+      if (key.name === 'pageup') dialog.selected = Math.max(0, (dialog.selected ?? 0) - page);
+      if (key.name === 'pagedown') dialog.selected = Math.min(Math.max(0, count - 1), (dialog.selected ?? 0) + page);
+      if (key.name === 'home') dialog.selected = 0;
+      if (key.name === 'end') dialog.selected = Math.max(0, count - 1);
       if (key.name === 'return') { pending.resolve(dialog.choices?.[dialog.selected ?? 0]?.value); return; }
     } else if (dialog.kind === 'input') {
       const segments = [...SEGMENTS.segment(dialog.value ?? '')].map(({ segment }) => segment);
@@ -705,11 +923,15 @@ export class RunnerTui {
     const dialog = this.dialog;
     if (event.button === 'wheel-up' || event.button === 'wheel-down') {
       // SGR terminals send wheel presses without a corresponding release.
-      if (event.type !== 'press' || dialog?.kind !== 'select') return;
+      if (event.type !== 'press') return;
       this.pressed = undefined;
-      const last = Math.max(0, (dialog.choices?.length ?? 0) - 1);
-      dialog.selected = Math.max(0, Math.min(last, (dialog.selected ?? 0) + (event.button === 'wheel-down' ? 1 : -1)));
-      this.draw();
+      const direction = event.button === 'wheel-down' ? 1 : -1;
+      if (dialog?.kind === 'help' || dialog?.kind === 'progress') this.scrollDialog(direction);
+      else if (dialog?.kind === 'select') {
+        const last = Math.max(0, (dialog.choices?.length ?? 0) - 1);
+        dialog.selected = Math.max(0, Math.min(last, (dialog.selected ?? 0) + direction));
+        this.draw();
+      } else if (!dialog && target?.action === 'activity-scroll') this.scrollActivity(-direction);
       return;
     }
     if (event.button !== 'left') return;
@@ -739,14 +961,15 @@ export class RunnerTui {
       }
       dialog.cursor = cursor;
       this.draw();
-    } else if (target.action === 'mouse') this.toggleMouse();
+    } else if (target.action === 'help') this.toggleHelp();
+    else if (target.action === 'mouse') this.toggleMouse();
     else if (target.action === 'quit') this.requestExit();
     else if (target.action === 'open') this.handleKey('o', { name: 'o' });
     else if (target.action === 'back') this.handleKey('', { name: 'escape' });
     else if (target.action === 'confirm') this.handleKey('', { name: 'return' });
     else if (target.action === 'clear') this.handleKey('', { name: 'u', ctrl: true });
-    else if (target.action === 'choice' && dialog?.kind === 'select') this.pending?.resolve(dialog.choices?.[target.choice!]?.value);
-    else if (!dialog) this.pending?.resolve(target.action);
+    else if (target.action === 'choice' && dialog?.kind === 'select' && target.choice !== undefined) this.pending?.resolve(dialog.choices?.[target.choice]?.value);
+    else if (!dialog && target.action !== 'activity-scroll') this.pending?.resolve(target.action);
   }
 
   private toggleMouse() {
@@ -794,8 +1017,13 @@ export class RunnerTui {
     const detail = this.retryAt === undefined ? this.detail : `${Math.max(0, Math.ceil((this.retryAt - Date.now()) / 1000))}s`;
     const lines = renderRunnerScreen(this.info, this.state, detail, this.logs, {
       ...this.options, columns, rows, color: this.color, dialog: this.dialog, hitRegions: this.hitRegions, mouse: this.mouseEnabled,
-      pointer: this.pointer, pressed: this.pressed,
+      pointer: this.pointer, pressed: this.pressed, activityScroll: this.activityScroll,
     }, this.frame);
+    if (!this.dialog) {
+      const activityRows = this.hitRegions.filter(hit => hit.action === 'activity-scroll').length;
+      if (activityRows > 0) this.activityPageSize = Math.max(0, activityRows - 1);
+      this.activityScroll = Math.max(0, Math.min(this.activityScroll, this.logs.length - Math.max(1, this.activityPageSize)));
+    }
     // Avoid newlines and the last cell: neither redraw nor resize may scroll.
     this.stream.write(lines.map((line, row) => `${ESC}${row + 1};1H${ESC}2K${line}`).join('') + `${ESC}H`);
   }

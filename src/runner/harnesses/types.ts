@@ -23,6 +23,7 @@ export interface HarnessTurnOptions {
   signal?: AbortSignal;
   onInitSession: (vendorSessionId: string) => void;
   onProgress: (summary: string) => void;
+  onModel?: (model: string) => void;
   onApprovalGate: (toolName: string, args: Record<string, unknown>) => Promise<ApprovalDecision>;
   wasDeferredRef: { deferred: boolean };
   /** Independent safety deadline, also useful to callers without an AbortSignal. */
@@ -35,6 +36,7 @@ export interface HarnessTurnResult {
   vendorSessionId: string;
   finalText: string;
   deferred: boolean;
+  model?: string;
 }
 
 export interface SpawnSpec { command: string; prefixArgs: string[] }
@@ -49,6 +51,23 @@ export function boundedText(text: string, bytes = MAX_FINAL_BYTES): string {
   let end = bytes;
   while (end > 0 && (data[end]! & 0xc0) === 0x80) end--;
   return data.subarray(0, end).toString('utf8');
+}
+
+export function harnessModel(value: unknown): string | undefined {
+  let candidate: unknown = value, provider: unknown;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const fields = value as Record<string, unknown>;
+    candidate = fields.id ?? fields.model ?? fields.modelId ?? fields.model_id;
+    provider = fields.provider ?? fields.providerName ?? fields.provider_name;
+  }
+  if (typeof candidate !== 'string') return undefined;
+  let model = candidate.trim();
+  if (!model || Buffer.byteLength(model) > 256 || /[\0\r\n]/.test(model)) return undefined;
+  if (typeof provider === 'string' && provider.trim() && !model.includes('/')) {
+    const name = provider.trim();
+    if (Buffer.byteLength(name) <= 64 && !/[\0\r\n]/.test(name)) model = `${name}/${model}`;
+  }
+  return Buffer.byteLength(model) <= 256 ? model : undefined;
 }
 
 export function record(value: unknown): Record<string, unknown> {

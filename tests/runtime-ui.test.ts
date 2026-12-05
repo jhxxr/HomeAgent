@@ -72,6 +72,73 @@ test('runtime styles include narrow-screen layout, usable touch targets, and red
   assert.doesNotMatch(css, /https?:|@import|url\(/);
 });
 
+test('console status and runner text meet WCAG AA (restoring #188568 fails)', async () => {
+  const [css, sharedCss] = await Promise.all([source('public/console.css'), source('public/style.css')]);
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rule = (stylesheet: string, selector: string) => {
+    const match = new RegExp(`(?:^|\\n)\\s*${escape(selector)}\\s*\\{([^}]*)\\}`).exec(stylesheet);
+    assert.ok(match, `missing CSS rule: ${selector}`);
+    return match[1]!;
+  };
+  const declaration = (body: string, property: string) => {
+    const match = new RegExp(`(?:^|;)\\s*(?:/\\*[\\s\\S]*?\\*/\\s*)?${property}\\s*:\\s*([^;]+)`).exec(body);
+    assert.ok(match, `missing CSS declaration: ${property}`);
+    return match[1]!.trim();
+  };
+
+  const tokenBlock = rule(css, 'body.console-page');
+  const sharedTokens = rule(sharedCss, ':root');
+  const statusRule = rule(css, '.ha-console .system-status');
+  const errorRule = rule(css, '.ha-console .system-status.error');
+  const countRule = rule(css, '.ha-console .console-node.is-online .console-node-count');
+  assert.equal(declaration(statusRule, 'color'), 'var(--console-teal-ink)');
+  assert.equal(declaration(countRule, 'color'), 'var(--console-teal-ink)');
+
+  const parseHex = (value: string, label: string) => {
+    const match = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(value);
+    assert.ok(match, `${label} must be a three- or six-digit CSS hex color: ${value}`);
+    const digits = match[1]!.length === 3 ? [...match[1]!].map(digit => digit + digit).join('') : match[1]!;
+    return [0, 2, 4].map(index => Number.parseInt(digits.slice(index, index + 2), 16));
+  };
+  const foreground = parseHex(declaration(tokenBlock, '--console-teal-ink'), '--console-teal-ink');
+  const errorHex = declaration(errorRule, 'color');
+  assert.match(errorHex, /^#[\da-f]{6}$/i, 'error status must use its own literal rose');
+  const errorForeground = parseHex(errorHex, 'error status rose');
+
+  // Resolve the body surface's declared color-mix and root tokens from the shipped stylesheets.
+  const bodyMix = /^color-mix\(in srgb,\s*var\((--[\w-]+)\)\s*(\d+(?:\.\d+)?)%,\s*var\((--[\w-]+)\)\s*\)$/i.exec(declaration(tokenBlock, 'background'));
+  assert.ok(bodyMix, 'body background must remain a resolvable sRGB mix of declared tokens');
+  const firstMixColor = parseHex(declaration(sharedTokens, bodyMix[1]!), bodyMix[1]!);
+  const secondMixColor = parseHex(declaration(sharedTokens, bodyMix[3]!), bodyMix[3]!);
+  const firstWeight = Number(bodyMix[2]!) / 100;
+  const bodyBackground = firstMixColor.map((channel, index) => Math.round(channel * firstWeight + secondMixColor[index]! * (1 - firstWeight)));
+
+  const restingCard = rule(css, '.ha-console .console-device-grid .console-node');
+  const hoveredCard = rule(css, '.ha-console .console-device-grid .console-node:hover');
+  const activeCard = rule(css, '.ha-console .console-device-grid .console-node.is-active');
+  const pairs = [
+    { state: 'connection label', foreground, background: bodyBackground },
+    { state: 'connection label error state', foreground: errorForeground, background: bodyBackground },
+    { state: 'online count on resting card', foreground, background: parseHex(declaration(restingCard, 'background'), 'resting card background') },
+    { state: 'online count on hovered card', foreground, background: parseHex(declaration(hoveredCard, 'background'), 'hovered card background') },
+    { state: 'online count on active card', foreground, background: parseHex(declaration(activeCard, 'background'), 'active card background') },
+  ];
+  const linear = (channel: number) => {
+    const normalized = channel / 255;
+    return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = (rgb: number[]) => 0.2126 * linear(rgb[0]!) + 0.7152 * linear(rgb[1]!) + 0.0722 * linear(rgb[2]!);
+  for (const { state, foreground: text, background } of pairs) {
+    const [lighter, darker] = [luminance(text), luminance(background)].sort((a, b) => b - a);
+    const ratio = (lighter! + 0.05) / (darker! + 0.05);
+    assert.ok(ratio >= 4.5, `${state} contrast is ${ratio.toFixed(3)}:1 (must be at least 4.5:1)`);
+  }
+
+  // Keep the shared, brighter green for oversized/non-text uses rather than darkening it for small text.
+  assert.equal(declaration(tokenBlock, '--console-teal'), 'var(--green)');
+  assert.equal(declaration(sharedTokens, '--green').toLowerCase(), '#188568');
+});
+
 test('runtime configuration never presents disabled or unconfigured execution as active', () => {
   assert.equal(runtimeStatus().ready, false);
   const disabled = runtimeStatus({ enabled: false, configured: true });
@@ -208,6 +275,26 @@ test('session inspection accepts direct and wrapped pointers without requiring o
   for (const response of [undefined, [], {}, { id: 's1' }, { session: { scopeKey: 'a' } }]) assert.throws(() => sessionPointer(response));
   assert.equal(harnessLabel('claude'), 'Claude Code'); assert.equal(harnessLabel('pi'), 'Pi');
   assert.equal(harnessLabel('__proto__'), '__proto__');
+});
+
+test('session facts place a reported model between the local engine and Runner session ID', () => {
+  assert.deepEqual(sessionFacts({
+    harness: 'claude', model: 'claude/opus-4.5', vendorSessionId: 'claude-session',
+    worktreePath: 'E:/repo/worktree', branchName: 'homeagent/run', turnCount: 2,
+  }), [
+    { label: '本地引擎', text: 'Claude Code' }, { label: '模型', text: 'claude/opus-4.5' },
+    { label: 'Runner 会话 ID', text: 'claude-session' }, { label: '工作树 / 目录', text: 'E:/repo/worktree' },
+    { label: '分支', text: 'homeagent/run' }, { label: '累计轮数', text: '2' },
+  ]);
+});
+
+test('session facts omit an absent, empty or non-string model without changing the other facts', () => {
+  const session = { harness: 'codex', vendorSessionId: 'codex-session', turnCount: 0 };
+  const expected = sessionFacts(session);
+  assert.equal(expected.some(fact => fact.label === '模型'), false);
+  for (const model of [undefined, null, '', false, true, 0, 42, {}, [], ['claude/opus-4.5']]) {
+    assert.deepEqual(sessionFacts({ ...session, model }), expected, `model: ${JSON.stringify(model)}`);
+  }
 });
 
 test('event submission preserves chosen CLI and applies isolation only to new sessions', () => {
@@ -443,6 +530,51 @@ async function runtimeHarness(t: any) {
   const key = (value: string) => { const item = body.querySelectorAll('[data-runtime-key]').find(element => element.dataset.runtimeKey === value); assert.ok(item, value); return item; };
   return { $, key, state, a, b, aSession, bSession, controller, calls, handlers, notifications, setAsk: (handler: typeof ask) => { ask = handler; } };
 }
+
+test('session detail facts always show a model row with the reported value or 尚未上报', async t => {
+  const h = await runtimeHarness(t), session = h.state.sessions[0];
+  Object.assign(session, { harness: 'claude', vendorSessionId: 'claude-session', worktreePath: 'E:/repo/worktree', branchName: 'homeagent/run', turnCount: 2 });
+  const cases = [
+    ['reported', { model: 'claude/opus-4.5' }, 'claude/opus-4.5'],
+    ['absent', {}, '尚未上报'],
+    ['empty', { model: '' }, '尚未上报'],
+    ['null', { model: null }, '尚未上报'],
+    ['non-string', { model: true }, '尚未上报'],
+  ] as const;
+  for (const [label, fields, expectedModel] of cases) {
+    h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => ({ ...session, ...fields }));
+    await h.key(`timeline:session:${h.aSession}`).emit('click'); await settle();
+    assert.equal(h.$('runtimeSessionPanel').hidden, false, label);
+    const lists = h.$('runtimeSessionMessages').querySelectorAll('dl');
+    assert.equal(lists.length, 1, label);
+    const facts = lists[0]!.querySelectorAll('dt,dd').map(item => [item.tagName, item.textContent]);
+    assert.deepEqual(facts, [
+      ['dt', '本地引擎'], ['dd', 'Claude Code'], ['dt', '模型'], ['dd', expectedModel],
+      ['dt', 'Runner 会话 ID'], ['dd', 'claude-session'], ['dt', '工作树 / 目录'], ['dd', 'E:/repo/worktree'],
+      ['dt', '分支'], ['dd', 'homeagent/run'], ['dt', '累计轮数'], ['dd', '2'],
+    ], label);
+  }
+});
+
+test('session option labels include a reported model and refresh when only the model changes', async t => {
+  const h = await runtimeHarness(t), session = h.state.sessions[0];
+  const caption = () => {
+    const option = h.$('runtimeEventSession').options.find(item => item.value === h.aSession);
+    assert.ok(option);
+    return option.textContent;
+  };
+  assert.equal(caption(), `${h.aSession} · Codex · 空闲`);
+  for (const model of ['openai/gpt-5.4', 'openai/gpt-5.4-mini']) {
+    session.model = model; await h.controller.refresh(); await settle();
+    assert.equal(caption(), `${h.aSession} · Codex · ${model} · 空闲`);
+  }
+  for (const model of ['', null, undefined]) {
+    session.model = model; await h.controller.refresh(); await settle();
+    assert.equal(caption(), `${h.aSession} · Codex · 空闲`, `model: ${String(model)}`);
+  }
+  delete session.model; await h.controller.refresh(); await settle();
+  assert.equal(caption(), `${h.aSession} · Codex · 空闲`);
+});
 
 test('late session reads and scope saves cannot change the project selected while they were pending', async t => {
   const h = await runtimeHarness(t), reading = deferred(), saving = deferred();

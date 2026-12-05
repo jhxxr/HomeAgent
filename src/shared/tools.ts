@@ -120,12 +120,22 @@ const descriptions: Record<ToolName, string> = {
   git_push: 'Push HEAD to one branch on a named configured HTTPS/SSH remote, without force, deletion or tags. Requires the owner to separately enable Git push.',
 
 };
-export function toolScope(name: ToolName | 'submit_event'): Scope {
-  if (name === 'submit_event') return 'write';
-  if (['write_file', 'create_directory', 'move_file', 'edit_block', 'edit_files', 'apply_unified_diff', 'recover_edit_transaction', 'save_project_note'].includes(name)) return 'write';
-  if (['start_process', 'run_command', 'write_process_input', 'stop_process', 'start_shell', 'run_shell', 'stop_shell'].includes(name)) return 'execute';
-  if (['git_add', 'git_commit', 'git_commit_paths', 'git_switch_branch', 'git_fetch', 'git_pull', 'git_push'].includes(name)) return 'git';
-  return 'read';
+export const toolScopes = {
+  get_project_context: 'read', save_project_note: 'write', read_files: 'read', edit_files: 'write',
+  apply_unified_diff: 'write', get_edit_transactions: 'read', recover_edit_transaction: 'write',
+  list_directory: 'read', read_file: 'read', write_file: 'write', create_directory: 'write',
+  move_file: 'write', search_files: 'read', edit_block: 'write', get_file_info: 'read',
+  start_process: 'execute', run_command: 'execute', wait_process: 'read', tail_process_output: 'read',
+  read_process_output: 'read', write_process_input: 'execute', list_processes: 'read', stop_process: 'execute',
+  start_shell: 'execute', run_shell: 'execute', list_shells: 'read', stop_shell: 'execute',
+  lsp_document_symbols: 'read', lsp_workspace_symbols: 'read', lsp_definition: 'read',
+  lsp_references: 'read', lsp_hover: 'read', lsp_diagnostics: 'read',
+  git_status: 'read', git_diff: 'read', git_log: 'read', git_add: 'git', git_commit: 'git',
+  git_commit_paths: 'git', git_branches: 'read', git_switch_branch: 'git', git_fetch: 'git',
+  git_pull: 'git', git_push: 'git', submit_event: 'write',
+} satisfies Record<keyof typeof serverToolSchemas, Scope>;
+export function toolScope(name: keyof typeof serverToolSchemas): Scope {
+  return toolScopes[name];
 }
 export function toolVisible(principal: Principal, name: string): boolean {
   const p = normalizePrincipal(principal);

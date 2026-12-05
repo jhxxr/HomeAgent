@@ -28,6 +28,9 @@ test('architecture lint catches direct process imports and computed module loadi
   }
   assert.equal(inspect('src/runner/feature.ts', "import 'node:child_process';").length, 0);
   assert.equal(inspect('src/server/feature.ts', 'await import(userInput);').length, 1);
+  for (const module of ['file:///project/src/runner/tools.js', '/project/src/runner/tools.js', 'C:/project/src/runner/tools.js', '#runner/tools', 'src/runner/tools.js']) {
+    assert.equal(inspect('src/server/feature.ts', `import '${module}';`).length, 1, module);
+  }
 });
 
 test('architecture lint accepts allowed dependencies and ignores comments and ordinary strings', () => {

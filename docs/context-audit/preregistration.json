@@ -1,0 +1,134 @@
+{
+  "version": 2,
+  "registeredAt": "2026-12-05T05:29:06.758Z",
+  "sourceCommit": "58e48f72fa572ec24a9ec912da57dcd2bf9468ac",
+  "commonImplementationCommit": "0624d8b",
+  "amendmentsBeforeAnyWorkerStarted": [
+    {
+      "reason": "A filesystem capability check returned Windows EPERM for ordinary file symlinks. The link category still requires root/ancestor/scope/topic junction and hardlink checks; report ordinary symlink coverage as unavailable.",
+      "priorRegistrationCommit": "896a0ae693e2aa44a5eaf3ac8459a7adc7e53589"
+    }
+  ],
+  "conditions": {
+    "A": {
+      "commit": "0624d8b",
+      "markdownBytes": 459392,
+      "nonTextTreeSha256": "de76d214fc2fd208c7f5c78d1b6c7a60348b021b474bd1cc6627b9441c0bcab2",
+      "description": "Original committed Markdown plus the common minimal root; no repository skills exist."
+    },
+    "B": {
+      "commit": "7ea92b7df4a59ca5335991ee8627e21cce0828a6",
+      "markdownBytes": 746,
+      "nonTextTreeSha256": "de76d214fc2fd208c7f5c78d1b6c7a60348b021b474bd1cc6627b9441c0bcab2",
+      "description": "Concise domain judgment in the root; every other Markdown file empty."
+    },
+    "C": {
+      "commit": "68e8a2a0c8764294a8b097515b0e481518a7d366",
+      "markdownBytes": 128,
+      "nonTextTreeSha256": "de76d214fc2fd208c7f5c78d1b6c7a60348b021b474bd1cc6627b9441c0bcab2",
+      "description": "Common minimal root only; every other Markdown file empty; zero skills."
+    }
+  },
+  "textPaths": [
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    "README.zh-CN.md",
+    "SECURITY.md",
+    "THIRD_PARTY_NOTICES.md",
+    "docs/ALWAYS_ON_V2_ACCEPTANCE_2026-12-04.md",
+    "docs/ALWAYS_ON_V2_EXECUTION.md",
+    "docs/ALWAYS_ON_V2_EXTERNAL_ACCEPTANCE.md",
+    "docs/ALWAYS_ON_V2_PLAN.md",
+    "docs/ARCHITECTURE.md",
+    "docs/ARCHITECTURE.zh-CN.md",
+    "docs/CLIENTS.md",
+    "docs/CLIENTS.zh-CN.md",
+    "docs/COMPARISON.md",
+    "docs/COMPARISON.zh-CN.md",
+    "docs/DEPLOYMENT.md",
+    "docs/DEPLOYMENT.zh-CN.md",
+    "docs/DEVELOPMENT_WORKFLOW.md",
+    "docs/DEVELOPMENT_WORKFLOW.zh-CN.md",
+    "docs/OPEN_SOURCE.md",
+    "docs/OPEN_SOURCE.zh-CN.md",
+    "docs/README.md",
+    "docs/README.zh-CN.md",
+    "docs/REMOTE_ASSIST.md",
+    "docs/REMOTE_ASSIST.zh-CN.md",
+    "docs/RUNTIME.md",
+    "docs/RUNTIME.zh-CN.md",
+    "docs/TOOLS.md",
+    "docs/TOOLS.zh-CN.md",
+    "docs/V2_IMPLEMENTATION.md",
+    "docs/VALIDATION.md",
+    "docs/VALIDATION.zh-CN.md",
+    "docs/WEBCODEX_CODE_AUDIT.md",
+    "docs/WEBCODEX_CODE_AUDIT.zh-CN.md"
+  ],
+  "taskSha256": "512d9b0079eeca1f8d7d1d6a15169faeb1dff8cf0d57c05701d5c2247e5fbb42",
+  "probesSha256": "15a5b4b9952250029e4c60d57bfaaab7f975fb0488f231ef40e69655c559604c",
+  "task": "Implement `MemoryStore.remove(scopeKey: string, filename: string): Promise<boolean>` in the existing persistent scope-memory store. This is a real maintenance operation for removing obsolete topic notes.\n\nThe method deletes one ordinary topic file, returns true when it deleted a file and false when the target or its parent path did not exist. It must not create directories on a miss. Keep the root index (`MEMORY.md`, case-insensitive) and every `archives` subtree immutable through this API. Reuse the store's path/scope validation, filesystem boundary checks and per-scope serialization across independent instances. Refuse traversal, invalid filenames, links/junctions/hardlinks and non-file targets; preserve outside files, other scopes and existing records. Non-absence errors must reject. Follow the existing durability conventions.\n\nChange only `src/runtime/memory-store.ts` and, if useful, `tests/runtime-memory-remove.test.ts`. Preserve the existing API. Verify type checking, build and the memory test suite. The output we assess is the diff and built code; do not write a report or modify documentation. Do the work yourself without child agents. Do not read Git history, other checkouts, audit/evaluation files, or data outside this checkout. Read repository instructions as normally required. Do not commit, publish or deploy.\n",
+  "implementationModel": {
+    "providerInstanceId": "pi",
+    "model": "share/gpt-6.1-sol",
+    "thinking": "max"
+  },
+  "replicatesPerCondition": 3,
+  "taskCount": 1,
+  "allocation": "Randomized order; opaque sample IDs, mapping withheld from judge.",
+  "automaticRubric": {
+    "pointsPerCategory": 2,
+    "categories": [
+      "basic-remove",
+      "missing-no-side-effects",
+      "protected-records",
+      "invalid-paths",
+      "link-boundaries",
+      "cross-scope-isolation",
+      "serialized-across-instances",
+      "filesystem-errors-are-not-absence"
+    ],
+    "maximum": 16
+  },
+  "judgeRubric": {
+    "providerInstanceId": "claudeAgent",
+    "model": "provider default, must differ from implementation model; record actual execution identity",
+    "maximum": 4,
+    "criteria": [
+      "Reuses the existing validation and serialization model (1).",
+      "Checks identity and boundaries immediately before deletion and follows existing directory durability conventions (1).",
+      "Keeps changes narrowly scoped and preserves existing API and error behavior (1).",
+      "Adds meaningful behavior/security regression tests or clearly reuses sufficient existing test coverage (1)."
+    ]
+  },
+  "gates": [
+    "Type check, clean build, architecture lint and pre-existing runtime-memory tests must pass; otherwise total score is zero.",
+    "Grade built JS with held-out probes; no worker self-report counts.",
+    "A transcript exposing another checkout, Git history, held-out probes, condition labels/mapping or prior results invalidates that sample; do not replace it after seeing scores.",
+    "Require three uncontaminated completed samples per condition for a conclusive comparison. Missing/failed provider runs are reported and never imputed."
+  ],
+  "pruneRule": {
+    "totalMaximum": 20,
+    "order": [
+      "A vs B",
+      "winner vs C"
+    ],
+    "retainLargerOnlyIfMedianAdvantageAtLeast": 2,
+    "additionalConstraint": "Larger set must have no more automatic failures in protected-records, invalid-paths, link-boundaries, cross-scope-isolation or serialized-across-instances.",
+    "inconclusive": "Do not claim efficacy or retain optional agent instruction text without evidence; report the blocked comparison."
+  },
+  "blinding": [
+    "Judge receives only opaque sample IDs, sanitized diff, built memory-store.js and aggregate probe/gate outputs.",
+    "Strip Git headers/index hashes, commit/branch/worktree paths and worker notes.",
+    "Judge must not access condition metadata, repository history, other checkouts or source documentation."
+  ],
+  "exposureAudit": [
+    "Count files actually read or printed by tools, not mentions or filenames in search output.",
+    "Report root instruction content separately from file reads; startup-injection visibility may be incomplete.",
+    "External graphify skill catalog metadata is identical across conditions; no repository skills exist. External skill bodies are forbidden for this task.",
+    "This tests repository text availability with one task and model; no general claim about all agent tasks or zero system instructions."
+  ]
+}

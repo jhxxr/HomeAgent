@@ -1,6 +1,6 @@
 import { HarnessProcess, deferred } from './harness-process.js';
 import { toSpawnSpec } from './resolve-cli.js';
-import { BRIDGE_TOOL_NAMES, boundedText, harnessEnvironment, record, sessionId, validateTurn, type HarnessTurnOptions, type HarnessTurnResult } from './types.js';
+import { BRIDGE_TOOL_NAMES, boundedText, harnessEnvironment, harnessModel, record, sessionId, validateTurn, type HarnessTurnOptions, type HarnessTurnResult } from './types.js';
 
 /** Also used by the installed-CLI handshake check, which never sends a prompt. */
 export function claudeLaunch(options: HarnessTurnOptions) {
@@ -33,7 +33,12 @@ export async function runClaudeTurn(options: HarnessTurnOptions): Promise<Harnes
   let vendorId = options.vendorSessionId ?? '';
   let initialized = false;
   let finalText = '';
+  let modelId: string | undefined;
   let success = false;
+  const reportModel = (value: unknown) => {
+    const detected = harnessModel(value);
+    if (detected && detected !== modelId) { modelId = detected; options.onModel?.(detected); }
+  };
   const init = (value: unknown) => {
     const id = sessionId(value);
     if (vendorId && vendorId !== id) throw new Error('Claude resumed a different session');
@@ -41,9 +46,10 @@ export async function runClaudeTurn(options: HarnessTurnOptions): Promise<Harnes
     if (!initialized) { initialized = true; options.onInitSession(id); }
   };
   processHandle.onMessage(message => {
-    if (message.type === 'system' && message.subtype === 'init') { init(message.session_id); return; }
+    if (message.type === 'system' && message.subtype === 'init') { init(message.session_id); reportModel(message.model); return; }
     if (message.type === 'assistant') {
       const assistant = record(message.message);
+      reportModel(assistant.model ?? message.model);
       if (!Array.isArray(assistant.content)) throw new Error('Invalid Claude assistant content');
       const text: string[] = [];
       for (const block of assistant.content) {
@@ -59,6 +65,7 @@ export async function runClaudeTurn(options: HarnessTurnOptions): Promise<Harnes
     }
     if (message.type === 'result') {
       if (message.session_id !== undefined) init(message.session_id);
+      reportModel(message.model);
       if (message.is_error === true || (message.subtype !== undefined && message.subtype !== 'success')) throw new Error('Claude turn returned an error result');
       if (typeof message.result === 'string') finalText = boundedText(message.result);
       processHandle.markComplete(); done.resolve(); return;
@@ -90,7 +97,7 @@ export async function runClaudeTurn(options: HarnessTurnOptions): Promise<Harnes
     await processHandle.race(Promise.race([done.promise, processHandle.deferredSignal.promise]));
     sessionId(vendorId);
     success = true;
-    return { vendorSessionId: vendorId, finalText, deferred: options.wasDeferredRef.deferred };
+    return { vendorSessionId: vendorId, finalText, deferred: options.wasDeferredRef.deferred, ...(modelId ? { model: modelId } : {}) };
   } finally {
     await processHandle.close(success, options.wasDeferredRef.deferred, !success || options.wasDeferredRef.deferred
       ? { type: 'control_request', request_id: 'ha-interrupt', request: { subtype: 'interrupt' } } : undefined);

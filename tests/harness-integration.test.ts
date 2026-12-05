@@ -14,6 +14,7 @@ import type { HarnessTurnOptions } from '../src/runner/harnesses/types.js';
 import { fixture, freePort, setDeviceProjects, waitFor } from './helpers.js';
 
 const exec = promisify(execFile);
+const localRunTimeoutMs = process.platform === 'win32' ? 45000 : 15000;
 type Turn = (options: HarnessTurnOptions) => Promise<{ vendorSessionId: string; finalText: string; deferred: boolean }>;
 async function bridgeCall(options: HarnessTurnOptions, action: Record<string, unknown>) {
   return new Promise<{ ok: boolean; decision?: string }>((resolve, reject) => {
@@ -145,7 +146,7 @@ test('cold approval releases worker and resumes one matching command exactly onc
     return { vendorSessionId: vendorId, finalText: decision === 'allow' ? 'Approved action finished' : '', deferred: decision === 'defer' };
   });
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'push', harness: 'claude' });
-  await waitFor(() => f.relay.runtime.store.listSessions(f.key).some(session => session.status === 'waiting_approval') && f.relay.runtime.worker.activeScopeKeys().length === 0, 15000);
+  await waitFor(() => f.relay.runtime.store.listSessions(f.key).some(session => session.status === 'waiting_approval') && f.relay.runtime.worker.activeScopeKeys().length === 0, localRunTimeoutMs);
   assert.deepEqual(decisions, ['defer']);
   const call = f.relay.runtime.store.listDeferred(f.key)[0]!;
   assert.equal(call.preview.localHarness, true); assert.match(String(call.preview.cmdDigest), /^[a-f0-9]{64}$/);
@@ -200,7 +201,7 @@ test('native approval snapshots reject denied paths including move targets and c
   });
   f.f.config.projects[0]!.deniedNames.push('.env');
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Check protected paths', harness: 'codex' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done', 15000);
+  await waitFor(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done', localRunTimeoutMs);
   assert.equal(f.relay.runtime.store.listDeferred(f.key).length, 0, 'protected paths must never be offered for human override');
 });
 
@@ -229,7 +230,7 @@ test('native shell requests cannot bypass an omitted Git grant through human app
     allowWrites: true, allowExecution: true, allowGit: false, worktreeOnly: true });
   assert.equal(narrowed.status, 200, await narrowed.text());
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Inspect the native command ceiling', harness: 'claude' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done', 15000);
+  await waitFor(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done', localRunTimeoutMs);
   assert.equal(decision, 'deny');
   assert.equal(f.relay.runtime.store.listDeferred(f.key).length, 0, 'scope ceilings cannot be overridden by an approval card');
 });
@@ -260,10 +261,10 @@ test('nightly read-only maintenance applies bounded shared memory and mirrors it
     return { vendorSessionId, finalText: options.readOnly ? JSON.stringify({ homeagentMemory: '# Shared evidence\n\nUse npm run verify.\n' }) : 'The project uses npm run verify.', deferred: false };
   });
   await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Inspect project', harness: 'codex' });
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done', 15000);
+  await waitFor(() => f.relay.runtime.store.listEvents(f.key)[0]?.status === 'done', localRunTimeoutMs);
   f.relay.runtime.store.putTimer({ id: randomUUID(), scopeKey: f.key, kind: 'dreaming', cronExpr: null, intervalSec: 86400, sessionId: null, precheck: null, lastHash: null, nextRunAt: Date.now() - 1, prompt: 'Consolidate project memory', enabled: true, followupDepth: 0 });
   await f.relay.runtime.timers.tick();
-  await waitFor(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 2, 15000);
+  await waitFor(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 2, localRunTimeoutMs);
   assert.equal(calls[1]?.readOnly, true); assert.ok(calls[1]?.prompt.includes('The project uses npm run verify.'));
   assert.equal(await readFile(path.join(calls[1]!.worktreePath, '.homeagent', 'MEMORY.md'), 'utf8'), '# Shared evidence\n\nUse npm run verify.\n');
   assert.equal(await f.relay.runtime.memory.read(f.key, 'MEMORY.md'), '# Shared evidence\n\nUse npm run verify.\n');

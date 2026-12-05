@@ -1,17 +1,18 @@
 import path from 'node:path';
 import type { RuntimeConfig, RuntimeLimits } from './types.js';
 import { MEMORY_INDEX_MAX_LINES, MEMORY_INDEX_MAX_BYTES } from '../shared/memory-limits.js';
+import { MAX_TURNS_PER_RUN, MAX_FOLLOWUP_DEPTH, MAX_RUNS_PER_HOUR, DEFERRED_APPROVAL_TTL_MS } from '../shared/runtime-limits.js';
 
 export const defaultRuntimeLimits: RuntimeLimits = Object.freeze({
-  maxTurnsPerRun: 20,
-  maxFollowupsChain: 5,
+  maxTurnsPerRun: MAX_TURNS_PER_RUN,
+  maxFollowupsChain: MAX_FOLLOWUP_DEPTH,
   hourlyScopeTokenCap: 250000,
-  deferredApprovalTtlMs: 4 * 60 * 60 * 1000,
+  deferredApprovalTtlMs: DEFERRED_APPROVAL_TTL_MS,
   memoryIndexLines: MEMORY_INDEX_MAX_LINES,
   memoryIndexBytes: MEMORY_INDEX_MAX_BYTES,
   compactAtTokens: 68000,
   runTimeoutMs: 5 * 60 * 1000,
-  maxRunsPerHour: 12,
+  maxRunsPerHour: MAX_RUNS_PER_HOUR,
 });
 
 type Env = Record<string, string | undefined>;
@@ -64,15 +65,15 @@ export function loadRuntimeConfig(env: Env = process.env, dbPath = './data/serve
     if (!apiKey && !localOpenAI) throw new Error('HOMEAGENT_LLM_API_KEY is required for an enabled API provider');
   }
   const bounds: Record<keyof RuntimeLimits, [string, number, number]> = {
-    maxTurnsPerRun: ['MAX_TURNS_PER_RUN', 1, 20],
-    maxFollowupsChain: ['MAX_FOLLOWUPS_CHAIN', 0, 5],
+    maxTurnsPerRun: ['MAX_TURNS_PER_RUN', 1, MAX_TURNS_PER_RUN],
+    maxFollowupsChain: ['MAX_FOLLOWUPS_CHAIN', 0, MAX_FOLLOWUP_DEPTH],
     hourlyScopeTokenCap: ['HOURLY_SCOPE_TOKEN_CAP', 1, 250000],
-    deferredApprovalTtlMs: ['DEFERRED_APPROVAL_TTL_MS', 1000, 4 * 60 * 60 * 1000],
+    deferredApprovalTtlMs: ['DEFERRED_APPROVAL_TTL_MS', 1000, DEFERRED_APPROVAL_TTL_MS],
     memoryIndexLines: ['MEMORY_INDEX_LINES', 1, MEMORY_INDEX_MAX_LINES],
     memoryIndexBytes: ['MEMORY_INDEX_BYTES', 1, MEMORY_INDEX_MAX_BYTES],
     compactAtTokens: ['COMPACT_AT_TOKENS', 1, 200000],
     runTimeoutMs: ['RUN_TIMEOUT_MS', 1000, 15 * 60 * 1000],
-    maxRunsPerHour: ['MAX_RUNS_PER_HOUR', 1, 12],
+    maxRunsPerHour: ['MAX_RUNS_PER_HOUR', 1, MAX_RUNS_PER_HOUR],
   };
   const limits = { ...defaultRuntimeLimits };
   for (const key of Object.keys(bounds) as (keyof RuntimeLimits)[]) {

@@ -1,115 +1,185 @@
 /* All runtime assets are served locally and work with style-src 'self'. */
-.ha-console .runtime-page { color: #25354b; font-size: 13px; line-height: 1.65; }
-.ha-console .runtime-page :is(section, aside, article, form, div) { min-width: 0; }
+.ha-console .runtime-page {
+  --runtime-radius-panel: 12px;
+  --runtime-radius-card: 8px;
+  --runtime-radius-pill: 999px;
+  --runtime-column-padding: 18px;
+  --runtime-column-height: max(48rem, calc(100dvh - 32px));
+  --runtime-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --runtime-warning: #825117;
+  --runtime-warning-soft: #fff4df;
+  --runtime-warning-line: #f2dfbd;
+  --runtime-warning-accent: #d69d46;
+  --runtime-code-ink: #d6e5fb;
+  --runtime-code-background: #19293f;
+  --runtime-diff-add-ink: #b4f0c9;
+  --runtime-diff-add-background: #1d5234;
+  --runtime-diff-remove-ink: #ffd0d0;
+  --runtime-diff-remove-background: #61333b;
+  --runtime-diff-heading: #badbff;
+  max-width: 100%; color: var(--ink, #25354b); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere;
+}
+.ha-console .runtime-page :is(section, aside, article, form, div), .ha-console .runtime-page :is(label, fieldset, dl, dt, dd) { min-width: 0; }
 .ha-console .runtime-page :is(h3, h4, p) { margin: 0; }
 .ha-console .runtime-page h3 { font-size: 16px; line-height: 1.5; }
 .ha-console .runtime-page h4 { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-.ha-console .runtime-page label { display: grid; gap: 5px; color: #45566c; font-size: 12px; }
+.ha-console .runtime-page label { display: grid; gap: 5px; color: var(--ink, #45566c); font-size: 12px; }
 .ha-console .runtime-page form { gap: 12px; }
-.ha-console .runtime-page button { min-height: 40px; max-width: 100%; padding: 8px 12px; white-space: normal; overflow-wrap: anywhere; }
-.ha-console .runtime-page :is(input, select, textarea, button, summary):focus-visible { outline: 3px solid #3579c1; outline-offset: 3px; }
-.ha-console .runtime-page :is(input, textarea, select):disabled { background: #f3f5f8; color: #69788c; }
-.ha-console .runtime-page :is(input, select, textarea) { font-size: 13px; }
-.ha-console .runtime-page input[type="checkbox"] { width: 17px; height: 17px; flex: 0 0 17px; accent-color: #145bcb; }
-.ha-console .runtime-page textarea { font-family: inherit; line-height: 1.7; }
-.ha-console .runtime-page summary { padding: 8px 0; color: #3b587b; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.ha-console .runtime-page button { min-height: 40px; max-width: 100%; padding: 8px 12px; border-radius: var(--runtime-radius-card, 7px); white-space: normal; overflow-wrap: anywhere; }
+.ha-console .runtime-page :is(input, select, textarea, button, summary):focus-visible, .ha-console .runtime-page :focus-visible { outline: 3px solid var(--blue, #3579c1); outline-offset: 3px; scroll-margin-block: 8px; }
+.ha-console .runtime-page :is(input, textarea, select):disabled { background: var(--soft-line, #f3f5f8); color: var(--muted, #69788c); }
+.ha-console .runtime-page :is(input, select, textarea) { max-width: 100%; border-color: var(--line, #dce3ee); border-radius: var(--runtime-radius-card, 7px); font-size: 13px; }
+.ha-console .runtime-page input[type="checkbox"] { width: 17px; height: 17px; flex: 0 0 17px; accent-color: var(--blue, #145bcb); }
+.ha-console .runtime-page textarea { font-family: inherit; line-height: 1.7; overflow: auto; }
+.ha-console .runtime-page summary { padding: 8px 0; color: var(--ink, #3b587b); font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
 .ha-console .runtime-page details > :not(summary) { margin-top: 10px; }
-.ha-console .runtime-banner { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 16px 18px; background: #f7fbff; border: 1px solid #dce7f3; border-radius: 12px; }
-.ha-console .runtime-banner p { margin-top: 7px; font-size: 12px; color: #516780; }
-.ha-console .runtime-pill { display: inline-flex; align-items: center; padding: 2px 8px; color: #53647b; background: #edf1f6; border: 1px solid transparent; border-radius: 5px; font-size: 11px; font-weight: 600; }
-.ha-console .runtime-pill.is-success { color: #16684e; background: #e8f5ef; border-color: #cee6dc; }
-.ha-console .runtime-pill.is-warning { color: #825117; background: #fff4df; border-color: #f2dfbd; }
-.ha-console .runtime-pill.is-error { color: #a22f37; background: #fff0f0; border-color: #f0d4d4; }
-.ha-console .runtime-page .runtime-meta, .ha-console .runtime-page .runtime-hint { color: #62748a; font-size: 11px; line-height: 1.65; overflow-wrap: anywhere; }
-.ha-console .runtime-page .runtime-error { color: #a52c36; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ha-console #runtimeError { margin-top: 10px; padding: 10px 13px; background: #fff2f1; border: 1px solid #efcecd; border-radius: 8px; }
-.ha-console .runtime-scope-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; padding: 16px 0; }
+.ha-console .runtime-banner { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 16px 18px; background: var(--blue-soft, #f7fbff); border: 1px solid var(--line, #dce7f3); border-radius: var(--runtime-radius-panel, 12px); box-shadow: var(--shadow, 0 3px 12px #253e6205); }
+.ha-console .runtime-banner p { margin-top: 7px; font-size: 12px; color: var(--muted, #516780); }
+.ha-console .runtime-pill { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 24px; padding: 2px 9px; color: var(--muted, #53647b); background: var(--soft-line, #edf1f6); border: 1px solid var(--line, transparent); border-radius: var(--runtime-radius-pill, 5px); font-size: 11px; line-height: 1.5; font-weight: 650; vertical-align: middle; overflow-wrap: anywhere; }
+.ha-console .runtime-pill::before { content: ""; width: 6px; height: 6px; flex: 0 0 6px; border: 1px solid currentColor; border-radius: var(--runtime-radius-pill, 999px); }
+.ha-console .runtime-pill.is-success { color: var(--green, #16684e); background: var(--green-soft, #e8f5ef); border-color: var(--green-soft, #cee6dc); }
+.ha-console .runtime-pill.is-warning { color: var(--runtime-warning, #825117); background: var(--runtime-warning-soft, #fff4df); border-color: var(--runtime-warning-line, #f2dfbd); }
+.ha-console .runtime-pill.is-error { color: var(--red, #a22f37); background: var(--red-soft, #fff0f0); border-color: var(--red-soft, #f0d4d4); }
+.ha-console .runtime-pill:is(.is-success, .is-warning, .is-error)::before { width: 1em; height: auto; flex-basis: 1em; border: 0; text-align: center; font-weight: 800; }
+.ha-console .runtime-pill.is-success::before { content: "✓"; }
+.ha-console .runtime-pill.is-warning::before { content: "!"; }
+.ha-console .runtime-pill.is-error::before { content: "×"; }
+.ha-console .runtime-pill:is(.is-pending, .is-loading) { color: var(--blue, #145bcb); background: var(--blue-soft, #edf3f9); border-color: var(--blue, #cfdeee); border-style: dashed; }
+.ha-console .runtime-pill:is(.is-pending, .is-loading)::before { border-radius: var(--runtime-radius-card, 2px); }
+.ha-console .runtime-pill.is-muted { color: var(--muted, #53647b); border-style: dashed; }
+.ha-console .runtime-page .runtime-meta, .ha-console .runtime-page .runtime-hint { color: var(--muted, #62748a); font-size: 11px; line-height: 1.65; overflow-wrap: anywhere; }
+.ha-console .runtime-page .runtime-hint { padding: 8px 10px; background: var(--soft-line, #f8fafc); border-radius: var(--runtime-radius-card, 8px); }
+.ha-console .runtime-page .runtime-error { color: var(--red, #a52c36); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ha-console .runtime-page .runtime-error:not(:empty) { padding: 8px 10px; background: var(--red-soft, #fff2f1); border-inline-start: 3px solid var(--red, #a52c36); border-radius: var(--runtime-radius-card, 8px); }
+.ha-console #runtimeError { margin-top: 10px; padding: 10px 13px; background: var(--red-soft, #fff2f1); border: 1px solid var(--red-soft, #efcecd); border-inline-start: 3px solid var(--red, #a52c36); border-radius: var(--runtime-radius-card, 8px); }
+.ha-console .runtime-scope-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; margin: 12px 0; padding: 14px 18px; background: var(--panel, #fff); border: 1px solid var(--line, #dce5ef); border-radius: var(--runtime-radius-panel, 12px); box-shadow: var(--shadow, 0 3px 12px #253e6205); }
 .ha-console .runtime-scope-bar > label { flex: 1 1 300px; max-width: 570px; }
-.ha-console .runtime-scope-bar > p { flex: 1 1 250px; color: #576b83; font-size: 12px; overflow-wrap: anywhere; }
-.ha-console .runtime-scope-setup { margin-bottom: 16px; padding: 6px 18px 12px; background: #fff; border: 1px solid #dce5ef; border-radius: 12px; }
+.ha-console .runtime-scope-bar > p { flex: 1 1 250px; color: var(--muted, #576b83); font-size: 12px; overflow-wrap: anywhere; }
+.ha-console .runtime-scope-setup { margin-bottom: 16px; padding: 6px 18px 12px; background: var(--panel, #fff); border: 1px solid var(--line, #dce5ef); border-radius: var(--runtime-radius-panel, 12px); box-shadow: var(--shadow, 0 3px 12px #253e6205); }
 .ha-console .runtime-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.ha-console .runtime-rights { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 0; padding: 10px 12px 14px; border: 1px solid #e1e8f1; border-radius: 8px; }
-.ha-console .runtime-rights legend { padding: 0 5px; color: #516780; font-size: 12px; }
+.ha-console .runtime-rights { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 0; padding: 10px 12px 14px; border: 1px solid var(--line, #e1e8f1); border-radius: var(--runtime-radius-card, 8px); }
+.ha-console .runtime-rights legend { padding: 0 5px; color: var(--muted, #516780); font-size: 12px; }
 .ha-console .runtime-rights label { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 30px; }
-.ha-console .runtime-columns { display: grid; grid-template-columns: minmax(250px, .93fr) minmax(330px, 1.35fr) minmax(280px, 1fr); align-items: start; gap: 16px; }
-.ha-console .runtime-column { padding: 18px; background: #fff; border: 1px solid #dfe7f0; border-radius: 13px; box-shadow: 0 3px 12px #253e6205; }
-.ha-console .runtime-column-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 9px; margin-bottom: 12px; }
-.ha-console .runtime-column-heading .eyebrow { margin: 0 0 4px; color: #657c94; font-size: 9px; letter-spacing: .08em; }
-.ha-console .runtime-count { display: inline-block; min-width: 22px; margin-left: 3px; padding: 0 6px; color: #526d8d; background: #edf3f9; border-radius: 5px; font-size: 11px; text-align: center; font-variant-numeric: tabular-nums; }
-.ha-console .runtime-stack { display: grid; gap: 12px; }
+
+/* One primary scroll surface per column; the page itself keeps its normal flow. */
+.ha-console .runtime-columns { display: grid; grid-template-columns: minmax(240px, 340px) minmax(320px, 1fr) minmax(280px, 380px); grid-template-areas: "approvals timeline inspector"; align-items: start; gap: 16px; }
+.ha-console .runtime-column { min-height: 0; max-height: var(--runtime-column-height, 80dvh); padding: 0 var(--runtime-column-padding, 18px) 18px; background: var(--panel, #fff); border: 1px solid var(--line, #dfe7f0); border-radius: var(--runtime-radius-panel, 13px); box-shadow: var(--shadow, 0 3px 12px #253e6205); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding-block: 6rem 12px; }
+.ha-console .runtime-approval-column { grid-area: approvals; }
+.ha-console .runtime-timeline-column { grid-area: timeline; display: flex; flex-direction: column; height: var(--runtime-column-height, 80dvh); overflow: clip; scrollbar-gutter: auto; }
+.ha-console .runtime-inspector-column { grid-area: inspector; }
+.ha-console .runtime-column-heading { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 9px; margin: 0 calc(-1 * var(--runtime-column-padding, 18px)) 12px; padding: 16px var(--runtime-column-padding, 18px) 12px; background: var(--panel, #fff); border-bottom: 1px solid var(--soft-line, #e9edf3); }
+.ha-console .runtime-column-heading .eyebrow { margin: 0 0 4px; color: var(--subtle, #657c94); font-size: 9px; letter-spacing: .08em; }
+.ha-console .runtime-count { display: inline-block; min-width: 24px; margin-left: 3px; padding: 1px 7px; color: var(--blue, #526d8d); background: var(--blue-soft, #edf3f9); border: 1px solid var(--line, #dce5ef); border-radius: var(--runtime-radius-pill, 5px); font-size: 11px; text-align: center; font-variant-numeric: tabular-nums; }
+.ha-console .runtime-stack { display: grid; align-content: start; min-height: 0; gap: 12px; }
 .ha-console .runtime-approval-column > .runtime-hint { margin-bottom: 14px; }
-.ha-console .runtime-empty { padding: 18px 12px; color: #6b7f95; font-size: 12px; text-align: center; background: #f8fafc; border: 1px dashed #dce5ef; border-radius: 8px; }
-.ha-console :is(.runtime-approval-card, .runtime-timer-card, .runtime-outbox-card) { display: grid; gap: 10px; padding: 14px; border: 1px solid #e1e7ef; border-radius: 9px; background: #fcfdff; }
-.ha-console .runtime-approval-card { border-top: 3px solid #d69d46; }
-.ha-console .runtime-approval-card.is-expired { border-top-color: #a8b3c1; background: #f8fafc; }
+.ha-console .runtime-empty { padding: 18px 12px; color: var(--muted, #6b7f95); font-size: 12px; text-align: center; background: var(--soft-line, #f8fafc); border: 1px dashed var(--line, #dce5ef); border-radius: var(--runtime-radius-card, 8px); }
+.ha-console :is(.runtime-approval-card, .runtime-timer-card, .runtime-outbox-card) { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line, #e1e7ef); border-radius: var(--runtime-radius-card, 9px); background: var(--panel, #fcfdff); }
+.ha-console .runtime-approval-card { border-top: 3px solid var(--runtime-warning-accent, #d69d46); border-inline-start: 3px solid var(--runtime-warning-accent, #d69d46); }
+.ha-console .runtime-approval-card.is-expired { border-top-color: var(--subtle, #a8b3c1); border-inline-start-color: var(--subtle, #a8b3c1); border-top-style: dashed; background: var(--soft-line, #f8fafc); }
 .ha-console .runtime-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .ha-console .runtime-card-heading .runtime-pill { flex-shrink: 0; }
-.ha-console .runtime-risk { color: #795126; font-size: 12px; overflow-wrap: anywhere; }
-.ha-console .runtime-expiry { color: #78532c; font-size: 11px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.ha-console .runtime-page pre { margin: 0; padding: 11px; max-height: 300px; color: #d6e5fb; background: #19293f; border-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; font-size: 11px; line-height: 1.7; }
-.ha-console .runtime-diff-line { min-height: 1em; }
-.ha-console .runtime-diff-line.is-add { color: #b4f0c9; background: #1d5234; }
-.ha-console .runtime-diff-line.is-remove { color: #ffd0d0; background: #61333b; }
-.ha-console .runtime-diff-line.is-header { color: #badbff; }
+.ha-console .runtime-risk { color: var(--runtime-warning, #795126); font-size: 12px; overflow-wrap: anywhere; }
+.ha-console .runtime-expiry { color: var(--runtime-warning, #78532c); font-size: 11px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ha-console .runtime-page pre { margin: 0; min-height: 4rem; max-height: 300px; padding: 11px; color: var(--runtime-code-ink, #d6e5fb); background: var(--runtime-code-background, #19293f); border-radius: var(--runtime-radius-card, 7px); white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; tab-size: 2; font-size: 11px; line-height: 1.85; overscroll-behavior: contain; }
+.ha-console .runtime-page pre:focus-visible, .ha-console .runtime-page .runtime-memory-content:focus-visible { outline-offset: -3px; }
+.ha-console .runtime-diff-line { min-height: 1.85em; line-height: 1.85; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.ha-console .runtime-diff-line.is-add { color: var(--runtime-diff-add-ink, #b4f0c9); background: var(--runtime-diff-add-background, #1d5234); }
+.ha-console .runtime-diff-line.is-remove { color: var(--runtime-diff-remove-ink, #ffd0d0); background: var(--runtime-diff-remove-background, #61333b); }
+.ha-console .runtime-diff-line.is-header { color: var(--runtime-diff-heading, #badbff); font-weight: 650; }
 .ha-console .runtime-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
 .ha-console .runtime-actions > span { flex: 1 1 120px; font-size: 12px; overflow-wrap: anywhere; }
-.ha-console .runtime-page .danger { color: #a92e38; background: #fff; border-color: #e8c2c6; }
-.ha-console .runtime-page .danger:hover { color: #8d202c; background: #fff0f2; border-color: #dba0a7; }
-.ha-console .runtime-composer { padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid #e4eaf1; }
-.ha-console .runtime-composer textarea { min-height: 96px; }
+.ha-console .runtime-page .danger { color: var(--red, #a92e38); background: var(--panel, #fff); border-color: var(--red-soft, #e8c2c6); }
+.ha-console .runtime-page .danger:hover { color: var(--red, #8d202c); background: var(--red-soft, #fff0f2); border-color: var(--red, #dba0a7); }
+
+/* Events and session details scroll as siblings beneath the fixed composer. */
+.ha-console .runtime-timeline-column > :is(.runtime-column-heading, .runtime-composer, .runtime-timeline-filter) { flex: 0 0 auto; }
+.ha-console .runtime-composer { padding: 12px; margin-bottom: 14px; background: var(--soft-line, #f8fafc); border: 1px solid var(--line, #e4eaf1); border-radius: var(--runtime-radius-card, 8px); }
+.ha-console .runtime-composer textarea { min-height: 96px; max-height: 12rem; }
+.ha-console .runtime-page .runtime-composer .runtime-hint { padding: 0; background: transparent; }
+.ha-console #runtimeEventStatus { max-height: 6rem; overflow: auto; }
 .ha-console .runtime-composer-options { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 12px; }
 .ha-console .runtime-page .runtime-checkbox { display: flex; align-items: center; gap: 8px; min-height: 30px; }
-.ha-console .runtime-timeline-filter { margin-bottom: 16px; }
+.ha-console .runtime-timeline-filter { margin-bottom: 12px; }
+.ha-console #runtimeTimeline { flex: 1 1 12rem; min-height: 0; margin-inline: -8px; padding: 8px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding-block: 8px; }
 .ha-console .runtime-project-group { display: grid; gap: 14px; }
-.ha-console .runtime-project-group + .runtime-project-group { margin-top: 8px; padding-top: 20px; border-top: 2px solid #dce6f2; }
-.ha-console .runtime-project-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 12px; background: #f5f8fc; border: 1px solid #e1e8f1; border-radius: 8px; }
+.ha-console .runtime-project-group + .runtime-project-group { margin-top: 8px; padding-top: 20px; border-top: 2px solid var(--line, #dce6f2); }
+.ha-console .runtime-project-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--soft-line, #f5f8fc); border: 1px solid var(--line, #e1e8f1); border-radius: var(--runtime-radius-card, 8px); }
 .ha-console .runtime-project-heading .runtime-pill { flex-shrink: 0; }
 .ha-console .runtime-project-group > button { justify-self: start; }
-.ha-console .runtime-timeline-item { display: grid; gap: 9px; padding: 0 0 16px 14px; border-bottom: 1px solid #e9edf3; border-left: 2px solid #cfdeee; }
-.ha-console .runtime-timeline-item.is-session { border-left-color: #cabfe0; }
+.ha-console .runtime-timeline-item { display: grid; gap: 9px; padding: 12px; background: var(--panel, #fff); border: 1px solid var(--line, #e9edf3); border-left: 3px solid var(--blue, #cfdeee); border-radius: var(--runtime-radius-card, 8px); }
+.ha-console .runtime-timeline-item.is-session { border-left-color: var(--blue, #cabfe0); border-left-style: dashed; }
+.ha-console .runtime-timeline-item:has(.runtime-pill.is-warning) { border-left: 4px double var(--runtime-warning-accent, #d69d46); }
 .ha-console .runtime-timeline-item .runtime-pill { justify-self: start; }
-.ha-console .runtime-entry-kind { color: #566e8b; font-size: 11px; font-weight: 600; }
+.ha-console .runtime-entry-kind { color: var(--muted, #566e8b); font-size: 11px; font-weight: 600; }
 .ha-console .runtime-page .runtime-event-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-.ha-console .runtime-session-panel { margin-top: 20px; padding-top: 18px; border-top: 2px solid #d8e4f2; }
-.ha-console .runtime-session-facts { display: grid; grid-template-columns: minmax(75px, auto) minmax(0, 1fr); align-items: baseline; gap: 5px 10px; margin: 0; font-size: 11px; }
-.ha-console .runtime-session-facts dt { color: #62748a; }
-.ha-console .runtime-session-facts dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.ha-console .runtime-session-panel { flex: 1 1 10rem; min-height: 0; max-height: 40%; margin-top: 12px; padding: 0 8px 8px; border: 1px solid var(--line, #d8e4f2); border-radius: var(--runtime-radius-card, 8px); background: var(--panel, #fff); overflow: auto; overscroll-behavior: contain; scroll-padding-block: 6rem 8px; }
+.ha-console .runtime-session-panel > .runtime-column-heading { margin-inline: -8px; padding: 12px 8px; }
+.ha-console .runtime-session-facts { display: grid; grid-template-columns: fit-content(42%) minmax(0, 1fr); align-items: baseline; gap: 3px 8px; margin: 0; font-size: 11px; line-height: 1.55; }
+.ha-console .runtime-session-facts dt { align-self: start; color: var(--muted, #62748a); }
+.ha-console .runtime-session-facts dd { margin: 0; padding-bottom: 3px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--runtime-mono, monospace); }
 .ha-console #runtimeSessionMessages { display: grid; gap: 10px; margin: 12px 0; }
-.ha-console .runtime-message { margin: 12px 0; padding: 12px; border: 1px solid #dde6f0; border-radius: 8px; background: #f8fbff; }
-.ha-console .runtime-message.is-user { background: #f4f6fa; }
-.ha-console .runtime-message.is-tool { background: #f5faf8; }
+.ha-console .runtime-message { margin: 12px 0; padding: 12px; border: 1px solid var(--line, #dde6f0); border-radius: var(--runtime-radius-card, 8px); background: var(--blue-soft, #f8fbff); }
+.ha-console .runtime-message.is-user { background: var(--soft-line, #f4f6fa); }
+.ha-console .runtime-message.is-tool { background: var(--green-soft, #f5faf8); }
 .ha-console .runtime-message-text { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-.ha-console .runtime-message small { color: #697e95; overflow-wrap: anywhere; }
+.ha-console .runtime-message small { color: var(--muted, #697e95); overflow-wrap: anywhere; }
 .ha-console .runtime-inspector-column label { margin: 10px 0; }
 .ha-console .runtime-memory-open { grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 6px; margin-bottom: 10px; }
 .ha-console .runtime-memory-open label { margin-bottom: 0; }
-.ha-console .runtime-page .runtime-memory-content { min-height: 240px; margin-bottom: 5px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.ha-console .runtime-page .runtime-memory-content { min-height: 240px; max-height: min(480px, 60dvh); margin-bottom: 5px; background: var(--panel, #fff); border: 1px solid var(--line, #dce5ef); border-radius: var(--runtime-radius-card, 7px); font-family: var(--runtime-mono, monospace); font-size: 12px; overflow: auto; overscroll-behavior: contain; }
+.ha-console .runtime-inspector-column pre { min-height: 6rem; overflow: auto; }
 .ha-console #runtimeMemoryStatus { margin: 7px 0; font-size: 12px; }
-.ha-console .runtime-inspector-section { margin-top: 22px; padding-top: 18px; border-top: 1px solid #e1e8f1; }
+.ha-console .runtime-inspector-section { margin-top: 22px; padding-top: 0; border-top: 1px solid var(--line, #e1e8f1); }
 .ha-console .runtime-timer-create { margin-top: 12px; }
 .ha-console .runtime-timer-create form { padding-top: 3px; }
 .ha-console .runtime-timer-create label { margin: 0; }
 .ha-console .runtime-timer-create details label { margin-top: 10px; }
 .ha-console #runtimePushControls { display: grid; gap: 8px; margin-bottom: 12px; }
-.ha-console #runtimePushControls p { color: #62748a; font-size: 12px; }
+.ha-console #runtimePushControls p { color: var(--muted, #62748a); font-size: 12px; }
 .ha-console #runtimePushControls button { justify-self: start; }
-.ha-console .runtime-limits { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; margin: 0; color: #556d86; font-size: 11px; }
+.ha-console .runtime-limits { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; margin: 0; color: var(--muted, #556d86); font-size: 11px; }
 .ha-console .runtime-limits dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ha-console .runtime-page :is(pre, code, kbd, samp, .runtime-meta, .runtime-session-facts dd, .runtime-approval-card h4, #runtimeMemoryPath, [name="scopeKey"], [name="cronExpr"], [name="precheckExecutable"], [name="precheckArgs"], [name="precheckCwd"]) { font-family: var(--runtime-mono, monospace); overflow-wrap: anywhere; }
+.ha-console .runtime-page :is(.runtime-count, .runtime-expiry, .runtime-meta, .runtime-limits, .runtime-session-facts dd, #runtimeMemoryStats) { font-variant-numeric: tabular-nums; }
+
+/* Busy and disabled controls keep the same inert appearance, including hover. */
+.ha-console .runtime-page :is(.is-loading, [aria-busy="true"]) { cursor: progress; }
+.ha-console .runtime-page :where(.is-warning):not(.runtime-pill) { color: var(--runtime-warning, #825117); }
+.ha-console .runtime-page :where(.is-error):not(.runtime-pill) { color: var(--red, #a52c36); }
+.ha-console .runtime-page :is(button, input, select, textarea):is(:disabled, [aria-disabled="true"], [aria-busy="true"], .is-loading),
+.ha-console .runtime-page :is(button, input, select, textarea):is(:disabled, [aria-disabled="true"], [aria-busy="true"], .is-loading):hover,
+.ha-console .runtime-page :is([aria-busy="true"], .is-loading) :is(button, input, select, textarea),
+.ha-console .runtime-page :is([aria-busy="true"], .is-loading) :is(button, input, select, textarea):hover { color: var(--muted, #69788c); background: var(--soft-line, #f3f5f8); border-color: var(--line, #dce5ef); box-shadow: none; opacity: .65; cursor: not-allowed; }
+.ha-console .runtime-page :is(button, input, select, textarea)[aria-busy="true"], .ha-console .runtime-page :is([aria-busy="true"], .is-loading) :is(button, input, select, textarea) { cursor: progress; }
+
 @media (max-width: 1200px) {
-  .ha-console .runtime-columns { grid-template-columns: minmax(240px, .9fr) minmax(320px, 1.3fr); }
+  .ha-console .runtime-columns { grid-template-columns: minmax(240px, .9fr) minmax(320px, 1.3fr); grid-template-areas: "approvals timeline" "inspector inspector"; }
   .ha-console .runtime-inspector-column { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 22px; }
+  .ha-console .runtime-inspector-column > section:first-child { grid-row: span 2; }
   .ha-console .runtime-inspector-column > .runtime-inspector-section { margin-top: 0; }
   .ha-console .runtime-inspector-column > section:nth-child(2) { padding-top: 0; border-top: 0; }
 }
 @media (max-width: 700px) {
+  .ha-console .runtime-page { --runtime-column-padding: 15px; --runtime-column-height: 75dvh; }
   .ha-console .runtime-banner { display: grid; gap: 8px; padding: 14px; }
   .ha-console .runtime-columns, .ha-console .runtime-inspector-column, .ha-console .runtime-form-grid, .ha-console .runtime-composer-options { grid-template-columns: minmax(0, 1fr); }
-  .ha-console .runtime-column { padding: 15px; }
-  .ha-console .runtime-scope-bar { gap: 10px; }
+  .ha-console .runtime-columns { grid-template-areas: "composer" "timeline-heading" "timeline-filter" "timeline" "session" "approvals" "inspector"; row-gap: 0; }
+  .ha-console .runtime-column { padding: 0 var(--runtime-column-padding, 15px) 15px; }
+  /* Flatten only the timeline wrapper so its existing form can lead the grid. */
+  .ha-console .runtime-timeline-column { display: contents; }
+  .ha-console .runtime-timeline-column > .runtime-composer { grid-area: composer; margin-bottom: 16px; padding: 15px; background: var(--panel, #fff); border-radius: var(--runtime-radius-panel, 12px); box-shadow: var(--shadow, 0 3px 12px #253e6205); }
+  .ha-console .runtime-timeline-column > .runtime-column-heading { grid-area: timeline-heading; position: static; margin: 0; padding: 15px; border: 1px solid var(--line, #dfe7f0); border-bottom-color: var(--soft-line, #e9edf3); border-radius: var(--runtime-radius-panel, 12px) var(--runtime-radius-panel, 12px) 0 0; }
+  .ha-console .runtime-timeline-filter { grid-area: timeline-filter; margin: 0; padding: 12px 15px; background: var(--panel, #fff); border-inline: 1px solid var(--line, #dfe7f0); }
+  .ha-console #runtimeTimeline { grid-area: timeline; max-height: 65dvh; margin: 0 0 16px; padding: 8px 15px 15px; background: var(--panel, #fff); border: 1px solid var(--line, #dfe7f0); border-top: 0; border-radius: 0 0 var(--runtime-radius-panel, 12px) var(--runtime-radius-panel, 12px); box-shadow: var(--shadow, 0 3px 12px #253e6205); }
+  .ha-console .runtime-session-panel { grid-area: session; max-height: 65dvh; margin: 0 0 16px; padding-inline: 15px; }
+  .ha-console .runtime-session-panel > .runtime-column-heading { margin-inline: -15px; padding-inline: 15px; }
+  .ha-console .runtime-approval-column { margin-bottom: 16px; }
+  .ha-console .runtime-scope-bar { gap: 10px; padding-inline: 14px; }
   .ha-console .runtime-scope-bar > label { max-width: none; flex-basis: 100%; }
   .ha-console .runtime-scope-bar > p { flex-basis: 100%; }
   .ha-console .runtime-inspector-column { gap: 0; }
-  .ha-console .runtime-inspector-column > .runtime-inspector-section { margin-top: 20px; padding-top: 16px; border-top: 1px solid #e1e8f1; }
+  .ha-console .runtime-inspector-column > section:first-child { grid-row: auto; }
+  .ha-console .runtime-inspector-column > .runtime-inspector-section { margin-top: 20px; padding-top: 0; border-top: 1px solid var(--line, #e1e8f1); }
   .ha-console .runtime-scope-setup { padding-right: 13px; padding-left: 13px; }
   .ha-console .runtime-page :is(button, input, select, summary) { min-height: 44px; }
   .ha-console .runtime-page input[type="checkbox"] { min-height: 20px; height: 20px; width: 20px; flex-basis: 20px; }
@@ -119,6 +189,9 @@
   .ha-console .runtime-card-heading { flex-wrap: wrap; }
   .ha-console .runtime-project-heading { flex-wrap: wrap; }
   .ha-console .runtime-page .runtime-checkbox { min-height: 44px; }
+  .ha-console .runtime-memory-open { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ha-console .runtime-memory-open label { grid-column: 1 / -1; }
+  .ha-console .runtime-memory-open button { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ha-console .runtime-page *, .ha-console .runtime-page *::before, .ha-console .runtime-page *::after { animation: none !important; transition: none !important; scroll-behavior: auto; }

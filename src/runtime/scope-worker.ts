@@ -13,7 +13,7 @@ export const runtimeToolDefinitions: RuntimeTool[] = [
     inputSchema: objectSchema({ delay_sec: { type: 'integer', minimum: 1, maximum: 604800 }, note: { type: 'string', minLength: 1, maxLength: 8192 } }, ['delay_sec', 'note']) },
   { name: 'memory_read', description: 'Read a scope-local memory file. MEMORY.md is the bounded index; use topic files for details.',
     inputSchema: objectSchema({ path: { type: 'string', default: 'MEMORY.md' } }) },
-  { name: 'memory_write', description: 'Write a scope-local memory file. MEMORY.md must stay within 200 lines and 25 KiB.',
+  { name: 'memory_write', description: `Write a scope-local memory file. MEMORY.md must stay within ${MEMORY_INDEX_MAX_LINES} lines and ${MEMORY_INDEX_MAX_BYTES / 1024} KiB.`,
     inputSchema: objectSchema({ path: { type: 'string', default: 'MEMORY.md' }, content: { type: 'string' } }, ['content']) },
   { name: 'send_outbox', description: 'Explicitly notify a user about a meaningful outcome. Routine successful checks should stay silent. Recent identical notifications are deduplicated for 48 hours.',
     inputSchema: objectSchema({ channel: { type: 'string', enum: ['dashboard', 'wecom', 'telegram', 'webpush'], default: 'dashboard' }, text: { type: 'string', minLength: 1, maxLength: 16384 }, dedupe_key: { type: 'string', maxLength: 256 } }, ['text']) },

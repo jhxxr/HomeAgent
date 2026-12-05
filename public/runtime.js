@@ -1,7 +1,7 @@
 import {
   approvalAvailability, approvalDetails, approvalPreview, diffLines, eventInput, eventReceipt,
   eventText, harnessLabel, jsonText, memoryPath, memoryStats, runtimeStatus,
-  replySession, runtimeErrorMessage, runtimeTimelineGroups, scopeInput, sessionFacts, sessionPointer,
+  replySession, runtimeErrorMessage, runtimeTimelineGroups, scopeInput, sessionFacts, sessionPointer, textValue,
   shouldApplyMemoryResponse, timerInput, validateMemory,
 } from './runtime-model.js';
 import { createPushControls } from './push.js';
@@ -59,7 +59,9 @@ export function createRuntimeConsole({ api, notify, ask }) {
   }
   function appendSessionDetails(target, session) {
     const facts = node('dl', '', 'runtime-session-facts');
-    for (const fact of sessionFacts(session)) facts.append(node('dt', fact.label), node('dd', fact.text));
+    const details = sessionFacts(session);
+    if (!details.some(fact => fact.label === '模型')) details.splice(1, 0, { label: '模型', text: '尚未上报' });
+    for (const fact of details) facts.append(node('dt', fact.label), node('dd', fact.text));
     target.append(facts, node('p', '最后摘要', 'runtime-meta'), node('p', session.lastSummary || 'Runner 尚未上报摘要。', 'runtime-event-text'));
     target.append(node('p', '最后变更统计', 'runtime-meta'));
     if (session.lastDiffStat) target.append(previewNode({ format: 'text', text: session.lastDiffStat }));
@@ -234,8 +236,8 @@ export function createRuntimeConsole({ api, notify, ask }) {
         status('runtimeEventStatus', `事件 ${event.id} · ${labels[event.status]}${event.error ? `：${event.error}` : ''}`, event.status === 'failed');
       }
     }
-    changed('session-options', [activeScope, queuedEvent, state.sessions.filter(item => item.scopeKey === activeScope).map(item => [item.id, item.status, item.harness])], () => {
-      const selected = $('runtimeEventSession').value, choices = state.sessions.filter(item => item.scopeKey === activeScope).map(item => [item.id, `${item.id} · ${harnessLabel(item.harness)} · ${labels[item.status] ?? item.status}`]);
+    changed('session-options', [activeScope, queuedEvent, state.sessions.filter(item => item.scopeKey === activeScope).map(item => [item.id, item.status, item.harness, item.model])], () => {
+      const selected = $('runtimeEventSession').value, choices = state.sessions.filter(item => item.scopeKey === activeScope).map(item => [item.id, `${item.id} · ${harnessLabel(item.harness)}${textValue(item.model) ? ` · ${textValue(item.model)}` : ''} · ${labels[item.status] ?? item.status}`]);
       if (queuedEvent) choices.push([`queued:${queuedEvent.eventId}`, `事件 ${queuedEvent.eventId} · 等待分配会话`]);
       // The state snapshot is bounded; keep an explicitly selected older conversation instead of silently starting a new one.
       if (selected && !choices.some(([id]) => id === selected)) choices.push([selected, `${selected} · 已选会话`]);

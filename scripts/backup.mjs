@@ -1,6 +1,10 @@
 import { DatabaseSync, backup } from 'node:sqlite';
 import { mkdir, chmod } from 'node:fs/promises';
 import path from 'node:path';
+if (process.argv.includes('--help')) {
+  console.log('Usage: node scripts/backup.mjs <source.sqlite> <backup.sqlite>');
+  process.exit(0);
+}
 const source = process.argv[2] ?? process.env.HOMEAGENT_DB ?? './data/server.sqlite';
 const destination = process.argv[3];
 if (!destination) throw new Error('Usage: node scripts/backup.mjs <source.sqlite> <backup.sqlite>');

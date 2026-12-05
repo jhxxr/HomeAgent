@@ -26,6 +26,7 @@ export interface RuntimeEvent {
 }
 export interface RuntimeSessionHarnessMetadata {
   harness?: HarnessKind;
+  model?: string;
   vendorSessionId?: string;
   worktreePath?: string;
   branchName?: string;
@@ -37,7 +38,7 @@ export interface RuntimeSessionHarnessMetadata {
 export interface RuntimeSession {
   id: string; scopeKey: string; status: 'idle' | 'running' | 'waiting_approval';
   messages: RuntimeMessage[]; tokenEst: number; followupDepth: number; updatedAt: number;
-  harness?: HarnessKind; vendorSessionId?: string; worktreePath?: string; branchName?: string;
+  harness?: HarnessKind; model?: string; vendorSessionId?: string; worktreePath?: string; branchName?: string;
   lastSummary?: string; lastDiffStat?: string; turnCount?: number; runnerId?: string;
 }
 export interface ProbeCommand { executable: string; args: string[]; cwd?: string; timeoutMs?: number }

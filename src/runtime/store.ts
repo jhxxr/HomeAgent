@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import { nextCronRun } from './timers.js';
+import { DEFERRED_APPROVAL_TTL_MS as MAX_APPROVAL_TTL_MS } from '../shared/runtime-limits.js';
 import type { DeferredCall, OutboxItem, RuntimeEvent, RuntimeSession, RuntimeSessionHarnessMetadata, RuntimeTimer, ScopeBinding } from './types.js';
 
 export const OUTBOX_DEDUPE_MS = 48 * 60 * 60 * 1000;
 export const OUTBOX_MAX_ATTEMPTS = 5;
-const MAX_APPROVAL_TTL_MS = 4 * 60 * 60 * 1000;
 
 // Keep schema-v2.sql in sync. Embedding the schema makes compiled/npm installs independent of SQL asset copying.
 export const runtimeSchema = `
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS runtime_session_pointers (
   session_id TEXT PRIMARY KEY REFERENCES runtime_sessions(id) ON DELETE CASCADE,
   harness TEXT CHECK(harness IS NULL OR harness IN ('claude','codex','pi')),
   vendor_session_id TEXT, worktree_path TEXT, branch_name TEXT, last_summary TEXT, last_diff_stat TEXT,
-  turn_count INTEGER CHECK(turn_count IS NULL OR turn_count>=0), runner_id TEXT
+  turn_count INTEGER CHECK(turn_count IS NULL OR turn_count>=0), runner_id TEXT, model TEXT
 );
 CREATE TABLE IF NOT EXISTS runtime_events (
   id TEXT PRIMARY KEY, scope_key TEXT NOT NULL REFERENCES runtime_scopes(scope_key),
@@ -124,6 +124,7 @@ function session(row: Row): RuntimeSession {
   return { id: row.id as string, scopeKey: row.scope_key as string, status: row.status as RuntimeSession['status'],
     messages: JSON.parse(row.messages as string), tokenEst: row.token_est as number, followupDepth: row.followup_depth as number, updatedAt: row.updated_at as number,
     ...(row.pointer_harness ? { harness: row.pointer_harness as RuntimeSession['harness'] } : {}),
+    ...(row.pointer_model !== null && row.pointer_model !== undefined ? { model: row.pointer_model as string } : {}),
     ...(row.pointer_vendor_session_id !== null && row.pointer_vendor_session_id !== undefined ? { vendorSessionId: row.pointer_vendor_session_id as string } : {}),
     ...(row.pointer_worktree_path !== null && row.pointer_worktree_path !== undefined ? { worktreePath: row.pointer_worktree_path as string } : {}),
     ...(row.pointer_branch_name !== null && row.pointer_branch_name !== undefined ? { branchName: row.pointer_branch_name as string } : {}),
@@ -160,6 +161,8 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
     const columns = new Set(db.prepare('PRAGMA table_info(runtime_scopes)').all().map(row => row.name));
     if (!columns.has('root_hash')) db.exec('ALTER TABLE runtime_scopes ADD COLUMN root_hash TEXT');
     if (!columns.has('permission_revision')) db.exec('ALTER TABLE runtime_scopes ADD COLUMN permission_revision INTEGER');
+    const pointerColumns = new Set(db.prepare('PRAGMA table_info(runtime_session_pointers)').all().map(row => row.name));
+    if (!pointerColumns.has('model')) db.exec('ALTER TABLE runtime_session_pointers ADD COLUMN model TEXT');
     const deferredColumns = new Set(db.prepare('PRAGMA table_info(runtime_deferred_calls)').all().map(row => row.name));
     if (!deferredColumns.has('decision_note')) db.exec('ALTER TABLE runtime_deferred_calls ADD COLUMN decision_note TEXT');
     // Earlier releases allowed twelve hours. Tighten only live approvals, preserving their records and decisions.
@@ -320,7 +323,7 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
     return this.getSession(value.id)!;
   }
   getSession(id: string): RuntimeSession | undefined {
-    const row = this.db.prepare(`SELECT s.*,p.harness AS pointer_harness,p.vendor_session_id AS pointer_vendor_session_id,
+    const row = this.db.prepare(`SELECT s.*,p.harness AS pointer_harness,p.model AS pointer_model,p.vendor_session_id AS pointer_vendor_session_id,
       p.worktree_path AS pointer_worktree_path,p.branch_name AS pointer_branch_name,p.last_summary AS pointer_last_summary,
       p.last_diff_stat AS pointer_last_diff_stat,p.turn_count AS pointer_turn_count,p.runner_id AS pointer_runner_id
       FROM runtime_sessions s LEFT JOIN runtime_session_pointers p ON p.session_id=s.id WHERE s.id=?`).get(id);
@@ -328,6 +331,7 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
   }
   private validateSessionMetadata(metadata: RuntimeSessionHarnessMetadata): void {
     if (metadata.harness !== undefined && !['claude', 'codex', 'pi'].includes(metadata.harness)) throw new Error('Invalid session harness');
+    if (metadata.model !== undefined && (!metadata.model.trim() || Buffer.byteLength(metadata.model) > 256 || /[\0\r\n]/.test(metadata.model))) throw new Error('Invalid session model');
     for (const key of ['vendorSessionId', 'worktreePath', 'branchName', 'runnerId'] as const) {
       if (metadata[key] !== undefined) text(metadata[key], `session ${key}`);
     }
@@ -337,11 +341,11 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
     if (metadata.turnCount !== undefined) integer(metadata.turnCount, 'session turn count');
   }
   private saveSessionMetadata(id: string, metadata: RuntimeSessionHarnessMetadata): void {
-    this.db.prepare(`INSERT INTO runtime_session_pointers(session_id,harness,vendor_session_id,worktree_path,branch_name,last_summary,last_diff_stat,turn_count,runner_id)
-      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET harness=excluded.harness,
+    this.db.prepare(`INSERT INTO runtime_session_pointers(session_id,harness,model,vendor_session_id,worktree_path,branch_name,last_summary,last_diff_stat,turn_count,runner_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET harness=excluded.harness,model=excluded.model,
       vendor_session_id=excluded.vendor_session_id,worktree_path=excluded.worktree_path,branch_name=excluded.branch_name,
       last_summary=excluded.last_summary,last_diff_stat=excluded.last_diff_stat,turn_count=excluded.turn_count,runner_id=excluded.runner_id`)
-      .run(id, metadata.harness ?? null, metadata.vendorSessionId ?? null, metadata.worktreePath ?? null, metadata.branchName ?? null,
+      .run(id, metadata.harness ?? null, metadata.model ?? null, metadata.vendorSessionId ?? null, metadata.worktreePath ?? null, metadata.branchName ?? null,
         metadata.lastSummary ?? null, metadata.lastDiffStat ?? null, metadata.turnCount ?? null, metadata.runnerId ?? null);
   }
   saveSession(value: RuntimeSession): RuntimeSession {
@@ -356,6 +360,7 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
     const harnessChanged = value.harness !== undefined && value.harness !== current.harness;
     const metadata: RuntimeSessionHarnessMetadata = {
       harness: value.harness ?? current.harness,
+      model: harnessChanged ? undefined : value.model !== undefined ? value.model : current.model,
       vendorSessionId: value.vendorSessionId !== undefined ? value.vendorSessionId : harnessChanged ? undefined : current.vendorSessionId,
       worktreePath: value.worktreePath ?? current.worktreePath,
       branchName: value.branchName ?? current.branchName,
@@ -374,7 +379,7 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
   }
   listSessions(scopeKey?: string, limit = 100): RuntimeSession[] {
     integer(limit, 'session limit', 1, 10000);
-    const select = `SELECT s.*,p.harness AS pointer_harness,p.vendor_session_id AS pointer_vendor_session_id,
+    const select = `SELECT s.*,p.harness AS pointer_harness,p.model AS pointer_model,p.vendor_session_id AS pointer_vendor_session_id,
       p.worktree_path AS pointer_worktree_path,p.branch_name AS pointer_branch_name,p.last_summary AS pointer_last_summary,
       p.last_diff_stat AS pointer_last_diff_stat,p.turn_count AS pointer_turn_count,p.runner_id AS pointer_runner_id
       FROM runtime_sessions s LEFT JOIN runtime_session_pointers p ON p.session_id=s.id`;
@@ -614,7 +619,7 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
           WHERE e.source='approval' AND e.dedupe_key=d.id AND e.scope_key=d.scope_key AND e.session_id=d.session_id AND e.status='pending')`).all().map(deferred);
       for (const call of stranded) this.db.prepare('UPDATE runtime_deferred_calls SET state=? WHERE id=?')
         .run(call.decision === 'approved' ? 'expired' : 'executed', call.id);
-      const interrupted = this.db.prepare(`SELECT s.*,p.harness AS pointer_harness,p.vendor_session_id AS pointer_vendor_session_id,
+      const interrupted = this.db.prepare(`SELECT s.*,p.harness AS pointer_harness,p.model AS pointer_model,p.vendor_session_id AS pointer_vendor_session_id,
         p.worktree_path AS pointer_worktree_path,p.branch_name AS pointer_branch_name,p.last_summary AS pointer_last_summary,
         p.last_diff_stat AS pointer_last_diff_stat,p.turn_count AS pointer_turn_count,p.runner_id AS pointer_runner_id
         FROM runtime_sessions s LEFT JOIN runtime_session_pointers p ON p.session_id=s.id WHERE s.status='running'

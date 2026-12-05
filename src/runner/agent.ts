@@ -12,11 +12,24 @@ import type { Credential } from './credentials.js';
 import { Tools } from './tools.js';
 import { RunnerLock } from './lock.js';
 import { RunnerPermissions } from './permissions.js';
-import type { RunnerState } from './tui.js';
 import { assertBackgroundAccess, backgroundErrorCode, createBackgroundInvoker, runWatchProbe } from './watch-probe.js';
 import { ClaudeCliBridge } from './cli-bridge.js';
 import { HarnessRuntime, type HarnessRuntimeOptions } from './harness-runtime.js';
-import { LOCAL_HARNESS_CAPABILITY, serverToRunnerV2Schema, type RunExecute, type RunnerToServerMsg } from '../shared/protocol-v2.js';
+import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, serverToRunnerV2Schema, type RunExecute, type RunnerToServerMsg } from '../shared/protocol-v2.js';
+
+export type AgentState = 'unpaired' | 'connecting' | 'connected' | 'reconnecting' | 'stopped';
+export interface AgentInfo { workspaces?: number }
+
+/** Count only distinct IDs in the effective server policy; malformed payloads have no usable workspaces. */
+export function countAuthorizedWorkspaces(policy: unknown, now: number): number {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return 0;
+  const { projects, expiresAt, fallbackProjects } = policy as { projects?: unknown; expiresAt?: unknown; fallbackProjects?: unknown };
+  if (!Array.isArray(projects)) return 0;
+  const selected = typeof expiresAt === 'number' && expiresAt <= now ? fallbackProjects : projects;
+  if (!Array.isArray(selected)) return 0;
+  const ids = selected.flatMap(project => project && typeof project === 'object' && typeof project.id === 'string' && project.id ? [project.id as string] : []);
+  return new Set(ids).size;
+}
 
 export class Agent {
   readonly tools: Tools;
@@ -45,7 +58,11 @@ export class Agent {
   private runtimeEventsEnabled = false;
   private harness: HarnessRuntime;
   private localHarnessEnabled = false;
-  constructor(readonly config: RunnerConfig, readonly credential: Credential, private log: (message: string) => void = console.log, private onState: (state: RunnerState, detail?: string) => void = () => {}, readonly consent?: AssistConsent, harnessOptions?: HarnessRuntimeOptions) {
+  private modelReportingEnabled = false;
+  private harnessDiscovery?: ReturnType<HarnessRuntime['installed']>;
+  private workspaceSet?: string;
+  private workspacePolicy?: RemotePermissions;
+  constructor(readonly config: RunnerConfig, readonly credential: Credential, private log: (message: string) => void = console.log, private onState: (state: AgentState, detail?: string) => void = () => {}, readonly consent?: AssistConsent, harnessOptions?: HarnessRuntimeOptions, private onInfo?: (info: AgentInfo) => void) {
     if (credential.server !== config.server) throw new AppError('server_changed', 'Credential server mismatch');
     config.projects = [];
     this.lock = new RunnerLock(config.stateDir);
@@ -69,6 +86,14 @@ export class Agent {
       }
       if (!this.flushTimer) this.flushTimer = setTimeout(() => { this.flushTimer = undefined; this.flushJobs(); }, 250).unref();
     });
+  }
+  /** Share one discovery result with startup displays and runner.hello. Callers handle discovery failures. */
+  installedHarnesses() {
+    if (this.harnessDiscovery) return this.harnessDiscovery;
+    const discovery = Promise.resolve().then(() => this.harness.installed());
+    this.harnessDiscovery = discovery;
+    void discovery.catch(() => { if (this.harnessDiscovery === discovery) this.harnessDiscovery = undefined; });
+    return discovery;
   }
   start() { this.connect(); }
   async stopAssist(reason = 'local_stop') {
@@ -108,9 +133,19 @@ export class Agent {
   private projectViews() {
     return this.config.projects.map(({ id, name, readOnly, commands, allowGitWrite, allowGitNetwork, allowGitPush, commandMode, filesystemScope, commandAliases, environmentProfiles }) => ({ id, name, readOnly, commands, allowGitWrite, allowGitNetwork, allowGitPush, commandMode, filesystemScope, commandAliasNames: Object.keys(commandAliases), environmentNames: Object.keys(environmentProfiles) }));
   }
+  private reportWorkspaces(policy: RemotePermissions) {
+    const now = Date.now();
+    const projects = policy.expiresAt && policy.expiresAt <= now ? policy.fallbackProjects : policy.projects;
+    const workspaces = Object.fromEntries(projects.map(project => [project.id, project.root]));
+    const current = JSON.stringify(Object.entries(workspaces).sort(([left], [right]) => left.localeCompare(right)));
+    if (current === this.workspaceSet) return;
+    this.workspaceSet = current;
+    this.onInfo?.({ workspaces: countAuthorizedWorkspaces(policy, now) });
+  }
   private reportPermissions(revision: number, error?: string) {
     if (revision !== this.requestedRevision) return;
     this.permissionsReady = !error;
+    if (!error && this.workspacePolicy?.revision === revision) this.reportWorkspaces(this.workspacePolicy);
     if (error) this.log(`设备权限应用失败：${error}`);
     else this.log(this.config.projects.length
       ? `当前生效项目目录（权限版本 ${revision}）：\n${this.config.projects.map(project => `  ${project.id}: ${project.root}`).join('\n')}`
@@ -119,6 +154,7 @@ export class Agent {
     if (!error && this.localHarnessEnabled) this.sendHarnessHello();
   }
   private applyPermissions(policy: RemotePermissions) {
+    this.workspacePolicy = policy;
     this.requestedRevision = policy.revision; this.permissionsReady = false;
     void this.permissions.apply(policy).then(() => this.reportPermissions(policy.revision)).catch(error => this.reportPermissions(policy.revision, error instanceof Error ? error.message : 'Permission update failed'));
   }
@@ -158,7 +194,8 @@ export class Agent {
           if (!this.consent || this.ready || message.feature !== assistFeature(this.consent.snapshot()) || JSON.stringify(message.descriptor) !== JSON.stringify(this.consent.identity())) throw new Error('Local assistance identity mismatch');
           this.ready = true;
           this.consent.assertAlive();
-          void this.permissions.apply(this.consent.validatePermissions(message.permissions)).then(() => {
+          this.workspacePolicy = this.consent.validatePermissions(message.permissions);
+          void this.permissions.apply(this.workspacePolicy).then(() => {
             this.consent!.assertAlive();
             this.requestedRevision = message.permissions.revision;
             this.reportPermissions(message.permissions.revision);
@@ -188,6 +225,8 @@ export class Agent {
           if (this.ready || message.deviceId !== this.credential.deviceId) throw new Error('Unexpected device welcome');
           this.ready = true; this.attempt = 0;
           this.localHarnessEnabled = !!message.runtimeFeatures?.includes(LOCAL_HARNESS_CAPABILITY);
+          this.modelReportingEnabled = this.localHarnessEnabled && !!message.runtimeFeatures?.includes(LOCAL_HARNESS_MODEL_CAPABILITY);
+          this.workspacePolicy = message.permissions;
           this.authorizations = new Map(message.authorizations.map(authorization => [authorization.id, authorization.revision]));
           void this.tools.processes.syncAuthorizations(message.authorizations).then(() => {
             if (!this.ready || this.socket !== socket) return;
@@ -274,6 +313,7 @@ export class Agent {
       this.ready = false; this.syncing = false;
       this.runtimeEventsEnabled = false;
       this.localHarnessEnabled = false;
+      this.modelReportingEnabled = false;
       this.authorizations.clear();
       this.permissionsReady = false;
       void this.tools.processes.stopTemporaryAuthorizations().catch(error => this.log(`Temporary authorization shutdown failed: ${String(error)}`));
@@ -295,9 +335,9 @@ export class Agent {
   }
   private sendHarnessHello() {
     const socket = this.socket;
-    void this.harness.installed().then(harnesses => {
+    void this.installedHarnesses().then(harnesses => {
       if (socket && this.socket === socket && socket.readyState === WebSocket.OPEN && this.ready && this.permissionsReady && this.localHarnessEnabled) socket.send(JSON.stringify({ type: 'runner.hello', runnerId: this.credential.deviceId, platform: process.platform, harnesses, workspaces: Object.fromEntries(this.config.projects.map(project => [project.id, project.root])) }));
-    }).catch(() => this.log('Local CLI discovery failed'));
+    }).catch(() => { /* Startup callers own discovery diagnostics; discovery never blocks the connection. */ });
   }
   private assertHarness(frame: RunExecute) {
     const principal = frame.principal;
@@ -324,7 +364,7 @@ export class Agent {
       if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) controller.abort();
       controller.signal.throwIfAborted();
       this.assertHarness(frame);
-      return this.harness.execute(frame, send, controller.signal);
+      return this.harness.execute(frame, send, controller.signal, this.modelReportingEnabled);
     }).then(send).catch(() => send({ type: 'run.finished', eventId: frame.eventId, sessionId: frame.sessionId,
       outcome: controller.signal.aborted ? 'cancelled' : 'failed', finalText: '',
       error: controller.signal.aborted ? 'Local CLI was cancelled' : 'Local CLI admission or cleanup failed',

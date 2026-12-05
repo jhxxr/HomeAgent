@@ -1,0 +1,4271 @@
+{
+  "audit": {
+    "head": "58e48f72fa572ec24a9ec912da57dcd2bf9468ac",
+    "readOnly": true,
+    "filesModifiedByThisAgent": [],
+    "testsRun": false,
+    "ablationRun": false,
+    "resultsGraded": false,
+    "documentsReadInFull": {
+      "docs/ALWAYS_ON_V2_PLAN.md": 856,
+      "docs/ALWAYS_ON_V2_EXECUTION.md": 58,
+      "docs/V2_IMPLEMENTATION.md": 54,
+      "docs/ARCHITECTURE.md": 104,
+      "docs/ARCHITECTURE.zh-CN.md": 104,
+      "docs/DEVELOPMENT_WORKFLOW.md": 130,
+      "docs/DEVELOPMENT_WORKFLOW.zh-CN.md": 130
+    },
+    "rangeConvention": "Inclusive, 1-based. Each claims entry inherits its containing document path. Fenced blocks are single claims. Headings, table headers/separators, language selectors and claim-free introductions are omitted.",
+    "evidenceConvention": "Evidence IDs resolve to exact repository code/configuration/test anchors below. Test existence establishes inspected coverage, never a passing execution result. Coverage limitations are explicit.",
+    "concurrency": "Other workspace participants added or edited source, architecture checks, package scripts and AGENTS.md during inspection. Those changes were read, never modified. The seven audited documents had no working-tree diff at the final document check."
+  },
+  "instructionInventory": {
+    "conventionalInstructions": [
+      {
+        "path": "AGENTS.md",
+        "startLine": 1,
+        "endLine": 1,
+        "content": "Preserve the operator's existing edits and data. If a side effect's outcome is uncertain, inspect the state before retrying it.",
+        "status": "Appeared during the audit; read after discovery; not created by this agent."
+      }
+    ],
+    "conventionalInstructionFilesAbsentWhenChecked": [
+      "CLAUDE.md",
+      "GEMINI.md",
+      ".github/copilot-instructions.md"
+    ],
+    "repositorySkills": [],
+    "skillSearch": "Tracked and unignored hidden-file searches found no repository SKILL.md, .agents skills, .claude skills or .codex skills. External harness/user skills were excluded.",
+    "otherInstructionSources": [
+      {
+        "path": "CONTRIBUTING.md",
+        "ranges": [
+          [
+            8,
+            21
+          ],
+          [
+            30,
+            47
+          ],
+          [
+            60,
+            65
+          ]
+        ],
+        "purpose": "Development commands, credential boundaries, preserving user edits, tool validation and release requirements."
+      },
+      {
+        "path": ".github/PULL_REQUEST_TEMPLATE.md",
+        "ranges": [
+          [
+            1,
+            13
+          ]
+        ],
+        "purpose": "Concrete problem/behavior, verification, documentation, policy, notices and credential checks."
+      },
+      {
+        "path": "README.md",
+        "ranges": [
+          [
+            197,
+            231
+          ]
+        ],
+        "purpose": "Current five-tool assistant workflow and ready-to-use delegation prompt."
+      },
+      {
+        "path": "README.zh-CN.md",
+        "ranges": [
+          [
+            197,
+            231
+          ]
+        ],
+        "purpose": "Chinese counterpart of the current assistant workflow and prompt."
+      },
+      {
+        "path": "docs/ALWAYS_ON_V2_PLAN.md",
+        "ranges": [
+          [
+            838,
+            841
+          ],
+          [
+            845,
+            856
+          ]
+        ],
+        "purpose": "Original reconstruction stages and embedded executable agent prompt; stale as current instructions."
+      },
+      {
+        "path": "docs/ALWAYS_ON_V2_EXECUTION.md",
+        "ranges": [
+          [
+            9,
+            34
+          ]
+        ],
+        "purpose": "Historical shared-workspace ownership, implementation sequencing and verification instructions."
+      },
+      {
+        "path": "docs/V2_IMPLEMENTATION.md",
+        "ranges": [
+          [
+            9,
+            43
+          ]
+        ],
+        "purpose": "Earlier Server-driven implementation contracts and agent ownership rules."
+      },
+      {
+        "path": "docs/ALWAYS_ON_V2_ACCEPTANCE_2026-12-04.md",
+        "ranges": [
+          [
+            16,
+            32
+          ],
+          [
+            57,
+            81
+          ]
+        ],
+        "purpose": "Historical parallel-agent file ownership, acceptance sequence and follow-on work; pre-existing modified file was only read."
+      },
+      {
+        "path": "docs/ALWAYS_ON_V2_EXTERNAL_ACCEPTANCE.md",
+        "ranges": [
+          [
+            7,
+            65
+          ]
+        ],
+        "purpose": "Explicit live-model opt-in, phone/channel acceptance and evidence recording."
+      },
+      {
+        "path": "src/runner/context.ts",
+        "ranges": [
+          [
+            44,
+            55
+          ],
+          [
+            73,
+            73
+          ]
+        ],
+        "purpose": "Generated project-guidance discovery and tool-use guidance; labels project instructions as advisory, not authorization."
+      },
+      {
+        "path": "src/runtime/scope-worker.ts",
+        "symbols": [
+          "SYSTEM"
+        ],
+        "purpose": "Embedded legacy-runtime agent instructions."
+      },
+      {
+        "path": "src/runner/cli-bridge.ts",
+        "ranges": [
+          [
+            54,
+            58
+          ]
+        ],
+        "purpose": "Embedded reasoning-only CLI instructions."
+      },
+      {
+        "path": "src/runner/harness-runtime.ts",
+        "ranges": [
+          [
+            171,
+            177
+          ]
+        ],
+        "purpose": "Current local-engine bridge, silence, path and shared-memory guidance."
+      }
+    ],
+    "fixtureDistinction": "tests/coding-workflow.test.ts:28 creates AGENTS.md inside a temporary fixture; it is not another repository instruction file."
+  },
+  "evidenceCatalog": {
+    "STACK": {
+      "code": [
+        "package.json:22",
+        "package.json:49-85",
+        "runner-package.json:19",
+        "tsconfig.json:2-12",
+        ".nvmrc:1",
+        "Dockerfile:1-37"
+      ],
+      "facts": "Node >=24.14; strict TypeScript; Express 5.3.0; official MCP packages; two npm packages; containers use Node 24.22.1 and runtime USER node.",
+      "coverage": "Static configuration verified; build and installation not run."
+    },
+    "CHECKS": {
+      "code": [
+        "package.json#scripts",
+        ".github/workflows/ci.yml:20-45",
+        "scripts/check-release.mjs:12-123",
+        "scripts/package-npm.mjs:67-89",
+        "scripts/test-package.mjs:74-209"
+      ],
+      "facts": "verify, notices, packaging, installation and Linux/Windows CI definitions exist. Concurrent package edit adds lint to verify.",
+      "coverage": "Definitions inspected; no current or historical success inferred."
+    },
+    "HISTORY": {
+      "code": [
+        "CHANGELOG.md:3-20",
+        ".github/workflows/release.yml:48-74"
+      ],
+      "observations": [
+        "Local v2.0.0 tag exists at 8a2157bd0679fca627bce01c74e0b2281dcbf355.",
+        "v2.0.0 is an ancestor of inspected HEAD.",
+        "CHANGELOG.md:8 says v2.0.0 Windows verification blocked packaging/publication; current package version is 2.0.1."
+      ],
+      "coverage": "No historical run logs, npm registry state or deployment state independently verified."
+    },
+    "EXTERNAL": {
+      "code": [],
+      "facts": "External vendor policies, stars, comparative project capabilities, commercial guarantees and named machine/account state are not established by repository code.",
+      "coverage": "Absent repository proof; external URLs were not independently verified."
+    },
+    "ARCHCHECK": {
+      "code": [
+        "scripts/lib/architecture.mjs:4-44",
+        "scripts/check-architecture.mjs:6-20",
+        "package.json#scripts.lint",
+        "package.json#scripts.verify"
+      ],
+      "tests": [
+        "tests/architecture.test.ts:8",
+        "tests/architecture.test.ts:25",
+        "tests/architecture.test.ts:33"
+      ],
+      "facts": "Concurrent uncommitted AST checker enforces relative layer imports, module-loading forms, no Server/runtime/shared child_process imports and no node-pty imports.",
+      "coverage": "Checker and tests inspected, not run. It does not enforce every spawn option, semantic permission flow or external import indirection."
+    },
+    "SCHEMA": {
+      "code": [
+        "src/server/db/schema-v2.sql:4-80",
+        "src/runtime/store.ts:12-91",
+        "src/runtime/store.ts:158-167"
+      ],
+      "tests": [
+        "tests/runtime-primitives.test.ts:35",
+        "tests/harness-store.test.ts:16",
+        "tests/harness-store.test.ts:126"
+      ],
+      "facts": "Embedded schema equals SQL in an existing test; runtime_ tables and incremental pointers preserve legacy records; foreign keys and one-running-event index exist.",
+      "coverage": "Existing schema/migration tests inspected; no migration executed."
+    },
+    "QUEUE": {
+      "code": [
+        "src/runtime/store.ts:171-199",
+        "src/runtime/store.ts:237-275",
+        "src/runtime/store.ts:606-650",
+        "src/server/runtime/inbox-worker.ts:16-97"
+      ],
+      "tests": [
+        "tests/runtime-primitives.test.ts:51",
+        "tests/runtime-primitives.test.ts:74",
+        "tests/runtime-primitives.test.ts:206",
+        "tests/harness-inbox.test.ts:7",
+        "tests/harness-lifecycle.test.ts:62"
+      ],
+      "facts": "Commit-before-wake dedupe, per-scope serialization, conservative interrupted recovery and deferred-session queue skipping are implemented.",
+      "coverage": "Persistence and concurrency test sources exist."
+    },
+    "MODE": {
+      "code": [
+        "src/runtime/config.ts#loadRuntimeConfig",
+        "src/server/runtime.ts:51-78"
+      ],
+      "tests": [
+        "tests/harness-store.test.ts:93",
+        "tests/harness-integration.test.ts:63"
+      ],
+      "facts": "local_cli is the execution-mode default; runtime enablement is separate and defaults false; legacy/injected drivers remain.",
+      "coverage": "Tests exist; default local_cli does not mean runtime enabled."
+    },
+    "RUNFLOW": {
+      "code": [
+        "src/server/runtime.ts:251-308",
+        "src/server/runtime/inbox-worker.ts:54-92",
+        "src/server/hub.ts:306-320",
+        "src/runner/agent.ts:304-333",
+        "src/runner/harness-runtime.ts:67-200"
+      ],
+      "tests": [
+        "tests/harness-integration.test.ts:63",
+        "tests/harness-integration.test.ts:84",
+        "tests/harness-integration.test.ts:103",
+        "tests/harness-lifecycle.test.ts:62",
+        "tests/harness-lifecycle.test.ts:89"
+      ],
+      "facts": "Outbound WSS complete-turn execution, persisted native pointers, same-worktree resume, engine handoff and cancellation exist.",
+      "coverage": "Real local WSS/Git with injected adapters; not real subscribed model execution."
+    },
+    "MCP": {
+      "code": [
+        "src/shared/delegation.ts#delegationToolSchemas",
+        "src/shared/delegation.ts#delegationToolDefinitions",
+        "src/shared/delegation.ts#delegationToolVisible",
+        "src/server/mcp.ts:93-183",
+        "src/server/runtime.ts:200-249"
+      ],
+      "tests": [
+        "tests/delegation-mcp.test.ts:15",
+        "tests/delegation-mcp.test.ts:149",
+        "tests/delegation-mcp.test.ts:172",
+        "tests/delegation-mcp.test.ts:199",
+        "tests/delegation-mcp.test.ts:225",
+        "tests/delegation-mcp.test.ts:250",
+        "tests/delegation-mcp.test.ts:291"
+      ],
+      "facts": "Exactly five possible public tools, filtered by current grants; immediate queue receipts; Assist credentials excluded; only authorized runners/projects listed.",
+      "coverage": "Positive and revocation/security test sources exist; no Grok/Meta acceptance evidence."
+    },
+    "SESSIONS": {
+      "code": [
+        "src/runtime/store.ts:316-382",
+        "src/server/runtime.ts:266-308",
+        "src/server/runtime/inbox-worker.ts:59-80"
+      ],
+      "tests": [
+        "tests/harness-store.test.ts:16",
+        "tests/harness-integration.test.ts:84",
+        "tests/harness-adapters.test.ts:95",
+        "tests/delegation-mcp.test.ts:291"
+      ],
+      "facts": "Native ID and worktree pointers survive; handoffs transfer summary and shared index; current local path does not upload native full transcripts.",
+      "coverage": "Mock/native-history fixture coverage; no real-account resume execution in this audit."
+    },
+    "RESOLVER": {
+      "code": [
+        "src/runner/harnesses/resolve-cli.ts:24-94",
+        "src/runner/harnesses/harness-process.ts:61-63"
+      ],
+      "tests": [
+        "tests/harness-resolve.test.ts:23",
+        "tests/harness-resolve.test.ts:40",
+        "tests/harness-resolve.test.ts:63",
+        "tests/harness-resolve.test.ts:72",
+        "tests/harness-resolve.test.ts:96"
+      ],
+      "facts": "Async bounded safe npm-shim parsing, traversal/ambiguity rejection, direct Node entry and shell:false replace the plan's simplistic resolver.",
+      "coverage": "Safe/unsafe Windows shim fixtures exist; vendor installation state unverified."
+    },
+    "CLAUDE": {
+      "code": [
+        "src/runner/harnesses/claude-adapter.ts:6-24",
+        "src/runner/harnesses/claude-adapter.ts:28-98",
+        "src/runner/harnesses/harness-process.ts:175-199"
+      ],
+      "tests": [
+        "tests/harness-adapters.test.ts:174",
+        "tests/harness-adapters.test.ts:180",
+        "tests/harness-adapters.test.ts:213",
+        "tests/harness-adapters.test.ts:253"
+      ],
+      "facts": "Stream JSON, manual permissions, strict bound MCP, disabled ambient hooks, native resume and owned-process interruption exist.",
+      "coverage": "Real mock child processes; no unconditional vendor compatibility or zero-resource guarantee."
+    },
+    "CODEX": {
+      "code": [
+        "src/runner/harnesses/codex-adapter.ts:168-186",
+        "src/runner/harnesses/codex-adapter.ts:236-307",
+        "src/runner/harnesses/codex-adapter.ts:361-397"
+      ],
+      "tests": [
+        "tests/harness-adapters.test.ts:262",
+        "tests/harness-adapters.test.ts:295",
+        "tests/harness-adapters.test.ts:332",
+        "tests/harness-adapters.test.ts:353"
+      ],
+      "facts": "app-server stdio, initialized notification, read-only base sandbox, explicit current command/patch approval snapshots, thread resume and deadlines exist.",
+      "coverage": "Protocol fixture coverage; no external vendor roadmap verification."
+    },
+    "PI": {
+      "code": [
+        "src/runner/harnesses/pi-adapter.ts:31-47",
+        "src/runner/harnesses/pi-adapter.ts:92-116",
+        "src/runner/harnesses/pi-permission-extension.ts"
+      ],
+      "tests": [
+        "tests/pi-permission.test.ts:47",
+        "tests/pi-permission.test.ts:64",
+        "tests/pi-permission.test.ts:91",
+        "tests/harness-adapters.test.ts:367",
+        "tests/harness-adapters.test.ts:375",
+        "tests/harness-adapters.test.ts:407",
+        "tests/harness-adapters.test.ts:413"
+      ],
+      "facts": "No --no-ui or ready event; read-only native read plus absolute trusted permission extension; get_state/get_commands handshake; agent_settled is completion; MCP/skills/context disabled.",
+      "coverage": "Adapter and permission fixtures exist; write/command or general bridge support is deliberately absent."
+    },
+    "PROCESS_TREE": {
+      "code": [
+        "src/runner/process-tree.ts:4-24",
+        "src/runner/harnesses/harness-process.ts:61-63",
+        "src/runner/harnesses/harness-process.ts:175-199",
+        "runtime/windows-process-tree.ps1",
+        "runtime/windows-process-tree.cs",
+        "src/runner/service.ts:17-35"
+      ],
+      "tests": [
+        "tests/harness-adapters.test.ts:124",
+        "tests/harness-adapters.test.ts:162",
+        "tests/parity.test.ts:77",
+        "tests/parity.test.ts:94"
+      ],
+      "facts": "Owned process groups/Windows Job Objects and cleanup exist; user services and container USER node are defaults.",
+      "coverage": "Mock-process and platform-specific tests exist. Windows-only test is conditional. No global root/LocalSystem launch-refusal check found."
+    },
+    "IPC": {
+      "code": [
+        "src/runner/harnesses/local-ipc.ts:9-37",
+        "src/runner/harnesses/local-ipc.ts:55-140",
+        "src/runner/harnesses/ha-local-bridge.ts:15-64",
+        "src/runner/harnesses/ha-local-bridge.ts:125-207"
+      ],
+      "tests": [
+        "tests/harness-bridge.test.ts:77",
+        "tests/harness-bridge.test.ts:103",
+        "tests/harness-bridge.test.ts:121",
+        "tests/harness-bridge.test.ts:193",
+        "tests/harness-bridge.test.ts:222",
+        "tests/harness-bridge.test.ts:344"
+      ],
+      "facts": "Random local pipe/socket with token and event/session/scope binding, bounded framing, four MCP tools, fail-closed permissions and cleanup.",
+      "coverage": "Real local IPC/stdio fixtures; bridge attachment applies to Claude/Codex, not general Pi MCP."
+    },
+    "WORKTREE": {
+      "code": [
+        "src/runner/harnesses/worktree-manager.ts:202-234",
+        "src/runner/harnesses/worktree-manager.ts:247-374",
+        "src/runner/harnesses/local-git.ts:2-24"
+      ],
+      "tests": [
+        "tests/harness-worktree.test.ts:36",
+        "tests/harness-worktree.test.ts:81",
+        "tests/harness-worktree.test.ts:104",
+        "tests/harness-worktree.test.ts:287",
+        "tests/harness-worktree.test.ts:327",
+        "tests/harness-worktree.test.ts:375"
+      ],
+      "facts": "Registry-bound automatic worktrees, disabled infrastructure hooks/filters, exact resume and conflict-preserving rollback.",
+      "coverage": "Real temporary Git repositories; not a blanket guarantee against Linux Runner SIGKILL descendants."
+    },
+    "MEMORY": {
+      "code": [
+        "src/shared/memory-limits.ts:1-8",
+        "src/runner/harnesses/shared-memory.ts#validateContent",
+        "src/runner/harnesses/shared-memory.ts#ensureSharedMemory",
+        "src/runner/harnesses/shared-memory.ts#withSharedMemory",
+        "src/runtime/memory-store.ts#validateContent",
+        "src/shared/protocol-v2.ts#memoryIndexSchema"
+      ],
+      "tests": [
+        "tests/harness-worktree.test.ts:159",
+        "tests/harness-worktree.test.ts:208",
+        "tests/harness-worktree.test.ts:234",
+        "tests/harness-worktree.test.ts:248",
+        "tests/runtime-memory.test.ts:83",
+        "tests/runtime-memory.test.ts:101"
+      ],
+      "facts": "200 logical lines, 25*1024 UTF-8 bytes, three known notes, shared-worktree synchronization and preserved conflicts; agent instruction files are not rewritten.",
+      "coverage": "Boundary tests exist. Shared constants/wire validation were concurrent uncommitted edits."
+    },
+    "ALERTS": {
+      "code": [
+        "src/runner/harnesses/shared-memory.ts#recordRecentAlert",
+        "src/runner/harnesses/shared-memory.ts#pruneAlerts",
+        "src/runtime/store.ts:7-8",
+        "src/runtime/store.ts:529-543",
+        "src/runtime/store.ts:572"
+      ],
+      "tests": [
+        "tests/harness-worktree.test.ts:186",
+        "tests/runtime-outbox.test.ts:29"
+      ],
+      "facts": "48-hour bounded fingerprint ledger and durable scope/channel dedupe.",
+      "coverage": "Exact matching fingerprints covered; semantic duplicate detection across different fingerprints is absent."
+    },
+    "DREAMING": {
+      "code": [
+        "src/server/runtime.ts:263-285",
+        "src/server/runtime.ts:440-468",
+        "src/runner/harness-runtime.ts:184-194"
+      ],
+      "tests": [
+        "tests/harness-integration.test.ts:256",
+        "tests/runtime-integration.test.ts:99",
+        "tests/runtime-worker.test.ts:398"
+      ],
+      "facts": "Default local-time 03:30 cron, configurable hour; local path uses read-only proposal applied by Runner; legacy path archives and offers memory tools.",
+      "coverage": "Injected-model tests; no proof of actual model memory quality."
+    },
+    "APPROVAL": {
+      "code": [
+        "src/server/runtime/limits.ts:1-5",
+        "src/server/runtime/approval-gate.ts:38-101",
+        "src/server/runtime/approval-gate.ts:104-174",
+        "src/shared/approval-digest.ts:5-31",
+        "src/runner/harness-runtime.ts:100-158"
+      ],
+      "tests": [
+        "tests/harness-approval.test.ts:30",
+        "tests/harness-approval.test.ts:51",
+        "tests/harness-approval.test.ts:98",
+        "tests/harness-approval.test.ts:110",
+        "tests/harness-approval.test.ts:184",
+        "tests/harness-approval.test.ts:213",
+        "tests/harness-integration.test.ts:139",
+        "tests/harness-integration.test.ts:160"
+      ],
+      "facts": "Approval persists before hot wait; max 45 seconds hot, max four hours TTL; exact scoped/worktree-bound canonical digest consumed once; human approval cannot expand denied permissions.",
+      "coverage": "Hot/cold/restart fixtures exist. No zero total Server-memory claim or Dashboard WebSocket implementation."
+    },
+    "OUTBOX": {
+      "code": [
+        "src/runtime/outbox.ts:21-39",
+        "src/runtime/outbox.ts:65-155",
+        "src/server/runtime.ts:81-99",
+        "src/server/runtime/inbox-worker.ts:80-84"
+      ],
+      "tests": [
+        "tests/runtime-outbox.test.ts:29",
+        "tests/runtime-outbox.test.ts:55",
+        "tests/runtime-outbox.test.ts:86",
+        "tests/runtime-outbox.test.ts:106",
+        "tests/runtime-outbox.test.ts:160",
+        "tests/runtime-outbox.test.ts:175",
+        "tests/runtime-push.test.ts:112",
+        "tests/runtime-push.test.ts:340"
+      ],
+      "facts": "Positive per-channel ACK, retries/backoff, atomic fanout and bounded dedupe; normal user runs may automatically emit outcomes, timer runs remain quiet unless explicitly notified.",
+      "coverage": "Injected transports/local response tests; real phone display/delivery not verified."
+    },
+    "TIMERS": {
+      "code": [
+        "src/runtime/timers.ts:37-84",
+        "src/runtime/timers.ts:113-151",
+        "src/server/runtime-routes.ts:104-124",
+        "src/runner/watch-probe.ts"
+      ],
+      "tests": [
+        "tests/runtime-timers.test.ts:35",
+        "tests/runtime-timers.test.ts:64",
+        "tests/runtime-timers.test.ts:91",
+        "tests/runtime-timers.test.ts:161",
+        "tests/runtime-runner.test.ts:59",
+        "tests/harness-integration.test.ts:272"
+      ],
+      "facts": "Persisted follow-ups, fresh schedule sessions, SHA-256 probes, unchanged suppression; frequent schedules require structured executable/argv prechecks, not shell strings.",
+      "coverage": "Scheduler/probe fixtures exist; no model requests while asleep is architectural, not zero total system cost."
+    },
+    "LIMITS": {
+      "code": [
+        "src/server/runtime/limits.ts:1-5",
+        "src/runtime/config.ts#defaultRuntimeLimits",
+        "src/runtime/config.ts#loadRuntimeConfig.bounds",
+        "src/runtime/store.ts:575-590",
+        "src/server/runtime/inbox-worker.ts:47-53"
+      ],
+      "tests": [
+        "tests/harness-store.test.ts:68",
+        "tests/harness-store.test.ts:93",
+        "tests/harness-store.test.ts:111",
+        "tests/harness-approval.test.ts:110",
+        "tests/runtime-timers.test.ts:91"
+      ],
+      "facts": "Current local defaults: 20 turns, five follow-ups, 12 starts/scope/hour, four-hour TTL. Legacy ScopeWorker separately clamps turns to 16 and enforces token accounting.",
+      "coverage": "Configuration/reservation tests exist; no single universal turn-count semantic across vendors."
+    },
+    "LEGACY": {
+      "code": [
+        "src/runtime/scope-worker.ts#orchestrationTools",
+        "src/runtime/scope-worker.ts#SYSTEM",
+        "src/runtime/scope-worker.ts#ScopeWorker.constructor",
+        "src/runtime/scope-worker.ts#agentLoop",
+        "src/runtime/llm-driver.ts",
+        "src/runner/cli-bridge.ts:17-22",
+        "src/server/runtime.ts:64-78"
+      ],
+      "tests": [
+        "tests/runtime-worker.test.ts:53",
+        "tests/runtime-worker.test.ts:324",
+        "tests/runtime-worker.test.ts:377",
+        "tests/runtime-driver.test.ts:103",
+        "tests/runtime-runner.test.ts:183"
+      ],
+      "facts": "Explicit legacy path retains Server-executed neutral tools, four orchestration tools, inference-only CLI, 16-turn cap and token budget. Its tool result text is persisted in session.messages.",
+      "coverage": "Existing legacy tests, not proof of current default architecture."
+    },
+    "COMPACTION": {
+      "code": [
+        "src/runtime/memory-store.ts#archiveAndCompact",
+        "src/runtime/scope-worker.ts#compact"
+      ],
+      "tests": [
+        "tests/runtime-memory.test.ts:236",
+        "tests/runtime-memory.test.ts:261",
+        "tests/runtime-memory.test.ts:288",
+        "tests/runtime-memory.test.ts:300"
+      ],
+      "facts": "Legacy full transcript and recap are persisted before compaction; unresolved approvals are preserved.",
+      "coverage": "Legacy coverage only; local vendor transcript compaction behavior is outside this implementation."
+    },
+    "CREDENTIAL_PROXY": {
+      "code": [
+        "src/runtime/credential-proxy.ts:50-79",
+        "src/runtime/credential-proxy.ts:89-173"
+      ],
+      "tests": [
+        "tests/runtime-security.test.ts:60",
+        "tests/runtime-security.test.ts:86",
+        "tests/runtime-security.test.ts:112"
+      ],
+      "facts": "Administrator routes/headers, public pinned DNS, redirect refusal and redaction exist as an embedding API.",
+      "coverage": "Unit/embedding coverage exists; no automatic production Git/SSH credential replacement or universal CLI secret isolation."
+    },
+    "RUNTIME_API": {
+      "code": [
+        "src/server/runtime-routes.ts:15-18",
+        "src/server/runtime-routes.ts:48-145",
+        "src/server/runtime.ts:119-128",
+        "src/server/app.ts:188-190",
+        "src/server/security.ts:326-342"
+      ],
+      "tests": [
+        "tests/runtime-integration.test.ts:66",
+        "tests/runtime-integration.test.ts:89",
+        "tests/runtime-push.test.ts:376"
+      ],
+      "facts": "Browser runtime API is session/CSRF/origin protected; exact event lookup and newer harness/isolation fields extend old contract.",
+      "coverage": "Real local HTTP authorization tests exist."
+    },
+    "HOOKS": {
+      "code": [
+        "src/server/runtime-routes.ts:26-43"
+      ],
+      "tests": [
+        "tests/runtime-integration.test.ts:210"
+      ],
+      "facts": "HMAC v1 binds timestamp, canonical scope, delivery ID and raw body with five-minute replay window.",
+      "coverage": "Signed/replay/idempotency tests exist."
+    },
+    "SAFE_TEST": {
+      "code": [
+        "src/server/runtime.ts:369-390",
+        "src/runtime/config.ts#loadRuntimeConfig.safeTestAliases"
+      ],
+      "tests": [
+        "tests/runtime-integration.test.ts:113"
+      ],
+      "facts": "Legacy unattended-test exemption requires configured fixed alias, no added argv/environment and verified linked worktree.",
+      "coverage": "Legacy exemption tests; current native CLI commands use separate approval policy."
+    },
+    "UI": {
+      "code": [
+        "src/server/runtime-view.ts:1-55",
+        "public/runtime-model.js#runtimeTimelineGroups",
+        "public/runtime-model.js#approvalDetails",
+        "public/runtime.js:395"
+      ],
+      "tests": [
+        "tests/runtime-ui.test.ts:19",
+        "tests/runtime-ui.test.ts:98",
+        "tests/runtime-ui.test.ts:172",
+        "tests/runtime-ui.test.ts:213",
+        "tests/runtime-ui.test.ts:578"
+      ],
+      "facts": "Native three-column runtime, grouped timeline, engine selection, approval previews, memory/timers and visible-page five-second polling.",
+      "coverage": "Model/controller/markup tests; no real browser or phone acceptance run."
+    },
+    "MEMORY_DRAFT": {
+      "code": [
+        "src/server/runtime.ts:272-304",
+        "src/server/runtime.ts:310-321",
+        "src/runner/harness-runtime.ts:71-78",
+        "src/runner/harness-runtime.ts:184-194"
+      ],
+      "tests": [
+        "tests/harness-integration.test.ts:256",
+        "tests/harness-integration.test.ts:294",
+        "tests/harness-lifecycle.test.ts:148"
+      ],
+      "facts": "Administrator MEMORY.md draft applies at a run boundary; other Server notes are separate; late/cancelled results cannot apply maintenance proposals.",
+      "coverage": "Injected-run tests exist."
+    },
+    "WIRE": {
+      "code": [
+        "src/shared/protocol.ts:9-10",
+        "src/shared/protocol.ts:12-31",
+        "src/shared/protocol.ts:134-162",
+        "src/shared/protocol-v2.ts#runExecuteSchema",
+        "src/shared/protocol-v2.ts#parseV2Frame",
+        "src/server/app.ts:312-328"
+      ],
+      "tests": [
+        "tests/security.test.ts:32",
+        "tests/security.test.ts:53",
+        "tests/runtime-runner.test.ts:32"
+      ],
+      "facts": "Protocol 2, bounded JSON frames, UUID request IDs, disabled compression and authenticated headers. Some ordinary frame objects are not .strict().",
+      "coverage": "Protocol validation/correlation tests exist; Markdown JSON examples are not currently schema-tested."
+    },
+    "MCP_PROTOCOL": {
+      "code": [
+        "src/server/mcp.ts:1-3",
+        "src/server/mcp.ts:94-111",
+        "src/server/mcp.ts:185-187",
+        "src/server/oauth.ts:3-6"
+      ],
+      "tests": [
+        "tests/protocol.test.ts:10"
+      ],
+      "facts": "Official v2 per-request Server, tools-only capabilities, legacy stateless handling and Zod-generated schemas; v1 SDK supports OAuth helpers.",
+      "coverage": "2026/2025 client protocol tests exist; exact no-session-header assertion was not found in that test."
+    },
+    "SECURITY_BOUNDARY": {
+      "code": [
+        "src/runner/policy.ts:17-70",
+        "src/runner/config.ts:54-64",
+        "src/runner/permissions.ts:21-50",
+        "src/server/security.ts:329-342",
+        "src/server/app.ts:293-328"
+      ],
+      "tests": [
+        "tests/tools.test.ts:70",
+        "tests/tools.test.ts:87",
+        "tests/development.test.ts:19",
+        "tests/runner-config.test.ts:48",
+        "tests/integration.test.ts:17"
+      ],
+      "facts": "Separate browser/MCP/device authentication; Runner revalidates scopes, protected paths, symlinks and hardlinks; project content is not authorization.",
+      "coverage": "Boundary tests exist; cannot establish resistance to a fully compromised trusted Server or arbitrary allowed programs."
+    },
+    "CONNECTION": {
+      "code": [
+        "src/runner/agent.ts:128-140",
+        "src/runner/agent.ts:267-292",
+        "src/server/hub.ts:68-83",
+        "src/server/hub.ts:335",
+        "src/server/hub.ts:393-420"
+      ],
+      "tests": [
+        "tests/integration.test.ts:150",
+        "tests/parity.test.ts:202",
+        "tests/security.test.ts:53"
+      ],
+      "facts": "15-second ping, 45-second Runner watchdog, 10-second hello, jittered capped reconnect, 32/device and 256 total pending calls; token/device ID in headers.",
+      "coverage": "Connection/security/recovery tests exist; not every timing constant has a dedicated boundary test. Loopback HTTP/WS is supported."
+    },
+    "JOB_CORRELATION": {
+      "code": [
+        "src/shared/protocol.ts:72-86",
+        "src/shared/protocol.ts:146",
+        "src/server/hub.ts:193-219",
+        "src/server/jobs.ts:31-47",
+        "src/runner/agent.ts:379-387"
+      ],
+      "tests": [
+        "tests/parity.test.ts:125",
+        "tests/parity.test.ts:140",
+        "tests/security.test.ts:53"
+      ],
+      "facts": "Paged bounded snapshots, immutable ownership/admission identity, monotonic revision, terminal-state fences and current-connection correlation.",
+      "coverage": "Mirror/correlation tests exist."
+    },
+    "PERMISSIONS": {
+      "code": [
+        "src/runner/permissions.ts:17-79",
+        "src/runner/config.ts:56",
+        "src/server/permissions.ts:47-101",
+        "src/server/store.ts:64-101",
+        "src/server/hub.ts:49-59",
+        "src/server/mcp.ts:104-120"
+      ],
+      "tests": [
+        "tests/permissions.test.ts:22",
+        "tests/permissions.test.ts:133",
+        "tests/permissions.test.ts:186",
+        "tests/runner-config.test.ts:48",
+        "tests/delegation-mcp.test.ts:250"
+      ],
+      "facts": "Server-authoritative project configuration, serialized revoke-before-apply, revision checks, expiry and per-dispatch current-grant resolution.",
+      "coverage": "Permission and revocation tests exist."
+    },
+    "ASSIST": {
+      "code": [
+        "src/shared/assist.ts:4-35",
+        "src/runner/assist-consent.ts:19-113",
+        "src/server/assist.ts:27-35",
+        "src/server/hub.ts:273-278",
+        "src/server/hub.ts:353-387",
+        "src/shared/delegation.ts#delegationToolVisible"
+      ],
+      "tests": [
+        "tests/assist-consent.test.ts:19",
+        "tests/assist-consent.test.ts:30",
+        "tests/assist-multi.test.ts:30",
+        "tests/assist-multi.test.ts:56",
+        "tests/assist-integration.test.ts:20"
+      ],
+      "facts": "Retained internal Assist has local project/monotonic fences and no admin impersonation; public v2 delegation excludes Assist.",
+      "coverage": "Internal Hub/local-consent tests; public low-level Assist tools are absent."
+    },
+    "PAIRING": {
+      "code": [
+        "src/server/app.ts:118-146",
+        "src/server/app.ts:231-244",
+        "src/server/store.ts:9-10",
+        "src/server/store.ts:49-52"
+      ],
+      "tests": [
+        "tests/integration.test.ts:17"
+      ],
+      "facts": "Five random bytes for code, 32-byte polling secret, ten-minute expiry, transactional one-time claim and hashed device token.",
+      "coverage": "Pairing integration source exists."
+    },
+    "OAUTH": {
+      "code": [
+        "src/server/oauth.ts:22-35",
+        "src/server/oauth.ts:58-117",
+        "src/server/oauth.ts:155-206",
+        "src/server/app.ts:29-35",
+        "src/server/app.ts:261-271",
+        "src/server/store.ts:54-62",
+        "src/server/security.ts:58-74"
+      ],
+      "tests": [
+        "tests/integration.test.ts:97",
+        "tests/permissions.test.ts:162",
+        "tests/parity.test.ts:114",
+        "tests/parity.test.ts:177"
+      ],
+      "facts": "SDK OAuth routes, fixed resource, two-minute codes, one-hour access, 30-day rotating refresh, replay family revocation, bounded PAT lifetime and AES-GCM client storage.",
+      "coverage": "OAuth/grant tests exist. Secret-rotation behavior follows key derivation; no dedicated rotation test was identified."
+    },
+    "AUDIT": {
+      "code": [
+        "src/server/store.ts:17",
+        "src/server/store.ts:29-35",
+        "src/server/store.ts:101-126",
+        "src/server/app.ts:334-335",
+        "src/server/hub.ts:400"
+      ],
+      "tests": [
+        "tests/security.test.ts:38",
+        "tests/integration.test.ts:17"
+      ],
+      "facts": "Argument-digest audit schema and startup/hourly pruning; tokens/device/browser state stored separately.",
+      "coverage": "Audit cursor/integration tests; digest-only audits do not imply all runtime session storage is content-free."
+    },
+    "JOB_STORAGE": {
+      "code": [
+        "src/server/jobs.ts:10-47",
+        "src/server/store.ts:123",
+        "src/runner/processes.ts:42-53",
+        "src/runner/config.ts:14-16",
+        "src/runner/output-log.ts:3-42"
+      ],
+      "tests": [
+        "tests/parity.test.ts:125",
+        "tests/parity.test.ts:140",
+        "tests/tools.test.ts:127",
+        "tests/development.test.ts:149"
+      ],
+      "facts": "10,000 Server metadata cap, filtered queries, Runner job DB, default 8 MiB prefix plus separate 64 KiB rolling tail.",
+      "coverage": "Metadata/output tests exist; no universal prohibition on output entering legacy runtime messages."
+    },
+    "IDEMPOTENCY": {
+      "code": [
+        "src/runner/processes.ts:95-140",
+        "src/runner/processes.ts:266-277",
+        "src/server/hub.ts:403-420"
+      ],
+      "tests": [
+        "tests/parity.test.ts:44",
+        "tests/harness-integration.test.ts:103"
+      ],
+      "facts": "Persist-before-spawn receipts, argument-bound conflict checks, 48-hour retention and 10,000-key admission bound; interrupted executions are not automatically replayed.",
+      "coverage": "Restart/retry tests exist; not exactly-once for all operations."
+    },
+    "SHUTDOWN": {
+      "code": [
+        "src/runner/processes.ts:46-51",
+        "src/runner/processes.ts:169-176",
+        "src/runner/processes.ts:289-310",
+        "src/runner/lock.ts:6-21",
+        "src/runner/agent.ts:412-441",
+        "src/runner/service.ts:24"
+      ],
+      "tests": [
+        "tests/parity.test.ts:62",
+        "tests/parity.test.ts:77",
+        "tests/parity.test.ts:94",
+        "tests/harness-adapters.test.ts:124"
+      ],
+      "facts": "Stop-and-await shutdown, SQLite OS lock, interrupted records and no stale-PID kill; Linux force-kill containment needs an external cgroup/container.",
+      "coverage": "Process/lock fixtures exist; no power-loss or detached-supervisor guarantee."
+    },
+    "CONTEXT": {
+      "code": [
+        "src/runner/context.ts:14-76",
+        "src/runner/agent.ts:109-118"
+      ],
+      "tests": [
+        "tests/coding-workflow.test.ts:60-62"
+      ],
+      "facts": "Bounded manifests/instructions, base-PATH access checks, alias/profile names, own handoff note and recent owned jobs; terminal omits environment values.",
+      "coverage": "Context/handoff covered within internal coding scenario; no dedicated test for every base-PATH/profile edge."
+    },
+    "COMMANDS": {
+      "code": [
+        "src/shared/permissions.ts:4-24",
+        "src/shared/tools.ts:10-16",
+        "src/shared/tools.ts:41-49",
+        "src/runner/policy.ts:71-80",
+        "src/runner/processes.ts:104-147",
+        "src/runner/processes.ts:199-223"
+      ],
+      "tests": [
+        "tests/development.test.ts:149",
+        "tests/development.test.ts:169",
+        "tests/development.test.ts:256",
+        "tests/tools.test.ts:127"
+      ],
+      "facts": "Administrator aliases explicitly grant targets; fixed profiles; argv/shell:false native launches; short wait and independent execution timeout; explicit persistent shells are separate.",
+      "coverage": "Command/wait/shell tests exist; permitted programs retain account privileges."
+    },
+    "READS": {
+      "code": [
+        "src/shared/tools.ts:27",
+        "src/runner/files.ts:79-107"
+      ],
+      "tests": [
+        "tests/development.test.ts:31"
+      ],
+      "facts": "16 files, 8 MiB source/file, 1000 lines/item, 256 KiB response, full SHA, per-file errors and continuation; zero-advance long line returns null nextStartLine.",
+      "coverage": "CRLF/per-file/SHA tests exist; no dedicated over-budget single-line cursor test was identified."
+    },
+    "EDITS": {
+      "code": [
+        "src/shared/tools.ts:28",
+        "src/runner/editor.ts:10-12",
+        "src/runner/editor.ts:132-203",
+        "src/runner/editor.ts:23-129"
+      ],
+      "tests": [
+        "tests/development.test.ts:44",
+        "tests/development.test.ts:75",
+        "tests/development.test.ts:93",
+        "tests/development.test.ts:119"
+      ],
+      "facts": "32 unique paths, hashes/absence, 1 MiB result and 8 MiB images, durable private journal, conflict-preserving rollback and recovery block.",
+      "coverage": "Failure/restart/conflict tests exist; not snapshot isolation or a power-loss transaction guarantee."
+    },
+    "PATCH": {
+      "code": [
+        "src/shared/tools.ts:29",
+        "src/runner/patch.ts#parseUnifiedDiff"
+      ],
+      "tests": [
+        "tests/development.test.ts:136",
+        "tests/development.test.ts:224"
+      ],
+      "facts": "Standard text diff parsing, bounded fuzz/whitespace matching, ambiguity rejection and version fences.",
+      "coverage": "Exact/fuzzy/CRLF/ambiguity tests exist."
+    },
+    "SEARCH": {
+      "code": [
+        "src/runner/tools.ts:96-104",
+        "src/runner/git.ts:154-160",
+        "src/runner/files.ts:184-223",
+        "src/shared/tools.ts:37",
+        "src/runner/lsp.ts"
+      ],
+      "tests": [
+        "tests/coding-workflow.test.ts:65-66",
+        "tests/development.test.ts:316"
+      ],
+      "facts": "Git ls-files with bounded source budget; source-budget failure propagates; other Git failures may fall back to bounded traversal with gitIgnoreApplied=false; LSP tools exist.",
+      "coverage": "Ignored-file and LSP scenario coverage; no unbounded fallback."
+    },
+    "GIT_COMMIT": {
+      "code": [
+        "src/shared/tools.ts:63",
+        "src/runner/git.ts:98-153"
+      ],
+      "tests": [
+        "tests/development.test.ts:180",
+        "tests/coding-workflow.test.ts:74-85"
+      ],
+      "facts": "Exact file/HEAD fences, real index.lock, temporary index, CAS ref update, preserved unrelated staging and retained lock after uncertain finalization.",
+      "coverage": "Selected-file/staging/conflict tests exist; cannot prove authorship or cross-file atomicity."
+    },
+    "GIT_BRANCH": {
+      "code": [
+        "src/runner/git.ts:171-178",
+        "src/runner/git.ts:277-283"
+      ],
+      "tests": [
+        "tests/development.test.ts:205"
+      ],
+      "facts": "Exact HEAD/status and at most 100 branches; switching requires clean tree/index and does not push.",
+      "coverage": "Real Git branch tests exist."
+    },
+    "GIT_BOUNDARY": {
+      "code": [
+        "src/runner/git.ts:70-96",
+        "src/runner/git.ts:188-200",
+        "src/runner/git.ts:285-293",
+        "src/runner/harnesses/worktree-manager.ts#prepareWorktree"
+      ],
+      "tests": [
+        "tests/development.test.ts:180",
+        "tests/development.test.ts:205",
+        "tests/harness-worktree.test.ts:36"
+      ],
+      "facts": "Explicit linked-worktree metadata authorization for internal tools; automatic runtime worktrees are separate; diff paths filtered and git_add requires files.",
+      "coverage": "Git/worktree tests exist."
+    },
+    "CODING_SCENARIO": {
+      "code": [
+        "tests/coding-workflow.test.ts:22-87",
+        "tests/coding-workflow.test.ts:89-114"
+      ],
+      "facts": "Node workflow mutations use relay.hub.invoke; official MCP Client validates the public catalog. Python scenario invokes local Tools directly.",
+      "coverage": "Real Node/Python fixture tests exist; the entire edit/commit chain is not executed through the current public MCP Client."
+    },
+    "FAILURE_EVENTS": {
+      "code": [
+        "src/runner/processes.ts:42-77",
+        "src/runner/agent.ts:391-409",
+        "src/server/runtime.ts:470-478"
+      ],
+      "tests": [
+        "tests/runtime-integration.test.ts:231",
+        "tests/runtime-integration.test.ts:250",
+        "tests/runtime-integration.test.ts:265",
+        "tests/runtime-runner.test.ts:413"
+      ],
+      "facts": "Unavailable scopes retain pending events; failed process receipts persist/retry until acknowledged or explicitly ignored.",
+      "coverage": "Actual DB/reconnect fixture tests exist."
+    },
+    "NOTICES": {
+      "code": [
+        "package.json#dependencies.web-push",
+        "scripts/third-party.mjs:12-32",
+        "licenses/http_ece-1.2.0-LICENSE.txt"
+      ],
+      "facts": "Pinned web-push and exact hash-checked reviewed http_ece license fallback.",
+      "coverage": "Notice checker exists; not run."
+    },
+    "LIVE_ACCEPTANCE": {
+      "code": [
+        "scripts/test-harness-resume.mjs",
+        "scripts/check-harnesses.mjs",
+        "docs/ALWAYS_ON_V2_EXTERNAL_ACCEPTANCE.md:5-65"
+      ],
+      "tests": [
+        "tests/harness-resume-acceptance.test.ts:15",
+        "tests/harness-resume-acceptance.test.ts:38",
+        "tests/harness-resume-acceptance.test.ts:151",
+        "tests/harness-resume-acceptance.test.ts:243"
+      ],
+      "facts": "Real-model resume requires explicit --live and --harness; default/help/offline fixtures do not prove account resume; phone acceptance is separate.",
+      "coverage": "Offline and opt-in safety tests exist; live acceptance not performed by this audit."
+    },
+    "CALENDAR": {
+      "code": [
+        "src/server/calendar.ts:175-224"
+      ],
+      "tests": [
+        "tests/calendar.test.ts:17",
+        "tests/calendar.test.ts:27",
+        "tests/calendar.test.ts:38",
+        "tests/calendar.test.ts:99"
+      ],
+      "facts": "Provider calendar synchronization reads events via GET/CalDAV REPORT; OAuth token POST is authentication, not calendar writeback.",
+      "coverage": "Read/cache fixtures exist; no personal-calendar write implementation."
+    },
+    "DEPLOYMENT": {
+      "code": [
+        "compose.yaml:3-50",
+        "deploy/Caddyfile",
+        "deploy/nginx.conf:9-21",
+        "Dockerfile:1-37"
+      ],
+      "facts": "Server Compose service, optional Caddy/Cloudflare profiles, Nginx template and Runner image target exist.",
+      "coverage": "CI defines container smoke checks; actual deployment and a configured cloud-runner service were not verified."
+    }
+  },
+  "documents": [
+    {
+      "path": "docs/ALWAYS_ON_V2_PLAN.md",
+      "claims": [
+        {
+          "startLine": 3,
+          "endLine": 3,
+          "classification": "judgment",
+          "evidence": [
+            "STACK",
+            "MODE",
+            "MCP"
+          ],
+          "recommendedDisposition": "Archive as the original reconstruction brief; link current runtime rather than treating the rebuild as pending work."
+        },
+        {
+          "startLine": 11,
+          "endLine": 11,
+          "classification": "judgment",
+          "evidence": [
+            "MCP",
+            "EXTERNAL"
+          ],
+          "recommendedDisposition": "Keep the asynchronous-entry design rationale; remove any implication that named external assistants were accepted or integrated."
+        },
+        {
+          "startLine": 12,
+          "endLine": 12,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "MODE",
+            "SCHEMA",
+            "MCP",
+            "ARCHCHECK",
+            "DEPLOYMENT"
+          ],
+          "recommendedDisposition": "Retain the execution boundary as a checked rule; update table names and label cloud-runner deployment as an option, not established infrastructure."
+        },
+        {
+          "startLine": 13,
+          "endLine": 13,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "RUNFLOW",
+            "PROCESS_TREE",
+            "PI",
+            "ARCHCHECK"
+          ],
+          "coverage": "No global root/LocalSystem refusal; Pi capability differs.",
+          "recommendedDisposition": "Enforce no PTY/direct-shell harness launches; document Pi read-only and user-account operation precisely."
+        },
+        {
+          "startLine": 17,
+          "endLine": 17,
+          "classification": "judgment",
+          "evidence": [
+            "EXTERNAL",
+            "RESOLVER"
+          ],
+          "recommendedDisposition": "Remove no-ban-risk, zero-extra-billing and categorical vendor-policy guarantees; retain only dated, independently sourced policy context."
+        },
+        {
+          "startLine": 18,
+          "endLine": 18,
+          "classification": "judgment",
+          "evidence": [
+            "CLAUDE",
+            "PI",
+            "RUNFLOW"
+          ],
+          "recommendedDisposition": "Replace 100%, zero-network-loss and universal instruction-discovery claims with measured/local-execution rationale; Pi disables context files."
+        },
+        {
+          "startLine": 19,
+          "endLine": 19,
+          "classification": "judgment",
+          "evidence": [
+            "QUEUE",
+            "TIMERS",
+            "MEMORY",
+            "APPROVAL",
+            "OUTBOX"
+          ],
+          "recommendedDisposition": "Keep a short rationale for durable orchestration; remove unsupported universal statements about all standalone CLIs and literal zero memory."
+        },
+        {
+          "startLine": 25,
+          "endLine": 25,
+          "classification": "restates-code",
+          "evidence": [
+            "CONNECTION",
+            "PERMISSIONS"
+          ],
+          "recommendedDisposition": "Archive migration action; current transport behavior belongs in one architecture reference."
+        },
+        {
+          "startLine": 26,
+          "endLine": 26,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PROCESS_TREE",
+            "SHUTDOWN"
+          ],
+          "recommendedDisposition": "Retain owned-tree lifecycle checks; qualify cleanup under Linux Runner force-kill."
+        },
+        {
+          "startLine": 27,
+          "endLine": 27,
+          "classification": "judgment",
+          "evidence": [
+            "ASSIST",
+            "APPROVAL"
+          ],
+          "recommendedDisposition": "Keep only historical design provenance; approval lifetime and digest semantics should reference their implementation."
+        },
+        {
+          "startLine": 28,
+          "endLine": 28,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "MCP",
+            "SCHEMA"
+          ],
+          "recommendedDisposition": "Replace deletion instructions with an assertion that retired public tools remain absent and historical records remain intact."
+        },
+        {
+          "startLine": 29,
+          "endLine": 29,
+          "classification": "restates-code",
+          "evidence": [
+            "QUEUE",
+            "TIMERS",
+            "APPROVAL",
+            "OUTBOX"
+          ],
+          "coverage": "src/server/runtime/timer-scheduler.ts and outbox-dispatcher.ts are absent; implementations are src/runtime/timers.ts and outbox.ts.",
+          "recommendedDisposition": "Correct module paths or remove this obsolete implementation checklist."
+        },
+        {
+          "startLine": 30,
+          "endLine": 30,
+          "classification": "restates-code",
+          "evidence": [
+            "RESOLVER",
+            "CLAUDE",
+            "CODEX",
+            "PI",
+            "IPC",
+            "WORKTREE"
+          ],
+          "recommendedDisposition": "Replace new-directory instructions with links to existing modules."
+        },
+        {
+          "startLine": 31,
+          "endLine": 31,
+          "classification": "restates-code",
+          "evidence": [
+            "UI"
+          ],
+          "recommendedDisposition": "Remove completed rebuild instructions; retain a short UI overview."
+        },
+        {
+          "startLine": 35,
+          "endLine": 35,
+          "classification": "judgment",
+          "evidence": [
+            "EXTERNAL"
+          ],
+          "recommendedDisposition": "Remove the unsubstantiated assertion that all reference projects/protocol evolution were verified."
+        },
+        {
+          "startLine": 39,
+          "endLine": 39,
+          "classification": "judgment",
+          "evidence": [
+            "EXTERNAL",
+            "MODE"
+          ],
+          "recommendedDisposition": "Keep optional architectural citations; remove legal-subscription inference and unimplemented fixed-cache implications."
+        },
+        {
+          "startLine": 40,
+          "endLine": 40,
+          "classification": "judgment",
+          "evidence": [
+            "EXTERNAL",
+            "SCHEMA"
+          ],
+          "recommendedDisposition": "Keep as a non-normative reference; local code cannot establish Waku's current implementation."
+        },
+        {
+          "startLine": 41,
+          "endLine": 41,
+          "classification": "judgment",
+          "evidence": [
+            "EXTERNAL",
+            "CODEX"
+          ],
+          "recommendedDisposition": "Remove stale star counts and unsupported vendor-removal chronology; retain the actual app-server choice."
+        },
+        {
+          "startLine": 42,
+          "endLine": 42,
+          "classification": "restates-code",
+          "evidence": [
+            "CODEX",
+            "RESOLVER"
+          ],
+          "recommendedDisposition": "Link adapter/resolver and protocol tests instead of maintaining implementation advice in a comparison table."
+        },
+        {
+          "startLine": 43,
+          "endLine": 43,
+          "classification": "judgment",
+          "evidence": [
+            "CLAUDE",
+            "EXTERNAL"
+          ],
+          "recommendedDisposition": "Keep official protocol reference; avoid claiming the bridge universally fixes vendor permission defects."
+        },
+        {
+          "startLine": 44,
+          "endLine": 44,
+          "classification": "restates-code",
+          "evidence": [
+            "PI",
+            "DREAMING"
+          ],
+          "recommendedDisposition": "Correct --no-ui and distinguish supported Pi protocol from another fork's RPC documentation."
+        },
+        {
+          "startLine": 45,
+          "endLine": 45,
+          "classification": "judgment",
+          "evidence": [
+            "EXTERNAL",
+            "TIMERS",
+            "APPROVAL",
+            "MCP"
+          ],
+          "recommendedDisposition": "Keep design inspiration only; remove unsupported competitor capability comparisons."
+        },
+        {
+          "startLine": 46,
+          "endLine": 46,
+          "classification": "judgment",
+          "evidence": [
+            "EXTERNAL",
+            "OUTBOX"
+          ],
+          "recommendedDisposition": "Keep optional inspiration; do not imply terminal takeover or Grok notification integrations exist."
+        },
+        {
+          "startLine": 47,
+          "endLine": 47,
+          "classification": "judgment",
+          "evidence": [
+            "EXTERNAL",
+            "MEMORY",
+            "PI"
+          ],
+          "recommendedDisposition": "Keep cross-engine rationale; qualify differing engine capabilities and policies."
+        },
+        {
+          "startLine": 48,
+          "endLine": 48,
+          "classification": "judgment",
+          "evidence": [
+            "WORKTREE",
+            "ARCHCHECK",
+            "EXTERNAL"
+          ],
+          "recommendedDisposition": "Retain native JSON/RPC boundary as a rule; reduce external project history to optional references."
+        },
+        {
+          "startLine": 52,
+          "endLine": 52,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "SCHEMA",
+            "STACK"
+          ],
+          "recommendedDisposition": "Generate database facts from schema/config or link the existing schema test."
+        },
+        {
+          "startLine": 54,
+          "endLine": 171,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "SCHEMA"
+          ],
+          "recommendedDisposition": "Remove the divergent SQL copy from active guidance. Actual tables, states, keys, channels and session-pointer migration differ; keep a historical label or source link."
+        },
+        {
+          "startLine": 175,
+          "endLine": 175,
+          "classification": "restates-code",
+          "evidence": [
+            "WIRE",
+            "RUNFLOW"
+          ],
+          "recommendedDisposition": "Keep a short protocol purpose statement and link schemas."
+        },
+        {
+          "startLine": 177,
+          "endLine": 280,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "WIRE",
+            "TIMERS"
+          ],
+          "recommendedDisposition": "Replace hand-maintained TypeScript union with generated schema documentation; it omits current principal/security fields and uses obsolete probe frames."
+        },
+        {
+          "startLine": 286,
+          "endLine": 286,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "RESOLVER"
+          ],
+          "recommendedDisposition": "Keep no-shell and safe npm-entry requirements in checks/tests; trim platform implementation explanation."
+        },
+        {
+          "startLine": 288,
+          "endLine": 351,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "RESOLVER"
+          ],
+          "recommendedDisposition": "Remove insecure/incomplete resolver example; current parser rejects unsafe, ambiguous or unresolved shims instead of falling through."
+        },
+        {
+          "startLine": 355,
+          "endLine": 355,
+          "classification": "restates-code",
+          "evidence": [
+            "IPC",
+            "PI"
+          ],
+          "recommendedDisposition": "State that stdio MCP bridge attachment applies to Claude/Codex; Pi uses a trusted native read-permission extension."
+        },
+        {
+          "startLine": 358,
+          "endLine": 358,
+          "classification": "restates-code",
+          "evidence": [
+            "IPC",
+            "TIMERS"
+          ],
+          "coverage": "Timer submission does not itself force immediate CLI exit.",
+          "recommendedDisposition": "Describe queued follow-up and normal turn completion; remove unconditional immediate-exit/resource-release promise."
+        },
+        {
+          "startLine": 359,
+          "endLine": 359,
+          "classification": "restates-code",
+          "evidence": [
+            "RUNFLOW",
+            "IPC"
+          ],
+          "recommendedDisposition": "Retain a short same-worktree handoff example and link integration coverage."
+        },
+        {
+          "startLine": 360,
+          "endLine": 360,
+          "classification": "judgment",
+          "evidence": [
+            "CLAUDE",
+            "EXTERNAL"
+          ],
+          "recommendedDisposition": "Keep the configured permission tool name; remove perfect/stable compatibility guarantees."
+        },
+        {
+          "startLine": 362,
+          "endLine": 504,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "IPC"
+          ],
+          "recommendedDisposition": "Replace the sample bridge with a source link; it lacks the actual token binding, validation, limits, timeout and fail-closed handling."
+        },
+        {
+          "startLine": 510,
+          "endLine": 510,
+          "classification": "restates-code",
+          "evidence": [
+            "CLAUDE",
+            "PROCESS_TREE",
+            "APPROVAL"
+          ],
+          "recommendedDisposition": "Describe bounded owned-process shutdown and resume; qualify platform signal behavior and resource claims."
+        },
+        {
+          "startLine": 512,
+          "endLine": 611,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "CLAUDE"
+          ],
+          "recommendedDisposition": "Remove incomplete production-looking adapter copy; current launch permissions, hooks, tools, failure handling and cleanup are materially stricter."
+        },
+        {
+          "startLine": 615,
+          "endLine": 615,
+          "classification": "restates-code",
+          "evidence": [
+            "CODEX"
+          ],
+          "recommendedDisposition": "Keep protocol choice and approval capability; link the actual initialize/initialized handshake and sandbox policy."
+        },
+        {
+          "startLine": 617,
+          "endLine": 730,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "CODEX"
+          ],
+          "recommendedDisposition": "Replace obsolete adapter example; it lacks initialized notification, snapshot-bound approvals, strict thread/turn checks and current cleanup/deadlines."
+        },
+        {
+          "startLine": 734,
+          "endLine": 734,
+          "classification": "restates-code",
+          "evidence": [
+            "PI"
+          ],
+          "recommendedDisposition": "Correct command to current piLaunch; remove --no-ui and fork-specific protocol assumption."
+        },
+        {
+          "startLine": 736,
+          "endLine": 789,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PI"
+          ],
+          "recommendedDisposition": "Remove incorrect ready/agent_end completion example; current handshake, trusted extension, absolute session file and agent_settled are required."
+        },
+        {
+          "startLine": 795,
+          "endLine": 795,
+          "classification": "judgment",
+          "evidence": [
+            "APPROVAL",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Retain hot/cold approval rationale; clarify that denied path/scope actions remain denied even with human approval."
+        },
+        {
+          "startLine": 797,
+          "endLine": 797,
+          "classification": "restates-code",
+          "evidence": [
+            "APPROVAL",
+            "UI",
+            "OUTBOX"
+          ],
+          "recommendedDisposition": "Correct Dashboard WebSocket to polling/durable outbox; phone push depends on configured channels, and CLI waits during the hot window."
+        },
+        {
+          "startLine": 798,
+          "endLine": 798,
+          "classification": "restates-code",
+          "evidence": [
+            "APPROVAL",
+            "QUEUE",
+            "PROCESS_TREE"
+          ],
+          "recommendedDisposition": "Correct persistence timing: save approval before hot wait. Describe released CLI/worker resources without literal zero total memory."
+        },
+        {
+          "startLine": 799,
+          "endLine": 799,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "APPROVAL",
+            "SESSIONS"
+          ],
+          "recommendedDisposition": "Keep invariant in digest/TTL/restart tests and link the canonical implementation."
+        },
+        {
+          "startLine": 803,
+          "endLine": 803,
+          "classification": "judgment",
+          "evidence": [
+            "MEMORY"
+          ],
+          "recommendedDisposition": "Keep cross-engine memory rationale and explicit operator choice about ignoring/tracking notes; do not imply agent-instruction files are edited."
+        },
+        {
+          "startLine": 807,
+          "endLine": 807,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "MEMORY"
+          ],
+          "recommendedDisposition": "Use canonical constants and precise 25 KiB wording; actual implementation injects the index and does not rewrite CLAUDE.md/AGENTS.md."
+        },
+        {
+          "startLine": 808,
+          "endLine": 808,
+          "classification": "restates-code",
+          "evidence": [
+            "MEMORY"
+          ],
+          "recommendedDisposition": "Keep as a concise note-purpose description; path/size behavior belongs to shared-memory code."
+        },
+        {
+          "startLine": 809,
+          "endLine": 809,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "ALERTS"
+          ],
+          "recommendedDisposition": "Retain bounded 48-hour fingerprint rule; remove guarantee against differently worded alerts with different fingerprints."
+        },
+        {
+          "startLine": 810,
+          "endLine": 810,
+          "classification": "restates-code",
+          "evidence": [
+            "DREAMING",
+            "MEMORY_DRAFT"
+          ],
+          "recommendedDisposition": "Document configurable local-time default and read-only proposal/application flow; do not promise model cleanup quality."
+        },
+        {
+          "startLine": 814,
+          "endLine": 814,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "MCP",
+            "OAUTH"
+          ],
+          "recommendedDisposition": "Generate/check the public catalog and keep a link to auth documentation."
+        },
+        {
+          "startLine": 818,
+          "endLine": 818,
+          "classification": "restates-code",
+          "evidence": [
+            "MCP"
+          ],
+          "recommendedDisposition": "Generate parameters/receipt shape from schemas; include stable dedupe_key and optional event/session identifiers."
+        },
+        {
+          "startLine": 819,
+          "endLine": 819,
+          "classification": "restates-code",
+          "evidence": [
+            "MCP",
+            "SESSIONS"
+          ],
+          "recommendedDisposition": "Clarify queued handoff after current turn, not immediate mid-turn replacement."
+        },
+        {
+          "startLine": 820,
+          "endLine": 820,
+          "classification": "restates-code",
+          "evidence": [
+            "MCP",
+            "APPROVAL"
+          ],
+          "recommendedDisposition": "Distinguish hot in-place decision from cold resume; rejection/expiry does not authorize a command."
+        },
+        {
+          "startLine": 821,
+          "endLine": 821,
+          "classification": "restates-code",
+          "evidence": [
+            "MCP"
+          ],
+          "recommendedDisposition": "Generate current bounded inspection output from implementation instead of maintaining a parallel contract."
+        },
+        {
+          "startLine": 822,
+          "endLine": 822,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "MCP"
+          ],
+          "recommendedDisposition": "Correct all paired machines to only machines/projects visible to current grants; retain filtering tests."
+        },
+        {
+          "startLine": 828,
+          "endLine": 828,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "LIMITS",
+            "CLAUDE",
+            "CODEX",
+            "PI"
+          ],
+          "recommendedDisposition": "Reference canonical cap and engine-specific counting semantics; avoid promising a uniform vendor-session saving/error outcome."
+        },
+        {
+          "startLine": 829,
+          "endLine": 829,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "TIMERS",
+            "LIMITS",
+            "RUNFLOW"
+          ],
+          "recommendedDisposition": "Describe sixth request rejection plus alert and human-reply depth reset; no automatic deferred approval is created for this limit."
+        },
+        {
+          "startLine": 830,
+          "endLine": 830,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "LIMITS",
+            "QUEUE"
+          ],
+          "recommendedDisposition": "Keep hard reservation rule in code/tests; explain pending events resume in the next hour."
+        },
+        {
+          "startLine": 831,
+          "endLine": 831,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "APPROVAL",
+            "SCHEMA"
+          ],
+          "recommendedDisposition": "Use one four-hour ceiling source and existing expiry/restart tests."
+        },
+        {
+          "startLine": 832,
+          "endLine": 832,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "TIMERS"
+          ],
+          "recommendedDisposition": "Replace precheck_cmd shell-string language with structured precheck executable/argv and actual frequency criterion."
+        },
+        {
+          "startLine": 838,
+          "endLine": 838,
+          "classification": "judgment",
+          "evidence": [
+            "RESOLVER",
+            "CLAUDE",
+            "CODEX",
+            "PI",
+            "LIVE_ACCEPTANCE"
+          ],
+          "recommendedDisposition": "Archive completed stage; separate fixture/platform simulation from real OS and account acceptance."
+        },
+        {
+          "startLine": 839,
+          "endLine": 839,
+          "classification": "judgment",
+          "evidence": [
+            "SCHEMA",
+            "QUEUE",
+            "RUNFLOW"
+          ],
+          "recommendedDisposition": "Archive completed migration stage; do not instruct another database replacement."
+        },
+        {
+          "startLine": 840,
+          "endLine": 840,
+          "classification": "judgment",
+          "evidence": [
+            "TIMERS",
+            "APPROVAL",
+            "UI"
+          ],
+          "recommendedDisposition": "Archive completed stage and link current tests."
+        },
+        {
+          "startLine": 841,
+          "endLine": 841,
+          "classification": "judgment",
+          "evidence": [
+            "MCP",
+            "DREAMING",
+            "LIVE_ACCEPTANCE",
+            "EXTERNAL"
+          ],
+          "recommendedDisposition": "Mark internal features implemented and named assistant/phone acceptance outstanding."
+        },
+        {
+          "startLine": 845,
+          "endLine": 845,
+          "classification": "judgment",
+          "evidence": [
+            "HISTORY",
+            "RUNFLOW"
+          ],
+          "recommendedDisposition": "Remove invitation to execute the original reconstruction prompt against the completed implementation."
+        },
+        {
+          "startLine": 847,
+          "endLine": 856,
+          "classification": "judgment",
+          "evidence": [
+            "SCHEMA",
+            "RUNFLOW",
+            "CHECKS",
+            "PI"
+          ],
+          "recommendedDisposition": "Archive as an inert historical task prompt. Branch creation, deleting/rebuilding modules and obsolete adapter instructions must not remain active agent guidance."
+        }
+      ]
+    },
+    {
+      "path": "docs/ALWAYS_ON_V2_EXECUTION.md",
+      "claims": [
+        {
+          "startLine": 3,
+          "endLine": 3,
+          "classification": "judgment",
+          "evidence": [
+            "HISTORY"
+          ],
+          "recommendedDisposition": "Keep dated provenance as history; distinguish construction branch from current main."
+        },
+        {
+          "startLine": 5,
+          "endLine": 5,
+          "classification": "judgment",
+          "evidence": [
+            "CHECKS",
+            "LIVE_ACCEPTANCE"
+          ],
+          "recommendedDisposition": "Keep explicit warning that historical counts do not establish current results; link dated acceptance record."
+        },
+        {
+          "startLine": 9,
+          "endLine": 9,
+          "classification": "judgment",
+          "evidence": [
+            "SCHEMA"
+          ],
+          "coverage": "Original dirty-workspace baseline is historical, not independently reconstructed.",
+          "recommendedDisposition": "Archive baseline statement; preservation rule belongs in AGENTS.md/CONTRIBUTING.md."
+        },
+        {
+          "startLine": 10,
+          "endLine": 10,
+          "classification": "restates-code",
+          "evidence": [
+            "SCHEMA",
+            "PERMISSIONS",
+            "PROCESS_TREE",
+            "TIMERS",
+            "OUTBOX",
+            "UI"
+          ],
+          "recommendedDisposition": "Replace reusable-module inventory with architecture links."
+        },
+        {
+          "startLine": 11,
+          "endLine": 11,
+          "classification": "restates-code",
+          "evidence": [
+            "MODE",
+            "RUNFLOW",
+            "SESSIONS"
+          ],
+          "recommendedDisposition": "Keep concise current architecture overview; qualify legacy mode separately."
+        },
+        {
+          "startLine": 12,
+          "endLine": 12,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "SCHEMA"
+          ],
+          "recommendedDisposition": "Keep additive/history-preserving migration assertions in tests; link rather than duplicate."
+        },
+        {
+          "startLine": 13,
+          "endLine": 13,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "MCP",
+            "CODING_SCENARIO"
+          ],
+          "recommendedDisposition": "Retain checked public/internal distinction; identify internal Hub access rather than implying every low-level tool has a public admin endpoint."
+        },
+        {
+          "startLine": 14,
+          "endLine": 14,
+          "classification": "judgment",
+          "evidence": [
+            "STACK",
+            "CHECKS",
+            "LIVE_ACCEPTANCE"
+          ],
+          "coverage": "Historical no-dependency/no-publication claim is not proved by present manifests.",
+          "recommendedDisposition": "Preserve as session-scoped authorization history; do not turn it into a permanent ban on separately authorized live acceptance or release work."
+        },
+        {
+          "startLine": 20,
+          "endLine": 20,
+          "classification": "judgment",
+          "evidence": [
+            "RESOLVER",
+            "CLAUDE",
+            "CODEX",
+            "PI",
+            "PROCESS_TREE"
+          ],
+          "recommendedDisposition": "Archive ownership assignment; retain links to module coverage."
+        },
+        {
+          "startLine": 21,
+          "endLine": 21,
+          "classification": "judgment",
+          "evidence": [
+            "IPC",
+            "WORKTREE",
+            "MEMORY"
+          ],
+          "recommendedDisposition": "Archive ownership assignment; runtime constraints already have focused tests."
+        },
+        {
+          "startLine": 22,
+          "endLine": 22,
+          "classification": "judgment",
+          "evidence": [
+            "SCHEMA",
+            "LIMITS",
+            "APPROVAL"
+          ],
+          "recommendedDisposition": "Archive ownership assignment and link current invariants."
+        },
+        {
+          "startLine": 23,
+          "endLine": 23,
+          "classification": "judgment",
+          "evidence": [
+            "MCP",
+            "OAUTH"
+          ],
+          "recommendedDisposition": "Archive assignment; catalog and authorization are testable contracts."
+        },
+        {
+          "startLine": 24,
+          "endLine": 24,
+          "classification": "judgment",
+          "evidence": [
+            "UI"
+          ],
+          "recommendedDisposition": "Archive assignment; link UI tests."
+        },
+        {
+          "startLine": 25,
+          "endLine": 25,
+          "classification": "judgment",
+          "evidence": [
+            "CODING_SCENARIO",
+            "MCP_PROTOCOL",
+            "PERMISSIONS",
+            "JOB_CORRELATION"
+          ],
+          "recommendedDisposition": "Archive assignment; retain regression-test provenance only."
+        },
+        {
+          "startLine": 26,
+          "endLine": 26,
+          "classification": "judgment",
+          "evidence": [
+            "RUNFLOW",
+            "APPROVAL",
+            "CHECKS"
+          ],
+          "recommendedDisposition": "Archive historical parent ownership; do not impose obsolete exclusive file allocation."
+        },
+        {
+          "startLine": 30,
+          "endLine": 30,
+          "classification": "judgment",
+          "evidence": [
+            "WIRE"
+          ],
+          "recommendedDisposition": "Archive original parallel-start instruction."
+        },
+        {
+          "startLine": 31,
+          "endLine": 31,
+          "classification": "judgment",
+          "evidence": [
+            "RUNFLOW"
+          ],
+          "recommendedDisposition": "Archive historical agent allocation rather than retain as current ownership policy."
+        },
+        {
+          "startLine": 32,
+          "endLine": 32,
+          "classification": "judgment",
+          "evidence": [
+            "APPROVAL",
+            "TIMERS",
+            "MEMORY"
+          ],
+          "recommendedDisposition": "Archive completed implementation sequence."
+        },
+        {
+          "startLine": 33,
+          "endLine": 33,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "CHECKS"
+          ],
+          "recommendedDisposition": "Use package/CI required checks as the enforceable source; retain task-appropriate focused testing guidance in CONTRIBUTING.md."
+        },
+        {
+          "startLine": 34,
+          "endLine": 34,
+          "classification": "judgment",
+          "evidence": [
+            "LIVE_ACCEPTANCE"
+          ],
+          "recommendedDisposition": "Keep concise evidence-reporting rule: mocks/handshakes do not establish real account/phone acceptance."
+        },
+        {
+          "startLine": 38,
+          "endLine": 38,
+          "classification": "judgment",
+          "evidence": [
+            "HISTORY"
+          ],
+          "coverage": "Historical branch-creation execution not independently verified.",
+          "recommendedDisposition": "Keep only as dated historical checklist."
+        },
+        {
+          "startLine": 39,
+          "endLine": 39,
+          "classification": "judgment",
+          "evidence": [
+            "CHECKS"
+          ],
+          "coverage": "Module/tests exist; agent execution history and past pass state unverified.",
+          "recommendedDisposition": "Keep dated completion record without treating it as current verification."
+        },
+        {
+          "startLine": 40,
+          "endLine": 40,
+          "classification": "restates-code",
+          "evidence": [
+            "RUNFLOW",
+            "APPROVAL",
+            "SESSIONS"
+          ],
+          "recommendedDisposition": "Link current integration coverage."
+        },
+        {
+          "startLine": 41,
+          "endLine": 41,
+          "classification": "judgment",
+          "evidence": [
+            "CHECKS"
+          ],
+          "coverage": "456-pass execution claim not independently verified.",
+          "recommendedDisposition": "Keep clearly dated; never use as current test result."
+        },
+        {
+          "startLine": 42,
+          "endLine": 42,
+          "classification": "judgment",
+          "evidence": [
+            "CHECKS",
+            "HISTORY"
+          ],
+          "coverage": "Packaging smoke script exists; historical 2.0.0 success is not reproduced.",
+          "recommendedDisposition": "Attach immutable run/artifact evidence or label as historical reported result."
+        },
+        {
+          "startLine": 43,
+          "endLine": 43,
+          "classification": "judgment",
+          "evidence": [
+            "CHECKS",
+            "NOTICES"
+          ],
+          "coverage": "No historical notices/release/diff execution independently verified.",
+          "recommendedDisposition": "Keep dated reported result only."
+        },
+        {
+          "startLine": 45,
+          "endLine": 45,
+          "classification": "judgment",
+          "evidence": [
+            "HISTORY",
+            "CHECKS"
+          ],
+          "recommendedDisposition": "Separate local artifact history from release publication. Correct the v2.0.0 publication assertion against the changelog's blocked-publication record."
+        },
+        {
+          "startLine": 49,
+          "endLine": 49,
+          "classification": "restates-code",
+          "evidence": [
+            "MODE"
+          ],
+          "recommendedDisposition": "Keep one concise mode explanation and distinguish disabled-by-default runtime from local_cli mode default."
+        },
+        {
+          "startLine": 50,
+          "endLine": 50,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "MCP",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Generate/check tool surface and preserve independent Runner authorization."
+        },
+        {
+          "startLine": 51,
+          "endLine": 51,
+          "classification": "restates-code",
+          "evidence": [
+            "SCHEMA",
+            "SESSIONS",
+            "MEMORY"
+          ],
+          "recommendedDisposition": "Keep high-level ownership/recovery explanation; link pointer and handoff tests."
+        },
+        {
+          "startLine": 52,
+          "endLine": 52,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "APPROVAL"
+          ],
+          "recommendedDisposition": "Use canonical constants and approval tests; remove duplicate numeric specification."
+        },
+        {
+          "startLine": 53,
+          "endLine": 53,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "CODEX",
+            "SECURITY_BOUNDARY",
+            "WORKTREE"
+          ],
+          "recommendedDisposition": "Retain snapshot/path/hook rules in implementation checks and regression tests."
+        },
+        {
+          "startLine": 54,
+          "endLine": 54,
+          "classification": "restates-code",
+          "evidence": [
+            "OUTBOX",
+            "LIVE_ACCEPTANCE"
+          ],
+          "recommendedDisposition": "Keep per-channel ACK semantics and explicit distinction from real phone acceptance."
+        },
+        {
+          "startLine": 55,
+          "endLine": 55,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PI",
+            "IPC"
+          ],
+          "recommendedDisposition": "Retain read-only/tool restrictions; explicitly mention the one trusted native read-permission extension exception."
+        },
+        {
+          "startLine": 56,
+          "endLine": 56,
+          "classification": "restates-code",
+          "evidence": [
+            "MEMORY_DRAFT",
+            "DREAMING"
+          ],
+          "recommendedDisposition": "Keep user-visible synchronization boundary; link implementation for detailed flow."
+        },
+        {
+          "startLine": 57,
+          "endLine": 57,
+          "classification": "judgment",
+          "evidence": [
+            "RUNFLOW",
+            "IPC",
+            "WORKTREE",
+            "LIVE_ACCEPTANCE"
+          ],
+          "recommendedDisposition": "Keep acceptance boundary; CI definitions and simulated platforms do not prove target-machine acceptance."
+        },
+        {
+          "startLine": 58,
+          "endLine": 58,
+          "classification": "judgment",
+          "evidence": [
+            "HISTORY"
+          ],
+          "recommendedDisposition": "Keep temporal milestones separate; local tag/main ancestry is verified, npm publication/deployment is not and the 2.0.0 publication wording conflicts with CHANGELOG.md."
+        }
+      ]
+    },
+    {
+      "path": "docs/V2_IMPLEMENTATION.md",
+      "claims": [
+        {
+          "startLine": 3,
+          "endLine": 3,
+          "classification": "judgment",
+          "evidence": [
+            "MODE",
+            "LEGACY"
+          ],
+          "recommendedDisposition": "Keep prominent historical/legacy label and current architecture links."
+        },
+        {
+          "startLine": 5,
+          "endLine": 5,
+          "classification": "restates-code",
+          "evidence": [
+            "LEGACY",
+            "MODE",
+            "MCP"
+          ],
+          "coverage": "homeagent_v2_0_mcp.html is absent from the repository.",
+          "recommendedDisposition": "Scope Server-owned execution and manual MCP to the historical implementation; do not apply to current public MCP/default mode."
+        },
+        {
+          "startLine": 9,
+          "endLine": 9,
+          "classification": "judgment",
+          "evidence": [
+            "SCHEMA",
+            "TIMERS",
+            "OUTBOX"
+          ],
+          "recommendedDisposition": "Archive completed file-ownership assignment."
+        },
+        {
+          "startLine": 10,
+          "endLine": 10,
+          "classification": "judgment",
+          "evidence": [
+            "LEGACY",
+            "CREDENTIAL_PROXY"
+          ],
+          "recommendedDisposition": "Archive completed legacy ownership assignment."
+        },
+        {
+          "startLine": 11,
+          "endLine": 11,
+          "classification": "judgment",
+          "evidence": [
+            "LEGACY",
+            "MEMORY"
+          ],
+          "recommendedDisposition": "Archive completed ownership assignment."
+        },
+        {
+          "startLine": 12,
+          "endLine": 12,
+          "classification": "judgment",
+          "evidence": [
+            "TIMERS",
+            "LEGACY"
+          ],
+          "recommendedDisposition": "Archive restricted inference bridge task; distinguish current native harnesses."
+        },
+        {
+          "startLine": 13,
+          "endLine": 13,
+          "classification": "judgment",
+          "evidence": [
+            "UI",
+            "MCP"
+          ],
+          "recommendedDisposition": "Archive completed console/role-removal task."
+        },
+        {
+          "startLine": 14,
+          "endLine": 14,
+          "classification": "judgment",
+          "evidence": [
+            "RUNFLOW",
+            "CHECKS"
+          ],
+          "recommendedDisposition": "Archive historical parent integration assignment."
+        },
+        {
+          "startLine": 16,
+          "endLine": 16,
+          "classification": "judgment",
+          "evidence": [
+            "LEGACY",
+            "HISTORY"
+          ],
+          "recommendedDisposition": "Archive historical workspace ownership and session authorization; retain no permanent exclusive ownership."
+        },
+        {
+          "startLine": 20,
+          "endLine": 20,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "SCHEMA",
+            "QUEUE"
+          ],
+          "recommendedDisposition": "Preserve durability, serialization and uncertain-mutation recovery in tests; link them from a single concise invariant."
+        },
+        {
+          "startLine": 21,
+          "endLine": 21,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "QUEUE",
+            "SESSIONS",
+            "TIMERS",
+            "HOOKS"
+          ],
+          "recommendedDisposition": "Keep source-dependent session-routing rules in schema/runtime tests."
+        },
+        {
+          "startLine": 22,
+          "endLine": 22,
+          "classification": "restates-code",
+          "evidence": [
+            "LEGACY",
+            "IPC",
+            "PI"
+          ],
+          "recommendedDisposition": "Label four orchestration tools as legacy-only; current local bridge/tool catalogs differ."
+        },
+        {
+          "startLine": 23,
+          "endLine": 23,
+          "classification": "restates-code",
+          "evidence": [
+            "TIMERS"
+          ],
+          "recommendedDisposition": "Link scheduler/probe implementation; avoid duplicated protocol details."
+        },
+        {
+          "startLine": 24,
+          "endLine": 24,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "MEMORY",
+            "COMPACTION",
+            "DREAMING"
+          ],
+          "recommendedDisposition": "Use canonical memory constants; scope Server archive-before-compaction to legacy and distinguish current nightly proposal flow."
+        },
+        {
+          "startLine": 25,
+          "endLine": 25,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "APPROVAL",
+            "LEGACY",
+            "SCHEMA"
+          ],
+          "recommendedDisposition": "Correct maximum TTL from twelve to four hours. Exact message-stack freeze describes legacy; local runtime persists native pointers and digest-bound calls."
+        },
+        {
+          "startLine": 26,
+          "endLine": 26,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "OUTBOX",
+            "ALERTS"
+          ],
+          "recommendedDisposition": "Keep ACK/retry/dedupe enforcement; distinguish explicit legacy notifications from automatic current user-run outcomes."
+        },
+        {
+          "startLine": 27,
+          "endLine": 27,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "LEGACY",
+            "LIMITS"
+          ],
+          "recommendedDisposition": "Scope 16 turns and 250,000-token accounting to legacy; current local cap is 20 turns and 12 starts/hour."
+        },
+        {
+          "startLine": 28,
+          "endLine": 28,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "CREDENTIAL_PROXY"
+          ],
+          "recommendedDisposition": "Retain proxy-specific tests; qualify as an embedding API, not a blanket guarantee about native CLI contexts."
+        },
+        {
+          "startLine": 29,
+          "endLine": 29,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "MCP",
+            "SCHEMA",
+            "UI"
+          ],
+          "recommendedDisposition": "Retain public-tool absence and history-preserving migration assertions; remove completed implementation imperative."
+        },
+        {
+          "startLine": 33,
+          "endLine": 33,
+          "classification": "restates-code",
+          "evidence": [
+            "SCHEMA",
+            "SECURITY_BOUNDARY",
+            "PERMISSIONS"
+          ],
+          "recommendedDisposition": "Link RuntimeStore/API types and preserve security rationale about exact device/project boundaries."
+        },
+        {
+          "startLine": 35,
+          "endLine": 35,
+          "classification": "restates-code",
+          "evidence": [
+            "LEGACY"
+          ],
+          "recommendedDisposition": "Clearly restrict inference-only --tools '' contract to legacy; it contradicts native tool-enabled current adapters if read as global."
+        },
+        {
+          "startLine": 37,
+          "endLine": 37,
+          "classification": "restates-code",
+          "evidence": [
+            "RUNTIME_API",
+            "HOOKS"
+          ],
+          "recommendedDisposition": "Generate/link route inventory; keep browser versus signed-webhook trust boundary."
+        },
+        {
+          "startLine": 39,
+          "endLine": 39,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "RUNTIME_API"
+          ],
+          "recommendedDisposition": "Replace duplicated payload contracts with schema-derived reference; current API adds exact event lookup, engine and isolation fields."
+        },
+        {
+          "startLine": 43,
+          "endLine": 43,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "CHECKS",
+            "APPROVAL",
+            "TIMERS",
+            "MEMORY",
+            "LEGACY",
+            "RUNTIME_API"
+          ],
+          "recommendedDisposition": "Keep required checks in package/CI and contributor guidance; preserve meaningful focused security coverage."
+        },
+        {
+          "startLine": 47,
+          "endLine": 47,
+          "classification": "judgment",
+          "evidence": [
+            "HISTORY",
+            "CHECKS"
+          ],
+          "recommendedDisposition": "Correct publication wording: local v2.0.0 ancestry exists, but current changelog records blocked packaging/publication; artifact scripts are not release proof."
+        },
+        {
+          "startLine": 48,
+          "endLine": 48,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "SCHEMA",
+            "PERMISSIONS",
+            "RUNTIME_API"
+          ],
+          "recommendedDisposition": "Keep root/revision reconfirmation and migration assertions in tests."
+        },
+        {
+          "startLine": 49,
+          "endLine": 49,
+          "classification": "judgment",
+          "evidence": [
+            "RUNFLOW",
+            "OUTBOX"
+          ],
+          "coverage": "Parallel task/review history is not established by current test files.",
+          "recommendedDisposition": "Retain only as dated reported implementation history."
+        },
+        {
+          "startLine": 50,
+          "endLine": 50,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "HOOKS"
+          ],
+          "recommendedDisposition": "Use canonical signer/verifier example generated from the tested contract."
+        },
+        {
+          "startLine": 51,
+          "endLine": 51,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "FAILURE_EVENTS",
+            "QUEUE"
+          ],
+          "recommendedDisposition": "Retain pending-event and durable failure-receipt tests."
+        },
+        {
+          "startLine": 52,
+          "endLine": 52,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "SAFE_TEST",
+            "APPROVAL"
+          ],
+          "recommendedDisposition": "Scope fixed unattended alias exemption to legacy; current native command approval has different rules."
+        },
+        {
+          "startLine": 53,
+          "endLine": 53,
+          "classification": "restates-code",
+          "evidence": [
+            "DREAMING",
+            "COMPACTION",
+            "CREDENTIAL_PROXY"
+          ],
+          "recommendedDisposition": "Separate legacy archive/memory-only maintenance from current read-only proposal maintenance; retain proxy embedding limitation."
+        },
+        {
+          "startLine": 54,
+          "endLine": 54,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "NOTICES"
+          ],
+          "recommendedDisposition": "Keep pin/hash enforcement in notices tooling and replace prose detail with a link."
+        }
+      ]
+    },
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "claims": [
+        {
+          "startLine": 5,
+          "endLine": 5,
+          "classification": "judgment",
+          "evidence": [
+            "MODE",
+            "RUNFLOW",
+            "MCP"
+          ],
+          "recommendedDisposition": "Keep concise architecture intent and current runtime link."
+        },
+        {
+          "startLine": 9,
+          "endLine": 9,
+          "classification": "restates-code",
+          "evidence": [
+            "QUEUE",
+            "SESSIONS",
+            "SCHEMA",
+            "CALENDAR"
+          ],
+          "recommendedDisposition": "Keep high-level flow; link exact session-routing and calendar constraints to code/tests."
+        },
+        {
+          "startLine": 11,
+          "endLine": 22,
+          "classification": "judgment",
+          "evidence": [
+            "MCP",
+            "RUNFLOW",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Update diagram to show queued run.execute and local CLI execution; existing diagram foregrounds internal file/process/Git routing."
+        },
+        {
+          "startLine": 24,
+          "endLine": 24,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "SECURITY_BOUNDARY",
+            "OAUTH"
+          ],
+          "recommendedDisposition": "Retain authentication-domain separation and explicit grant tests; keep single-admin deployment intent."
+        },
+        {
+          "startLine": 26,
+          "endLine": 26,
+          "classification": "judgment",
+          "evidence": [
+            "SECURITY_BOUNDARY",
+            "PROCESS_TREE"
+          ],
+          "recommendedDisposition": "Keep trusted-Server limitation and untrusted-content rule; clarify filesystem policy does not sandbox arbitrary permitted commands."
+        },
+        {
+          "startLine": 32,
+          "endLine": 32,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "STACK"
+          ],
+          "recommendedDisposition": "Generate minimum/pinned versions and compiler flags from manifests/config."
+        },
+        {
+          "startLine": 33,
+          "endLine": 33,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "STACK",
+            "MCP_PROTOCOL"
+          ],
+          "recommendedDisposition": "Generate dependency versions; keep short official-protocol rationale."
+        },
+        {
+          "startLine": 34,
+          "endLine": 34,
+          "classification": "restates-code",
+          "evidence": [
+            "STACK",
+            "OAUTH"
+          ],
+          "recommendedDisposition": "Keep Express compatibility rationale, omit duplicated version facts."
+        },
+        {
+          "startLine": 35,
+          "endLine": 35,
+          "classification": "restates-code",
+          "evidence": [
+            "CONNECTION",
+            "DEPLOYMENT"
+          ],
+          "recommendedDisposition": "Keep outbound-channel rationale and link precise limits/configuration."
+        },
+        {
+          "startLine": 36,
+          "endLine": 36,
+          "classification": "judgment",
+          "evidence": [
+            "SCHEMA",
+            "AUDIT"
+          ],
+          "recommendedDisposition": "Keep single-node SQLite rationale and multi-replica limitation."
+        },
+        {
+          "startLine": 37,
+          "endLine": 37,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "UI",
+            "STACK",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Statically check self-hosted assets/CSP; qualify refresh as visible-page polling rather than unconditional five-second updates."
+        },
+        {
+          "startLine": 38,
+          "endLine": 38,
+          "classification": "judgment",
+          "evidence": [
+            "DEPLOYMENT"
+          ],
+          "recommendedDisposition": "Keep deployment choices and optional third-party-link tradeoff."
+        },
+        {
+          "startLine": 40,
+          "endLine": 40,
+          "classification": "restates-code",
+          "evidence": [
+            "MCP_PROTOCOL",
+            "JOB_STORAGE",
+            "RUNFLOW"
+          ],
+          "coverage": "No direct no-MCP-Session-Id assertion identified in protocol test.",
+          "recommendedDisposition": "Keep protocol/session conceptual distinction; generate capability/version facts and add a narrow transport assertion if the no-session-header guarantee is retained."
+        },
+        {
+          "startLine": 42,
+          "endLine": 42,
+          "classification": "judgment",
+          "evidence": [
+            "MCP_PROTOCOL",
+            "STACK"
+          ],
+          "recommendedDisposition": "Keep non-normative primary-source references."
+        },
+        {
+          "startLine": 46,
+          "endLine": 46,
+          "classification": "restates-code",
+          "evidence": [
+            "MCP",
+            "RUNTIME_API",
+            "WIRE"
+          ],
+          "recommendedDisposition": "Link source modules; avoid treating the list as a complete runtime execution sequence."
+        },
+        {
+          "startLine": 47,
+          "endLine": 47,
+          "classification": "restates-code",
+          "evidence": [
+            "CONNECTION",
+            "JOB_CORRELATION",
+            "AUDIT"
+          ],
+          "recommendedDisposition": "Keep short module responsibility/link."
+        },
+        {
+          "startLine": 48,
+          "endLine": 48,
+          "classification": "restates-code",
+          "evidence": [
+            "CONNECTION",
+            "SHUTDOWN"
+          ],
+          "recommendedDisposition": "Keep short module responsibility/link."
+        },
+        {
+          "startLine": 49,
+          "endLine": 49,
+          "classification": "restates-code",
+          "evidence": [
+            "SECURITY_BOUNDARY",
+            "OAUTH",
+            "PAIRING"
+          ],
+          "recommendedDisposition": "Keep short module responsibility/link."
+        },
+        {
+          "startLine": 50,
+          "endLine": 50,
+          "classification": "restates-code",
+          "evidence": [
+            "JOB_STORAGE",
+            "UI",
+            "PERMISSIONS"
+          ],
+          "recommendedDisposition": "Keep short module responsibility/link."
+        },
+        {
+          "startLine": 51,
+          "endLine": 51,
+          "classification": "restates-code",
+          "evidence": [
+            "READS",
+            "COMMANDS",
+            "SEARCH",
+            "GIT_BOUNDARY",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Label as retained internal tool modules and add local harness/runtime modules to current architecture."
+        },
+        {
+          "startLine": 55,
+          "endLine": 55,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "WIRE",
+            "CONNECTION"
+          ],
+          "recommendedDisposition": "Generate protocol/frame constants; qualify TLS for production because loopback HTTP/WS is supported."
+        },
+        {
+          "startLine": 57,
+          "endLine": 64,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "WIRE"
+          ],
+          "recommendedDisposition": "Schema-test examples and replace request-uuid with valid UUIDs; label them internal manual frames and add current run.execute/run.finished references."
+        },
+        {
+          "startLine": 66,
+          "endLine": 66,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "WIRE",
+            "JOB_CORRELATION",
+            "CONNECTION"
+          ],
+          "recommendedDisposition": "Generate concurrency values and retain connection-correlation tests; qualify strictness because some ordinary frame schemas strip unknown fields rather than reject them."
+        },
+        {
+          "startLine": 68,
+          "endLine": 68,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "JOB_CORRELATION"
+          ],
+          "recommendedDisposition": "Link schemas and mirror regression tests; preserve metadata confidentiality and instance fencing."
+        },
+        {
+          "startLine": 70,
+          "endLine": 70,
+          "classification": "restates-code",
+          "evidence": [
+            "CONNECTION",
+            "PERMISSIONS",
+            "SHUTDOWN"
+          ],
+          "recommendedDisposition": "Generate timing constants; retain operational pause/revoke/disconnect consequences."
+        },
+        {
+          "startLine": 74,
+          "endLine": 74,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PERMISSIONS",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Keep one authority/revoke-before-apply invariant and code/test links."
+        },
+        {
+          "startLine": 76,
+          "endLine": 76,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PERMISSIONS",
+            "MCP"
+          ],
+          "recommendedDisposition": "Keep current-grant resolution, revocation/expiry and stale-editor tests; distinguish public delegation from internal dispatch."
+        },
+        {
+          "startLine": 80,
+          "endLine": 80,
+          "classification": "restates-code",
+          "evidence": [
+            "ASSIST",
+            "MCP"
+          ],
+          "recommendedDisposition": "Correct public MCP implication: invitation/consent facilities are retained internal workflows; Assist receives no public v2 tools."
+        },
+        {
+          "startLine": 82,
+          "endLine": 82,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "ASSIST",
+            "MCP"
+          ],
+          "recommendedDisposition": "Retain local scope/deadline/admin-isolation invariants; rename MCP target resolution to internal Hub resolution where appropriate."
+        },
+        {
+          "startLine": 84,
+          "endLine": 84,
+          "classification": "judgment",
+          "evidence": [
+            "ASSIST"
+          ],
+          "recommendedDisposition": "Keep guide link; ensure target guide has the same public/internal boundary."
+        },
+        {
+          "startLine": 88,
+          "endLine": 88,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PAIRING"
+          ],
+          "recommendedDisposition": "Generate constants and keep transaction/claim coverage."
+        },
+        {
+          "startLine": 90,
+          "endLine": 90,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "OAUTH"
+          ],
+          "recommendedDisposition": "Generate token/code durations; preserve PKCE/resource/replay security explanation and tests."
+        },
+        {
+          "startLine": 92,
+          "endLine": 92,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "OAUTH",
+            "PERMISSIONS"
+          ],
+          "recommendedDisposition": "Link schema/key/grant implementation; retain non-rollback and explicit reauthorization guidance as operational judgment."
+        },
+        {
+          "startLine": 96,
+          "endLine": 96,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "AUDIT"
+          ],
+          "recommendedDisposition": "Keep digest-only audit invariant and retention implementation link; avoid extending it to all runtime session content."
+        },
+        {
+          "startLine": 98,
+          "endLine": 98,
+          "classification": "restates-code",
+          "evidence": [
+            "JOB_STORAGE",
+            "LEGACY"
+          ],
+          "recommendedDisposition": "Scope no-output-copy claim to JobMirror metadata. Legacy runtime tool results can persist process output in session.messages."
+        },
+        {
+          "startLine": 100,
+          "endLine": 100,
+          "classification": "restates-code",
+          "evidence": [
+            "JOB_STORAGE"
+          ],
+          "recommendedDisposition": "Correct stale discard-only description: retain bounded prefix plus separate 64 KiB rolling tail; disclose history exceptions for unacknowledged failures."
+        },
+        {
+          "startLine": 102,
+          "endLine": 102,
+          "classification": "judgment",
+          "evidence": [
+            "IDEMPOTENCY",
+            "RUNFLOW"
+          ],
+          "recommendedDisposition": "Keep inspect-before-retry and bounded idempotency limitations; scope 45-second timeout to internal calls, not immediate public delegation receipts."
+        },
+        {
+          "startLine": 104,
+          "endLine": 104,
+          "classification": "judgment",
+          "evidence": [
+            "SHUTDOWN",
+            "PROCESS_TREE",
+            "QUEUE"
+          ],
+          "recommendedDisposition": "Keep process/OS limitations; distinguish non-replayed interrupted jobs from pending durable events that resume processing automatically."
+        }
+      ]
+    },
+    {
+      "path": "docs/ARCHITECTURE.zh-CN.md",
+      "claims": [
+        {
+          "startLine": 5,
+          "endLine": 5,
+          "classification": "judgment",
+          "evidence": [
+            "MODE",
+            "RUNFLOW",
+            "MCP"
+          ],
+          "recommendedDisposition": "Keep concise architecture intent aligned with English."
+        },
+        {
+          "startLine": 9,
+          "endLine": 9,
+          "classification": "restates-code",
+          "evidence": [
+            "QUEUE",
+            "SESSIONS",
+            "SCHEMA",
+            "CALENDAR"
+          ],
+          "recommendedDisposition": "Keep high-level flow; link tested routing and calendar constraints."
+        },
+        {
+          "startLine": 11,
+          "endLine": 22,
+          "classification": "judgment",
+          "evidence": [
+            "MCP",
+            "RUNFLOW",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Update diagram to current event-to-local-CLI execution, matching English."
+        },
+        {
+          "startLine": 24,
+          "endLine": 24,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "SECURITY_BOUNDARY",
+            "OAUTH"
+          ],
+          "recommendedDisposition": "Keep authentication-domain separation in tests and single-admin intent in prose."
+        },
+        {
+          "startLine": 26,
+          "endLine": 26,
+          "classification": "judgment",
+          "evidence": [
+            "SECURITY_BOUNDARY",
+            "PROCESS_TREE"
+          ],
+          "recommendedDisposition": "Keep trusted-Server limitation and untrusted-content rule; distinguish policy from OS sandboxing."
+        },
+        {
+          "startLine": 32,
+          "endLine": 32,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "STACK"
+          ],
+          "recommendedDisposition": "Generate versions and compiler settings from canonical config."
+        },
+        {
+          "startLine": 33,
+          "endLine": 33,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "STACK",
+            "MCP_PROTOCOL"
+          ],
+          "recommendedDisposition": "Generate dependency facts; retain short protocol rationale."
+        },
+        {
+          "startLine": 34,
+          "endLine": 34,
+          "classification": "restates-code",
+          "evidence": [
+            "STACK",
+            "OAUTH"
+          ],
+          "recommendedDisposition": "Keep HTTP compatibility rationale with source link."
+        },
+        {
+          "startLine": 35,
+          "endLine": 35,
+          "classification": "restates-code",
+          "evidence": [
+            "CONNECTION",
+            "DEPLOYMENT"
+          ],
+          "recommendedDisposition": "Keep outbound-channel rationale and link exact settings."
+        },
+        {
+          "startLine": 36,
+          "endLine": 36,
+          "classification": "judgment",
+          "evidence": [
+            "SCHEMA",
+            "AUDIT"
+          ],
+          "recommendedDisposition": "Keep personal single-node design and multi-replica limitation."
+        },
+        {
+          "startLine": 37,
+          "endLine": 37,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "UI",
+            "STACK",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Check self-hosted assets/CSP and qualify visible-page polling."
+        },
+        {
+          "startLine": 38,
+          "endLine": 38,
+          "classification": "judgment",
+          "evidence": [
+            "DEPLOYMENT"
+          ],
+          "recommendedDisposition": "Keep deployment choices and optional third-party-link tradeoff."
+        },
+        {
+          "startLine": 40,
+          "endLine": 40,
+          "classification": "restates-code",
+          "evidence": [
+            "MCP_PROTOCOL",
+            "JOB_STORAGE",
+            "RUNFLOW"
+          ],
+          "coverage": "No dedicated no-MCP-Session-Id assertion identified.",
+          "recommendedDisposition": "Keep session-concept distinction; derive protocol/capability facts and align transport guarantees with tests."
+        },
+        {
+          "startLine": 42,
+          "endLine": 42,
+          "classification": "judgment",
+          "evidence": [
+            "MCP_PROTOCOL",
+            "STACK"
+          ],
+          "recommendedDisposition": "Keep primary-source references."
+        },
+        {
+          "startLine": 46,
+          "endLine": 46,
+          "classification": "restates-code",
+          "evidence": [
+            "MCP",
+            "RUNTIME_API",
+            "WIRE"
+          ],
+          "recommendedDisposition": "Keep module link; do not imply complete execution order."
+        },
+        {
+          "startLine": 47,
+          "endLine": 47,
+          "classification": "restates-code",
+          "evidence": [
+            "CONNECTION",
+            "JOB_CORRELATION",
+            "AUDIT"
+          ],
+          "recommendedDisposition": "Keep concise module responsibility/link."
+        },
+        {
+          "startLine": 48,
+          "endLine": 48,
+          "classification": "restates-code",
+          "evidence": [
+            "CONNECTION",
+            "SHUTDOWN"
+          ],
+          "recommendedDisposition": "Keep concise module responsibility/link."
+        },
+        {
+          "startLine": 49,
+          "endLine": 49,
+          "classification": "restates-code",
+          "evidence": [
+            "SECURITY_BOUNDARY",
+            "OAUTH",
+            "PAIRING"
+          ],
+          "recommendedDisposition": "Keep concise module responsibility/link."
+        },
+        {
+          "startLine": 50,
+          "endLine": 50,
+          "classification": "restates-code",
+          "evidence": [
+            "JOB_STORAGE",
+            "UI",
+            "PERMISSIONS"
+          ],
+          "recommendedDisposition": "Keep concise module responsibility/link."
+        },
+        {
+          "startLine": 51,
+          "endLine": 51,
+          "classification": "restates-code",
+          "evidence": [
+            "READS",
+            "COMMANDS",
+            "SEARCH",
+            "GIT_BOUNDARY",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Label retained internal tool layer and include current harness/runtime modules."
+        },
+        {
+          "startLine": 55,
+          "endLine": 55,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "WIRE",
+            "CONNECTION"
+          ],
+          "recommendedDisposition": "Generate protocol/frame values and qualify production TLS versus loopback WS."
+        },
+        {
+          "startLine": 57,
+          "endLine": 64,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "WIRE"
+          ],
+          "recommendedDisposition": "Replace invalid request-uuid placeholders with valid UUIDs and validate both language examples against actual frame schemas."
+        },
+        {
+          "startLine": 66,
+          "endLine": 66,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "WIRE",
+            "JOB_CORRELATION",
+            "CONNECTION"
+          ],
+          "recommendedDisposition": "Generate concurrency facts; qualify uniform strictness claim because ordinary frame schemas differ."
+        },
+        {
+          "startLine": 68,
+          "endLine": 68,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "JOB_CORRELATION"
+          ],
+          "recommendedDisposition": "Link snapshot schemas and ownership/revision tests."
+        },
+        {
+          "startLine": 70,
+          "endLine": 70,
+          "classification": "restates-code",
+          "evidence": [
+            "CONNECTION",
+            "PERMISSIONS",
+            "SHUTDOWN"
+          ],
+          "recommendedDisposition": "Generate timings; retain pause/revoke/disconnect operational consequences."
+        },
+        {
+          "startLine": 74,
+          "endLine": 74,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PERMISSIONS",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Keep single-authority and revoke-before-apply invariant with tests."
+        },
+        {
+          "startLine": 76,
+          "endLine": 76,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PERMISSIONS",
+            "MCP"
+          ],
+          "recommendedDisposition": "Retain current-grant/expiry/revision guarantees and distinguish internal dispatch."
+        },
+        {
+          "startLine": 80,
+          "endLine": 80,
+          "classification": "restates-code",
+          "evidence": [
+            "ASSIST",
+            "MCP"
+          ],
+          "recommendedDisposition": "Correct public MCP implication: Assist facilities are internal and expose no public v2 delegation tools."
+        },
+        {
+          "startLine": 82,
+          "endLine": 82,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "ASSIST",
+            "MCP"
+          ],
+          "recommendedDisposition": "Keep local fences/admin isolation; describe exact-target derivation as retained internal Hub behavior."
+        },
+        {
+          "startLine": 84,
+          "endLine": 84,
+          "classification": "judgment",
+          "evidence": [
+            "ASSIST"
+          ],
+          "recommendedDisposition": "Keep guide link with synchronized public/internal boundary."
+        },
+        {
+          "startLine": 88,
+          "endLine": 88,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PAIRING"
+          ],
+          "recommendedDisposition": "Generate constants and link one-time transactional pairing coverage."
+        },
+        {
+          "startLine": 90,
+          "endLine": 90,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "OAUTH"
+          ],
+          "recommendedDisposition": "Generate durations; retain resource/PKCE/refresh-replay rules in tests."
+        },
+        {
+          "startLine": 92,
+          "endLine": 92,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "OAUTH",
+            "PERMISSIONS"
+          ],
+          "recommendedDisposition": "Link grants/encryption implementation; retain explicit reauthorization and non-rollback warning."
+        },
+        {
+          "startLine": 96,
+          "endLine": 96,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "AUDIT"
+          ],
+          "recommendedDisposition": "Keep digest-only audit contract; do not generalize to session storage."
+        },
+        {
+          "startLine": 98,
+          "endLine": 98,
+          "classification": "restates-code",
+          "evidence": [
+            "JOB_STORAGE",
+            "LEGACY"
+          ],
+          "recommendedDisposition": "Limit no-output-copy assertion to job metadata; legacy runtime session tool messages can contain output."
+        },
+        {
+          "startLine": 100,
+          "endLine": 100,
+          "classification": "restates-code",
+          "evidence": [
+            "JOB_STORAGE"
+          ],
+          "recommendedDisposition": "Correct output storage to bounded prefix plus 64 KiB tail and note durable unacknowledged-failure history exceptions."
+        },
+        {
+          "startLine": 102,
+          "endLine": 102,
+          "classification": "judgment",
+          "evidence": [
+            "IDEMPOTENCY",
+            "RUNFLOW"
+          ],
+          "recommendedDisposition": "Keep inspect-before-retry; scope 45-second timing to internal calls and preserve bounded dedupe limitations."
+        },
+        {
+          "startLine": 104,
+          "endLine": 104,
+          "classification": "judgment",
+          "evidence": [
+            "SHUTDOWN",
+            "PROCESS_TREE",
+            "QUEUE"
+          ],
+          "recommendedDisposition": "Keep OS/process limitations; separate interrupted non-replayed jobs from automatically drainable pending events."
+        }
+      ]
+    },
+    {
+      "path": "docs/DEVELOPMENT_WORKFLOW.md",
+      "claims": [
+        {
+          "startLine": 3,
+          "endLine": 3,
+          "classification": "judgment",
+          "evidence": [
+            "MCP",
+            "CODING_SCENARIO"
+          ],
+          "recommendedDisposition": "Keep prominent internal-reference scope; provide a concrete supported internal entry point or label as developer API reference."
+        },
+        {
+          "startLine": 7,
+          "endLine": 7,
+          "classification": "judgment",
+          "evidence": [
+            "COMMANDS",
+            "PATCH",
+            "SEARCH",
+            "MCP",
+            "HISTORY"
+          ],
+          "recommendedDisposition": "Keep workflow purpose and public-version guidance; trim historical release chronology from active instructions."
+        },
+        {
+          "startLine": 11,
+          "endLine": 11,
+          "classification": "judgment",
+          "evidence": [
+            "CONTEXT",
+            "MCP"
+          ],
+          "recommendedDisposition": "Keep exact-device/project discovery advice within internal scope; public workflow uses list_runners."
+        },
+        {
+          "startLine": 12,
+          "endLine": 12,
+          "classification": "restates-code",
+          "evidence": [
+            "SEARCH"
+          ],
+          "recommendedDisposition": "Link bounded-search implementation and describe bounded fallback truthfully; keep search-before-edit advice."
+        },
+        {
+          "startLine": 13,
+          "endLine": 13,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "READS"
+          ],
+          "recommendedDisposition": "Generate limits and retain SHA-precondition use; do not duplicate constants."
+        },
+        {
+          "startLine": 14,
+          "endLine": 14,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "EDITS",
+            "PATCH"
+          ],
+          "recommendedDisposition": "Keep schema/hash/dry-run contracts in generated tool reference; retain preview advice as optional workflow guidance."
+        },
+        {
+          "startLine": 15,
+          "endLine": 15,
+          "classification": "judgment",
+          "evidence": [
+            "COMMANDS",
+            "IDEMPOTENCY"
+          ],
+          "recommendedDisposition": "Keep wait-on-same-job and stable retry-key advice; link command schemas."
+        },
+        {
+          "startLine": 16,
+          "endLine": 16,
+          "classification": "judgment",
+          "evidence": [
+            "GIT_COMMIT",
+            "GIT_BRANCH"
+          ],
+          "recommendedDisposition": "Keep review and exact-file selection advice; hash/HEAD/staging rules are enforced by implementation."
+        },
+        {
+          "startLine": 17,
+          "endLine": 17,
+          "classification": "restates-code",
+          "evidence": [
+            "CONTEXT"
+          ],
+          "recommendedDisposition": "Keep handoff purpose and identity boundary; clarify this note facility separately from v2 runtime sessions/timers."
+        },
+        {
+          "startLine": 21,
+          "endLine": 21,
+          "classification": "judgment",
+          "evidence": [
+            "COMMANDS"
+          ],
+          "recommendedDisposition": "Keep configuration ergonomics and real-path substitution advice."
+        },
+        {
+          "startLine": 23,
+          "endLine": 23,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PERMISSIONS",
+            "COMMANDS"
+          ],
+          "recommendedDisposition": "Keep Server-owned project settings distinction; schema-test examples."
+        },
+        {
+          "startLine": 25,
+          "endLine": 53,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "COMMANDS",
+            "PERMISSIONS"
+          ],
+          "coverage": "Schema exists; Markdown example itself has no dedicated validation test.",
+          "recommendedDisposition": "Validate example against permissionProjectSchema or generate it; retain obvious placeholder paths."
+        },
+        {
+          "startLine": 55,
+          "endLine": 55,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "COMMANDS"
+          ],
+          "recommendedDisposition": "Scope no-implicit-shell/argv guarantee to native command launches; explicit start_shell/run_shell intentionally accept shell programs."
+        },
+        {
+          "startLine": 57,
+          "endLine": 71,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "COMMANDS",
+            "IDEMPOTENCY"
+          ],
+          "coverage": "Argument schema exists; Markdown example not directly tested.",
+          "recommendedDisposition": "Schema-test illustrative request and clearly label internal-only availability."
+        },
+        {
+          "startLine": 73,
+          "endLine": 73,
+          "classification": "judgment",
+          "evidence": [
+            "COMMANDS",
+            "CONTEXT",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Keep explicit alias grant, account-privilege and environment confidentiality limitations; generate catalog limits."
+        },
+        {
+          "startLine": 75,
+          "endLine": 75,
+          "classification": "restates-code",
+          "evidence": [
+            "CONTEXT",
+            "COMMANDS"
+          ],
+          "coverage": "Base-PATH/profile distinction verified in source; no dedicated comprehensive edge test identified.",
+          "recommendedDisposition": "Keep the useful availability limitation and link implementation."
+        },
+        {
+          "startLine": 79,
+          "endLine": 91,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "READS"
+          ],
+          "coverage": "Markdown request not independently schema-tested.",
+          "recommendedDisposition": "Schema-test/generate request example."
+        },
+        {
+          "startLine": 93,
+          "endLine": 93,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "READS"
+          ],
+          "recommendedDisposition": "Generate numerical limits; retain explicit continuation semantics and add a focused long-line cursor regression if this corner-case guarantee remains documented."
+        },
+        {
+          "startLine": 95,
+          "endLine": 95,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "EDITS"
+          ],
+          "recommendedDisposition": "Generate bounds/schema requirements; keep editor uniqueness and aggregate-byte tests."
+        },
+        {
+          "startLine": 97,
+          "endLine": 97,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PATCH"
+          ],
+          "recommendedDisposition": "Generate accepted/rejected syntax and option limits from tested parser contracts."
+        },
+        {
+          "startLine": 99,
+          "endLine": 99,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "EDITS"
+          ],
+          "recommendedDisposition": "Keep conflict-preservation/recovery invariant; distinguish receipt state recovery_conflict from mutation error code recovery_required."
+        },
+        {
+          "startLine": 101,
+          "endLine": 101,
+          "classification": "judgment",
+          "evidence": [
+            "EDITS"
+          ],
+          "recommendedDisposition": "Keep snapshot/power-loss limitations and operator-inspection rule; link receipt retention implementation instead of fixing approximate counts in prose."
+        },
+        {
+          "startLine": 105,
+          "endLine": 105,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "COMMANDS"
+          ],
+          "recommendedDisposition": "Generate wait defaults/bounds and retain observe-versus-stop distinction."
+        },
+        {
+          "startLine": 107,
+          "endLine": 107,
+          "classification": "restates-code",
+          "evidence": [
+            "JOB_STORAGE"
+          ],
+          "recommendedDisposition": "Keep concise introduction to the two output views."
+        },
+        {
+          "startLine": 109,
+          "endLine": 109,
+          "classification": "restates-code",
+          "evidence": [
+            "JOB_STORAGE"
+          ],
+          "recommendedDisposition": "Link legacy prefix API rather than duplicate its implementation."
+        },
+        {
+          "startLine": 110,
+          "endLine": 110,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "JOB_STORAGE",
+            "COMMANDS"
+          ],
+          "recommendedDisposition": "Generate tail size/fields and retain rotation/skipped-byte tests."
+        },
+        {
+          "startLine": 112,
+          "endLine": 112,
+          "classification": "judgment",
+          "evidence": [
+            "JOB_STORAGE",
+            "SHUTDOWN"
+          ],
+          "recommendedDisposition": "Keep incomplete-log and restart limitations; use this as canonical wording to correct architecture output claims."
+        },
+        {
+          "startLine": 116,
+          "endLine": 116,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "GIT_COMMIT"
+          ],
+          "recommendedDisposition": "Keep exact-file/staging preservation in Git tests and schema; link mechanics."
+        },
+        {
+          "startLine": 118,
+          "endLine": 118,
+          "classification": "judgment",
+          "evidence": [
+            "GIT_COMMIT"
+          ],
+          "recommendedDisposition": "Keep human review, uncertain ref/index outcome and inspect-before-retry guidance."
+        },
+        {
+          "startLine": 120,
+          "endLine": 120,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "GIT_BRANCH"
+          ],
+          "recommendedDisposition": "Generate branch-result bounds and keep clean-tree switching tests."
+        },
+        {
+          "startLine": 122,
+          "endLine": 122,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "GIT_BOUNDARY",
+            "WORKTREE"
+          ],
+          "recommendedDisposition": "Keep distinction between explicit internal registration and automatic runtime worktrees; link metadata validation."
+        },
+        {
+          "startLine": 124,
+          "endLine": 124,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "GIT_BOUNDARY"
+          ],
+          "recommendedDisposition": "Retain filtered-diff/explicit-file staging tests; keep metadata visibility limitation."
+        },
+        {
+          "startLine": 128,
+          "endLine": 128,
+          "classification": "judgment",
+          "evidence": [
+            "CODING_SCENARIO",
+            "MCP_PROTOCOL"
+          ],
+          "recommendedDisposition": "Correct full-chain official MCP Client claim: current edit/test/commit chain uses internal Hub WSS; Client checks public catalog, and Python invokes local Tools. Preserve no-real-AI-performance caveat."
+        },
+        {
+          "startLine": 130,
+          "endLine": 130,
+          "classification": "judgment",
+          "evidence": [
+            "SHUTDOWN",
+            "COMMANDS",
+            "WORKTREE",
+            "LIVE_ACCEPTANCE",
+            "ARCHCHECK"
+          ],
+          "recommendedDisposition": "Keep scoped feature limitations and real-client acceptance boundary; distinguish runtime worktrees from internal manual-tool registration."
+        }
+      ]
+    },
+    {
+      "path": "docs/DEVELOPMENT_WORKFLOW.zh-CN.md",
+      "claims": [
+        {
+          "startLine": 3,
+          "endLine": 3,
+          "classification": "judgment",
+          "evidence": [
+            "MCP",
+            "CODING_SCENARIO"
+          ],
+          "recommendedDisposition": "Keep internal-reference scope aligned with English; identify concrete internal access."
+        },
+        {
+          "startLine": 7,
+          "endLine": 7,
+          "classification": "judgment",
+          "evidence": [
+            "COMMANDS",
+            "PATCH",
+            "SEARCH",
+            "MCP",
+            "HISTORY"
+          ],
+          "recommendedDisposition": "Keep workflow purpose and public-version guidance; trim historical chronology."
+        },
+        {
+          "startLine": 11,
+          "endLine": 11,
+          "classification": "judgment",
+          "evidence": [
+            "CONTEXT",
+            "MCP"
+          ],
+          "recommendedDisposition": "Keep exact-target discovery advice for internal tools; public users use list_runners."
+        },
+        {
+          "startLine": 12,
+          "endLine": 12,
+          "classification": "restates-code",
+          "evidence": [
+            "SEARCH"
+          ],
+          "recommendedDisposition": "Link bounded search and describe bounded fallback accurately."
+        },
+        {
+          "startLine": 13,
+          "endLine": 13,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "READS"
+          ],
+          "recommendedDisposition": "Generate limits and keep SHA preconditions."
+        },
+        {
+          "startLine": 14,
+          "endLine": 14,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "EDITS",
+            "PATCH"
+          ],
+          "recommendedDisposition": "Generate enforced contracts; retain optional dry-run workflow advice."
+        },
+        {
+          "startLine": 15,
+          "endLine": 15,
+          "classification": "judgment",
+          "evidence": [
+            "COMMANDS",
+            "IDEMPOTENCY"
+          ],
+          "recommendedDisposition": "Keep same-job waiting and stable-key retry guidance."
+        },
+        {
+          "startLine": 16,
+          "endLine": 16,
+          "classification": "judgment",
+          "evidence": [
+            "GIT_COMMIT",
+            "GIT_BRANCH"
+          ],
+          "recommendedDisposition": "Keep review and exact-file selection advice; link enforced fences."
+        },
+        {
+          "startLine": 17,
+          "endLine": 17,
+          "classification": "restates-code",
+          "evidence": [
+            "CONTEXT"
+          ],
+          "recommendedDisposition": "Keep note purpose/identity boundary and distinguish v2 runtime sessions."
+        },
+        {
+          "startLine": 21,
+          "endLine": 21,
+          "classification": "judgment",
+          "evidence": [
+            "COMMANDS"
+          ],
+          "recommendedDisposition": "Keep configuration ergonomics and replace-placeholder-path guidance."
+        },
+        {
+          "startLine": 23,
+          "endLine": 23,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PERMISSIONS",
+            "COMMANDS"
+          ],
+          "recommendedDisposition": "Keep Server-owned configuration distinction and validate examples."
+        },
+        {
+          "startLine": 25,
+          "endLine": 53,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "COMMANDS",
+            "PERMISSIONS"
+          ],
+          "coverage": "No dedicated Markdown example validation.",
+          "recommendedDisposition": "Validate/generate from permissionProjectSchema using the same canonical example as English."
+        },
+        {
+          "startLine": 55,
+          "endLine": 55,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "COMMANDS"
+          ],
+          "recommendedDisposition": "Scope no-shell/argv assertion to native command launches; distinguish explicit stateful shell tools."
+        },
+        {
+          "startLine": 57,
+          "endLine": 71,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "COMMANDS",
+            "IDEMPOTENCY"
+          ],
+          "coverage": "No dedicated Markdown request validation.",
+          "recommendedDisposition": "Schema-test request and retain internal-only label."
+        },
+        {
+          "startLine": 73,
+          "endLine": 73,
+          "classification": "judgment",
+          "evidence": [
+            "COMMANDS",
+            "CONTEXT",
+            "SECURITY_BOUNDARY"
+          ],
+          "recommendedDisposition": "Keep account privilege, alias grant and environment confidentiality limitations; generate limits."
+        },
+        {
+          "startLine": 75,
+          "endLine": 75,
+          "classification": "restates-code",
+          "evidence": [
+            "CONTEXT",
+            "COMMANDS"
+          ],
+          "coverage": "Source confirms base-PATH behavior; no comprehensive dedicated edge test identified.",
+          "recommendedDisposition": "Keep useful availability limitation and link implementation."
+        },
+        {
+          "startLine": 79,
+          "endLine": 91,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "READS"
+          ],
+          "coverage": "Markdown example not directly schema-tested.",
+          "recommendedDisposition": "Generate/schema-test the same request example as English."
+        },
+        {
+          "startLine": 93,
+          "endLine": 93,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "READS"
+          ],
+          "recommendedDisposition": "Generate limits and preserve explicit continuation behavior; add meaningful long-line cursor regression if retaining the guarantee."
+        },
+        {
+          "startLine": 95,
+          "endLine": 95,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "EDITS"
+          ],
+          "recommendedDisposition": "Generate bounds and retain uniqueness/hash/aggregate-byte tests."
+        },
+        {
+          "startLine": 97,
+          "endLine": 97,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "PATCH"
+          ],
+          "recommendedDisposition": "Generate parser syntax/options and link exact/fuzzy regression coverage."
+        },
+        {
+          "startLine": 99,
+          "endLine": 99,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "EDITS"
+          ],
+          "recommendedDisposition": "Keep conflict preservation; clarify recovery_conflict receipt state versus recovery_required mutation error."
+        },
+        {
+          "startLine": 101,
+          "endLine": 101,
+          "classification": "judgment",
+          "evidence": [
+            "EDITS"
+          ],
+          "recommendedDisposition": "Keep no-snapshot/no-power-loss guarantee and operator inspection; link retention implementation."
+        },
+        {
+          "startLine": 105,
+          "endLine": 105,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "COMMANDS"
+          ],
+          "recommendedDisposition": "Generate wait constants and keep observation cancellation distinct from stopping execution."
+        },
+        {
+          "startLine": 107,
+          "endLine": 107,
+          "classification": "restates-code",
+          "evidence": [
+            "JOB_STORAGE"
+          ],
+          "recommendedDisposition": "Keep concise two-view introduction."
+        },
+        {
+          "startLine": 109,
+          "endLine": 109,
+          "classification": "restates-code",
+          "evidence": [
+            "JOB_STORAGE"
+          ],
+          "recommendedDisposition": "Link prefix API contract."
+        },
+        {
+          "startLine": 110,
+          "endLine": 110,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "JOB_STORAGE",
+            "COMMANDS"
+          ],
+          "recommendedDisposition": "Generate tail bound/fields and retain rotation tests."
+        },
+        {
+          "startLine": 112,
+          "endLine": 112,
+          "classification": "judgment",
+          "evidence": [
+            "JOB_STORAGE",
+            "SHUTDOWN"
+          ],
+          "recommendedDisposition": "Keep incomplete-log/restart limitations and synchronize architecture wording."
+        },
+        {
+          "startLine": 116,
+          "endLine": 116,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "GIT_COMMIT"
+          ],
+          "recommendedDisposition": "Link exact-file/staging-preservation schema and tests."
+        },
+        {
+          "startLine": 118,
+          "endLine": 118,
+          "classification": "judgment",
+          "evidence": [
+            "GIT_COMMIT"
+          ],
+          "recommendedDisposition": "Keep human review and uncertain ref/index recovery guidance."
+        },
+        {
+          "startLine": 120,
+          "endLine": 120,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "GIT_BRANCH"
+          ],
+          "recommendedDisposition": "Generate branch bound and keep clean-tree switching tests."
+        },
+        {
+          "startLine": 122,
+          "endLine": 122,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "GIT_BOUNDARY",
+            "WORKTREE"
+          ],
+          "recommendedDisposition": "Keep explicit internal registration versus automatic runtime-worktree distinction."
+        },
+        {
+          "startLine": 124,
+          "endLine": 124,
+          "classification": "mechanically-enforceable",
+          "evidence": [
+            "GIT_BOUNDARY"
+          ],
+          "recommendedDisposition": "Keep filtered-diff/explicit-file staging tests and metadata visibility limitation."
+        },
+        {
+          "startLine": 128,
+          "endLine": 128,
+          "classification": "judgment",
+          "evidence": [
+            "CODING_SCENARIO",
+            "MCP_PROTOCOL"
+          ],
+          "recommendedDisposition": "Correct full-chain official Client wording: edit/test/commit uses internal Hub WSS; Client checks catalog; Python uses local Tools. Keep no-real-AI-performance claim."
+        },
+        {
+          "startLine": 130,
+          "endLine": 130,
+          "classification": "judgment",
+          "evidence": [
+            "SHUTDOWN",
+            "COMMANDS",
+            "WORKTREE",
+            "LIVE_ACCEPTANCE",
+            "ARCHCHECK"
+          ],
+          "recommendedDisposition": "Keep scoped limitations and external acceptance requirement aligned with English."
+        }
+      ]
+    }
+  ],
+  "staleOrContradictoryRules": [
+    {
+      "locations": [
+        "docs/ALWAYS_ON_V2_PLAN.md:847-856",
+        "docs/ALWAYS_ON_V2_EXECUTION.md:20-34",
+        "docs/V2_IMPLEMENTATION.md:9-16"
+      ],
+      "issue": "Completed rebuild prompts and historical exclusive-agent ownership can be mistaken for current instructions.",
+      "evidence": [
+        "HISTORY",
+        "RUNFLOW"
+      ],
+      "disposition": "Archive or explicitly deactivate executable historical instructions."
+    },
+    {
+      "locations": [
+        "docs/ALWAYS_ON_V2_PLAN.md:54-171",
+        "docs/ALWAYS_ON_V2_PLAN.md:177-280",
+        "docs/ALWAYS_ON_V2_PLAN.md:288-789"
+      ],
+      "issue": "Copied SQL/protocol/adapter implementations diverge from production security and protocol handling.",
+      "evidence": [
+        "SCHEMA",
+        "WIRE",
+        "RESOLVER",
+        "IPC",
+        "CLAUDE",
+        "CODEX",
+        "PI"
+      ],
+      "disposition": "Replace active copies with source links or generated documentation."
+    },
+    {
+      "locations": [
+        "docs/ALWAYS_ON_V2_PLAN.md:734-789",
+        "docs/ALWAYS_ON_V2_PLAN.md:355",
+        "docs/ALWAYS_ON_V2_PLAN.md:18"
+      ],
+      "issue": "Pi --no-ui, ready-event completion, writable/general MCP bridge and universal context-file discovery claims conflict with current restricted Pi implementation.",
+      "evidence": [
+        "PI"
+      ],
+      "disposition": "Document actual get_state/get_commands/trusted-read/agent_settled protocol."
+    },
+    {
+      "locations": [
+        "docs/V2_IMPLEMENTATION.md:5",
+        "docs/V2_IMPLEMENTATION.md:22",
+        "docs/V2_IMPLEMENTATION.md:35"
+      ],
+      "issue": "Server-owned inference-only execution and four-tool orchestration describe legacy mode, not current default local CLI execution.",
+      "evidence": [
+        "MODE",
+        "LEGACY",
+        "MCP"
+      ],
+      "disposition": "Scope every such rule to legacy or archive the document."
+    },
+    {
+      "locations": [
+        "docs/V2_IMPLEMENTATION.md:25",
+        "docs/V2_IMPLEMENTATION.md:27"
+      ],
+      "issue": "Twelve-hour approval maximum is obsolete. Sixteen turns/token accounting are legacy-specific; local defaults are twenty turns and twelve starts/hour.",
+      "evidence": [
+        "APPROVAL",
+        "LIMITS"
+      ],
+      "disposition": "Generate current values and distinguish modes."
+    },
+    {
+      "locations": [
+        "docs/ALWAYS_ON_V2_PLAN.md:797-798"
+      ],
+      "issue": "Dashboard WebSocket delivery and approval persistence only after hot timeout do not match implementation.",
+      "evidence": [
+        "APPROVAL",
+        "UI",
+        "OUTBOX"
+      ],
+      "disposition": "State immediate persistence, polling/dashboard storage and optional downstream push."
+    },
+    {
+      "locations": [
+        "docs/ALWAYS_ON_V2_EXECUTION.md:45",
+        "docs/ALWAYS_ON_V2_EXECUTION.md:58",
+        "docs/V2_IMPLEMENTATION.md:47"
+      ],
+      "issue": "v2.0.0 publication wording conflicts with CHANGELOG.md:8, which records Windows verification blocking packaging/publication.",
+      "evidence": [
+        "HISTORY"
+      ],
+      "disposition": "Separate verified local tag ancestry from unverified registry/release history."
+    },
+    {
+      "locations": [
+        "docs/ARCHITECTURE.md:80-82",
+        "docs/ARCHITECTURE.zh-CN.md:80-82"
+      ],
+      "issue": "Assist public-MCP implications conflict with delegationToolVisible excluding Assist and the public endpoint exposing only delegation tools.",
+      "evidence": [
+        "MCP",
+        "ASSIST"
+      ],
+      "disposition": "Describe retained internal facilities and internal Hub routing explicitly."
+    },
+    {
+      "locations": [
+        "docs/ARCHITECTURE.md:57-64",
+        "docs/ARCHITECTURE.zh-CN.md:57-64"
+      ],
+      "issue": "request-uuid placeholders fail actual UUID frame schemas.",
+      "evidence": [
+        "WIRE"
+      ],
+      "disposition": "Use valid illustrative UUIDs and schema-test examples."
+    },
+    {
+      "locations": [
+        "docs/ARCHITECTURE.md:98-100",
+        "docs/ARCHITECTURE.zh-CN.md:98-100"
+      ],
+      "issue": "Discard-only output description omits rolling tail; universal no-output-in-Server assertion is broader than metadata storage and conflicts with legacy persisted tool results.",
+      "evidence": [
+        "JOB_STORAGE",
+        "LEGACY"
+      ],
+      "disposition": "Scope metadata confidentiality and document prefix-plus-tail storage."
+    },
+    {
+      "locations": [
+        "docs/DEVELOPMENT_WORKFLOW.md:128",
+        "docs/DEVELOPMENT_WORKFLOW.zh-CN.md:128"
+      ],
+      "issue": "Current full coding chain is internal Hub WSS, not low-level calls through the official public MCP Client.",
+      "evidence": [
+        "CODING_SCENARIO"
+      ],
+      "disposition": "Correct coverage attribution while preserving the no-real-model caveat."
+    },
+    {
+      "locations": [
+        "docs/ALWAYS_ON_V2_PLAN.md:17-19",
+        "docs/ALWAYS_ON_V2_PLAN.md:360",
+        "docs/ALWAYS_ON_V2_PLAN.md:798"
+      ],
+      "issue": "No-risk, zero-billing, perfect compatibility and literal zero-resource claims exceed repository evidence.",
+      "evidence": [
+        "EXTERNAL",
+        "APPROVAL",
+        "CLAUDE"
+      ],
+      "disposition": "Replace absolutes with bounded implementation facts and dated external references."
+    }
+  ],
+  "rulesWorthStaticEnforcement": [
+    {
+      "rule": "Server/runtime/shared cannot spawn local processes or import Runner execution modules; no PTY dependency.",
+      "evidence": [
+        "ARCHCHECK"
+      ],
+      "status": "Concurrent uncommitted AST checker and focused tests already implement core checks.",
+      "recommendation": "Retain checker in verify; review package aliases/absolute imports and indirection as separate bypass surfaces."
+    },
+    {
+      "rule": "Harness launches use owned process helpers, argv arrays and shell:false; unresolved .cmd/.bat entries are rejected.",
+      "evidence": [
+        "RESOLVER",
+        "PROCESS_TREE",
+        "CLAUDE",
+        "CODEX",
+        "PI"
+      ],
+      "status": "Runtime enforcement and fixture tests exist; architecture checker does not inspect spawn option semantics.",
+      "recommendation": "Add a narrow AST check for harness spawn sites/helper use; keep dynamic process-cleanup tests."
+    },
+    {
+      "rule": "Public MCP definitions, argument schemas and dispatch cases match the five-tool catalog; retired tools cannot reappear.",
+      "evidence": [
+        "MCP"
+      ],
+      "status": "Existing catalog/auth tests; concurrent satisfies typing narrows definition-name drift.",
+      "recommendation": "Preserve typed key derivation and structural catalog comparison; generate public parameter documentation."
+    },
+    {
+      "rule": "SQL asset and embedded runtimeSchema stay equal; migrations preserve legacy records.",
+      "evidence": [
+        "SCHEMA"
+      ],
+      "status": "Existing equality/preservation test already enforces this.",
+      "recommendation": "Keep that test as source of truth; delete divergent Markdown DDL from active guidance."
+    },
+    {
+      "rule": "Memory line/byte ceilings and harness enums use canonical shared definitions.",
+      "evidence": [
+        "MEMORY",
+        "LIMITS",
+        "WIRE",
+        "MCP"
+      ],
+      "status": "Concurrent shared memory constants, wire refinements and harness schema reuse were observed.",
+      "recommendation": "Finish consumer consistency checks; preserve UTF-8/newline/failed-write tests; generate documented values."
+    },
+    {
+      "rule": "Pi always launches read-only with only native read and the absolute Runner-owned verified permission extension.",
+      "evidence": [
+        "PI"
+      ],
+      "status": "Launch/extension tests already exist.",
+      "recommendation": "Keep fail-closed handshake and tool allowlist tests; a static launch-argument assertion can prevent flag drift."
+    },
+    {
+      "rule": "Claude/Codex launches retain explicit permission/sandbox/MCP isolation flags and no ambient hook execution.",
+      "evidence": [
+        "CLAUDE",
+        "CODEX"
+      ],
+      "status": "Launch/protocol tests exist.",
+      "recommendation": "Use typed launch builders and focused static launch-configuration assertions; retain runtime snapshot/cancellation tests."
+    },
+    {
+      "rule": "Markdown JSON examples validate against their actual Zod schemas.",
+      "evidence": [
+        "WIRE",
+        "READS",
+        "COMMANDS",
+        "PERMISSIONS"
+      ],
+      "status": "No dedicated document-example validation found; architecture frame examples contain invalid request IDs.",
+      "recommendation": "Extract tagged examples, validate complete frames/arguments and share examples between language versions."
+    },
+    {
+      "rule": "Documented package versions, runtime bounds and protocol constants match config.",
+      "evidence": [
+        "STACK",
+        "LIMITS",
+        "WIRE",
+        "MCP_PROTOCOL"
+      ],
+      "status": "Release tooling checks package/runtime version consistency, but not every prose constant.",
+      "recommendation": "Generate a small reference table or bounded consistency check instead of proliferating Markdown constants."
+    },
+    {
+      "rule": "Dashboard resources remain self-hosted and do not add external scripts/fonts/CDNs.",
+      "evidence": [
+        "UI",
+        "SECURITY_BOUNDARY"
+      ],
+      "status": "Current CSP restricts resources to self; no dedicated complete asset-origin static check identified.",
+      "recommendation": "Inspect shipped HTML/CSS/JS asset references and preserve CSP tests."
+    },
+    {
+      "rule": "Native tool schemas remain strict, scope-classified and bounded.",
+      "evidence": [
+        "COMMANDS",
+        "READS",
+        "EDITS",
+        "PATCH",
+        "SECURITY_BOUNDARY"
+      ],
+      "status": "Existing schemas/tests implement much of the rule.",
+      "recommendation": "Use typed catalog completeness checks for schema/scope/dispatcher coverage; retain semantic authorization tests rather than pretending AST proves security."
+    },
+    {
+      "rule": "Historical prompts do not masquerade as active repository policy.",
+      "evidence": [
+        "HISTORY",
+        "MODE",
+        "LIVE_ACCEPTANCE"
+      ],
+      "status": "V2_IMPLEMENTATION has an opening historical label, but copied imperative prompts remain executable-looking elsewhere.",
+      "recommendation": "Add explicit archival metadata/markers and a small documentation check; keep current AGENTS.md concise."
+    }
+  ]
+}

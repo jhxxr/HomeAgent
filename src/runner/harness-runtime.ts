@@ -10,6 +10,7 @@ import { approvalDigest } from '../shared/approval-digest.js';
 import { inside, type ProjectConfig, type RunnerConfig } from './config.js';
 import { runHarnessTurn, resolveInstalledHarnesses } from './harnesses/index.js';
 import type { HarnessTurnOptions } from './harnesses/types.js';
+import { harnessModel } from './harnesses/types.js';
 import { createLocalIpc } from './harnesses/local-ipc.js';
 import { prepareWorktree } from './harnesses/worktree-manager.js';
 import { ensureSharedMemory, readSharedMemory, writeSharedMemory, recordRecentAlert, SHARED_MEMORY_FILES } from './harnesses/shared-memory.js';
@@ -17,10 +18,13 @@ import { localGitArgs, localGitEnvironment } from './harnesses/local-git.js';
 import { Policy } from './policy.js';
 
 const exec = promisify(execFile);
-let discovered: Promise<InstalledHarnessInfo[]> | undefined;
+type DiscoverHarnesses = () => Promise<InstalledHarnessInfo[]>;
+// The default discovery is process-cached; injected functions have isolated entries.
+const discovered = new WeakMap<DiscoverHarnesses, Promise<InstalledHarnessInfo[]>>();
 export interface HarnessRuntimeOptions {
   harnesses?: InstalledHarnessInfo[];
-  runTurn?: (options: HarnessTurnOptions) => Promise<{ vendorSessionId: string; finalText: string; deferred: boolean }>;
+  discover?: DiscoverHarnesses;
+  runTurn?: (options: HarnessTurnOptions) => Promise<{ vendorSessionId: string; finalText: string; deferred: boolean; model?: string }>;
 }
 interface Reply { resolve: (value: { ok: boolean; decision?: 'allow' | 'deny' | 'defer'; message?: string }) => void; timer: NodeJS.Timeout; eventId: string }
 const truncate = (text: string, max: number) => { const bytes = Buffer.from(text); return bytes.length <= max ? text : bytes.subarray(0, max).toString('utf8').replace(/\uFFFD$/, ''); };
@@ -36,7 +40,19 @@ export function localBridgeLaunch(): { bridgeScriptPath: string; bridgeArgs: str
 export class HarnessRuntime {
   private replies = new Map<string, Reply>();
   constructor(private config: RunnerConfig, private authorize: (frame: RunExecute) => ProjectConfig, private options: HarnessRuntimeOptions = {}) {}
-  async installed() { return this.options.harnesses ?? await (discovered ??= Promise.resolve(resolveInstalledHarnesses())); }
+  async installed() {
+    if (this.options.harnesses != null) return this.options.harnesses;
+    const discover = this.options.discover ?? resolveInstalledHarnesses;
+    let pending = discovered.get(discover);
+    if (!pending) {
+      pending = Promise.resolve(discover());
+      discovered.set(discover, pending);
+    }
+    try { return await pending; } catch (error) {
+      if (discovered.get(discover) === pending) discovered.delete(discover);
+      throw error;
+    }
+  }
   respond(message: RunBridgeResponse) {
     const pending = this.replies.get(message.requestId);
     if (pending) { clearTimeout(pending.timer); this.replies.delete(message.requestId); pending.resolve({ ok: message.ok, ...(message.decision ? { decision: message.decision } : {}), ...(message.message ? { message: message.message } : {}) }); }
@@ -49,8 +65,8 @@ export class HarnessRuntime {
       send({ type: 'run.bridge_request', requestId, eventId: frame.eventId, sessionId: frame.sessionId, scopeKey: frame.scopeKey, action });
     });
   }
-  async execute(frame: RunExecute, send: (message: RunnerToServerMsg) => void, signal: AbortSignal): Promise<RunFinished> {
-    let vendorId = frame.vendorSessionId, finalText = '', deferred = false;
+  async execute(frame: RunExecute, send: (message: RunnerToServerMsg) => void, signal: AbortSignal, reportModel = false): Promise<RunFinished> {
+    let vendorId = frame.vendorSessionId, finalText = '', deferred = false, currentModel: string | undefined;
     const base = { type: 'run.finished' as const, eventId: frame.eventId, sessionId: frame.sessionId };
     const controller = new AbortController();
     const abort = () => controller.abort(signal.reason);
@@ -162,6 +178,15 @@ export class HarnessRuntime {
           if (action.kind === 'ask_permission') return { ok: true, decision: await permission(action.toolName, action.toolArgs) };
           return this.request(frame, action, send);
         } });
+      const reportDetectedModel = (value: string) => {
+        const model = harnessModel(value);
+        if (!model || model === currentModel) return;
+        currentModel = model;
+        if (reportModel) {
+          this.authorize(frame);
+          send({ type: 'run.progress', eventId: frame.eventId, sessionId: frame.sessionId, summary: '', model });
+        }
+      };
       const init = (id: string) => {
         this.authorize(frame); vendorId = id;
         send({ type: 'run.init_ack', eventId: frame.eventId, sessionId: frame.sessionId, vendorSessionId: id, ...worktree });
@@ -177,9 +202,11 @@ export class HarnessRuntime {
         vendorSessionId: vendorId, prompt: `${truncate(frame.prompt, promptBudget)}\n\n${memory.index}\n\n${bridgeHint}`,
         maxTurns: frame.maxTurns, timeoutMs: frame.timeoutMs, readOnly: frame.readOnly, deniedNames: project.deniedNames, signal: controller.signal, wasDeferredRef,
         onInitSession: init, onProgress: summary => { this.authorize(frame); send({ type: 'run.progress', eventId: frame.eventId, sessionId: frame.sessionId, summary: truncate(summary, 2048) }); },
+        onModel: reportDetectedModel,
         onApprovalGate: permission,
       });
       vendorId = result.vendorSessionId || vendorId; deferred ||= result.deferred || wasDeferredRef.deferred;
+      if (result.model) reportDetectedModel(result.model);
       // A CLI may settle just as cancellation or revocation arrives. Recheck
       // before applying its proposal; a deliberate approval defer may abort.
       if (!deferred) { controller.signal.throwIfAborted(); this.authorize(frame); }

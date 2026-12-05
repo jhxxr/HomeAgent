@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS runtime_session_pointers (
   session_id TEXT PRIMARY KEY REFERENCES runtime_sessions(id) ON DELETE CASCADE,
   harness TEXT CHECK(harness IS NULL OR harness IN ('claude','codex','pi')),
   vendor_session_id TEXT, worktree_path TEXT, branch_name TEXT, last_summary TEXT, last_diff_stat TEXT,
-  turn_count INTEGER CHECK(turn_count IS NULL OR turn_count>=0), runner_id TEXT
+  turn_count INTEGER CHECK(turn_count IS NULL OR turn_count>=0), runner_id TEXT, model TEXT
 );
 CREATE TABLE IF NOT EXISTS runtime_events (
   id TEXT PRIMARY KEY, scope_key TEXT NOT NULL REFERENCES runtime_scopes(scope_key),

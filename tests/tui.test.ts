@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { RunnerTui, colorEnabled, displayWidth, renderLogo, renderRunnerCard, renderRunnerScreen, renderStatus, truecolorEnabled, truncate, tuiEnabled } from '../src/runner/tui.js';
+import { RunnerTui, colorEnabled, displayWidth, renderLogo, renderRunnerCard, renderRunnerScreen, renderStatus, stripAnsi, truecolorEnabled, truncate, tuiEnabled, type TuiDialog, type TuiHitRegion } from '../src/runner/tui.js';
 import { VERSION } from '../src/shared/protocol.js';
 
 const info = {
@@ -185,4 +185,95 @@ test('reconnect countdown decreases as time advances', t => {
   tui.setState('reconnecting', '5s');
   t.mock.timers.tick(2100);
   assert.ok(chunks.at(-1)!.includes('3s 后重试'));
+});
+
+test('engine and scope summaries appear only when supplied in both screen layouts and startup cards', () => {
+  const summary = '引擎  claude · codex · pi  范围 3 个';
+  for (const [columns, rows] of [[60, 20], [80, 24], [122, 30]]) {
+    for (const state of ['connected', 'unpaired'] as const) {
+      const options = { columns, rows, color: false };
+      const plain = renderRunnerScreen(info, state, undefined, [], options);
+      assert.ok(!plain.join('\n').includes('引擎'));
+      assert.deepEqual(renderRunnerScreen({ ...info, harnesses: undefined, workspaces: undefined }, state, undefined, [], options), plain);
+      const lines = renderRunnerScreen({ ...info, harnesses: ['claude', 'codex', 'pi'], workspaces: 3 }, state, undefined, [], options);
+      assert.ok(lines.some(line => line.includes(summary)), `summary should fit ${columns}×${rows}, ${state}`);
+      assert.equal(lines.length, plain.length);
+      assert.deepEqual(lines.slice(-3), plain.slice(-3), 'adding details must preserve the footer');
+      const empty = renderRunnerScreen({ ...info, harnesses: [], workspaces: 0 }, state, undefined, [], options);
+      assert.ok(empty.join('\n').includes('引擎  —  范围 0 个'));
+    }
+  }
+  for (const columns of [30, 60, 120]) {
+    const lines = renderRunnerCard({ ...info, harnesses: ['claude'], workspaces: 2 }, { columns, color: false });
+    assert.ok(lines.join('\n').includes('引擎  claude  范围 2 个'));
+    assert.ok(lines.every(line => displayWidth(line) < columns));
+  }
+  assert.ok(renderRunnerScreen({ ...info, workspaces: 1 }, 'connected', undefined, []).join('\n').includes('引擎  —  范围 1 个'));
+});
+
+test('engine strings and help content cannot inject terminal controls or overflow the viewport', () => {
+  const untrusted = '开发👩‍💻e\u0301\n\x1b[2J\x1b]0;injected\x07';
+  for (const color of [false, true]) {
+    for (const columns of [1, 8, 30, 80, 122]) {
+      const options = { columns, rows: 30, color };
+      const screen = renderRunnerScreen({ ...info, harnesses: [untrusted.repeat(10)], workspaces: 4 }, 'connected', undefined, [], options);
+      const card = renderRunnerCard({ ...info, harnesses: [untrusted] }, options);
+      const help = renderRunnerScreen(info, 'connected', undefined, [], { ...options, dialog: { kind: 'help', title: untrusted, description: [untrusted, '安全内容'] } });
+      for (const lines of [screen, card, help]) {
+        assert.ok(lines.every(line => displayWidth(line) < columns));
+        assert.ok(lines.every(line => !/[\r\n\x07\x1b]/.test(stripAnsi(line))));
+        assert.ok(!lines.join('').includes('injected'));
+      }
+    }
+  }
+});
+
+test('activity paging changes only its fixed panel and clamps to the oldest visible page', () => {
+  const logs = Array.from({ length: 200 }, (_, index) => `活动 ${index}`);
+  const options = { columns: 80, rows: 24, color: false, interactive: true };
+  const tail = renderRunnerScreen(info, 'connected', undefined, logs, options);
+  const scrolled = renderRunnerScreen(info, 'connected', undefined, logs, { ...options, activityScroll: 12 });
+  const panel = tail.findIndex(line => line.includes('最近活动'));
+  assert.ok(panel >= 0);
+  assert.ok(!tail.join('\n').includes('行未显示'));
+  assert.ok(tail.join('\n').includes('· 活动 199'));
+  assert.ok(scrolled[panel]?.includes('↑ 12 行未显示'));
+  assert.ok(scrolled.join('\n').includes('· 活动 187'));
+  assert.deepEqual(scrolled.slice(0, panel), tail.slice(0, panel));
+  assert.deepEqual(scrolled.slice(panel + 5), tail.slice(panel + 5));
+  const oldest = renderRunnerScreen(info, 'connected', undefined, logs, { ...options, activityScroll: 10000 });
+  assert.ok(oldest[panel]?.includes('↑ 196 行未显示'));
+  assert.ok(oldest.join('\n').includes('· 活动 0\n'));
+  assert.ok(oldest.join('\n').includes('· 活动 3'));
+});
+
+test('overview and every dialog preserve footer, complete controls and cell bounds down to one row', () => {
+  const choices = Array.from({ length: 50 }, (_, index) => ({ value: String(index), label: `选项 ${index} 中文👩‍💻` }));
+  const dialogs: (TuiDialog | undefined)[] = [
+    undefined,
+    { kind: 'select', title: '选择设置', description: ['说明'.repeat(40)], choices, selected: 49 },
+    { kind: 'input', title: '编辑设置', description: ['说明'.repeat(40)], value: '中文👩‍💻'.repeat(40), error: '请输入内容' },
+    { kind: 'progress', title: '等待操作', description: Array.from({ length: 50 }, (_, index) => `操作内容 ${index}`), hint: 'o 打开登录页面  ·  Esc 取消' },
+    { kind: 'help', title: '快捷键', description: Array.from({ length: 50 }, (_, index) => `帮助内容 ${index}`) },
+  ];
+  for (const [columns, rows] of [[80, 24], [60, 20], [40, 12], [30, 8], [30, 1], [1, 1]]) {
+    for (const color of [false, true]) {
+      for (const dialog of dialogs) {
+        const hits: TuiHitRegion[] = [];
+        const lines = renderRunnerScreen(info, 'connected', undefined, ['活动内容'], {
+          columns, rows, color, interactive: true, dialog, hitRegions: hits,
+        });
+        assert.equal(lines.length, rows);
+        assert.ok(lines.every(line => displayWidth(line) < columns), `${columns}×${rows}, ${dialog?.kind ?? 'overview'}`);
+        assert.match(stripAnsi(lines.at(-1) ?? '').trim(), /^(?:\[[^\]]+\](?: |$))*$/, 'controls must retain their entire labels');
+        assert.ok(hits.every(hit => hit.x >= 1 && hit.x + hit.width - 1 < columns && hit.y >= 1 && hit.y <= rows));
+        if (rows >= 8) {
+          assert.ok(stripAnsi(lines[rows - 3] ?? '').includes('─'));
+          assert.ok(stripAnsi(lines[rows - 2] ?? '').includes('已连接'));
+          assert.ok(hits.filter(hit => ['choice', 'input', 'dialog-scroll'].includes(hit.action)).every(hit => hit.y < rows - 3));
+          if (dialog?.kind === 'select') assert.ok(lines.join('\n').includes('选项 49'));
+        }
+      }
+    }
+  }
 });

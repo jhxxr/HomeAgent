@@ -293,7 +293,10 @@ export class ServerRuntime {
         if (message.type === 'run.init_ack') {
           current.vendorSessionId = message.vendorSessionId; current.worktreePath = message.worktreePath; current.branchName = message.branchName;
           observedMemory = message.memoryIndex ?? observedMemory;
-        } else if (message.type === 'run.progress') current.lastSummary = message.summary;
+        } else if (message.type === 'run.progress') {
+          if (message.summary) current.lastSummary = message.summary;
+          if (message.model) current.model = message.model;
+        }
         current.updatedAt = Date.now(); this.store.saveSession(current);
       }, signal);
       const index = receipt.memoryIndex ?? observedMemory;

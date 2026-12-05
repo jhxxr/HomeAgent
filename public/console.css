@@ -1,15 +1,17 @@
 /* HomeAgent console: deliberately scoped so login and consent keep their layout. */
 body.console-page {
   min-height: 100dvh;
-  --console-ink: #24324a;
-  --console-muted: #748297;
-  --console-line: #e2e8f1;
-  --console-teal: #258f79;
+  --console-ink: var(--ink);
+  --console-muted: var(--muted);
+  --console-line: var(--line);
+  --console-teal: var(--green);
+  /* Text-safe variant of --console-teal for use on tinted panels. */
+  --console-teal-ink: #14765c;
   --console-purple: #8770c8;
-  --console-blue: #0755ff;
+  --console-blue: var(--blue);
   --console-amber: #d99156;
-  background: #f0f3f8;
-  color: var(--console-ink);
+  background: color-mix(in srgb, var(--soft-line) 62%, var(--panel));
+  color: var(--ink);
 }
 
 body.console-page::before { display: none; }
@@ -41,9 +43,9 @@ body.console-page::before { display: none; }
 .ha-console .console-brand-meta { display: flex; align-items: center; gap: 12px; margin-top: 8px; color: var(--console-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; }
 .ha-console .console-version { padding: 1px 6px; color: #5d6f88; background: #ffffffcc; border: 1px solid #dfe7f1; border-radius: 5px; font-size: 9px; letter-spacing: .02em; white-space: nowrap; }
 .ha-console .device-platform.version-mismatch { color: #b27b24; }
-.ha-console .system-status { gap: 5px; color: var(--console-teal); font-size: 10px; }
+.ha-console .system-status { gap: 5px; color: var(--console-teal-ink); font-size: 10px; }
 .ha-console .system-status::before { width: 5px; height: 5px; background: #28a884; box-shadow: 0 0 0 3px #28a8840c; }
-.ha-console .system-status.error { color: #b45f70; }
+.ha-console .system-status.error { color: #a24f61; }
 .ha-console .system-status.error::before { background: #c57584; box-shadow: 0 0 0 3px #c5758414; }
 .ha-console #consoleClock { color: #7c858f; font-variant-numeric: tabular-nums; }
 .ha-console .console-kpis { display: grid; grid-template-columns: repeat(4, minmax(92px, 1fr)); gap: 0; margin: 0; overflow: hidden; flex: 0 1 620px; background: #fffffff0; border: 1px solid #e4eaf3; border-radius: 13px; box-shadow: 0 3px 6px #18263703; }
@@ -101,7 +103,7 @@ body.console-page::before { display: none; }
 .ha-console .console-node-name { overflow: hidden; color: #3c4651; font-size: 13px; font-weight: 650; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .ha-console .console-node-meta { overflow: hidden; color: #7d8994; font-size: 11px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .ha-console .console-node-count { color: #7f8e9b; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-variant-numeric: tabular-nums; }
-.ha-console .console-node.is-online .console-node-count { color: var(--console-teal); }
+.ha-console .console-node.is-online .console-node-count { color: var(--console-teal-ink); }
 .ha-console .console-node.is-offline { background: #fafbfc; }
 .ha-console .console-empty { display: grid; place-items: center; min-height: 46px; padding: 12px; color: #a1a9b2; text-align: center; font-size: 11px; line-height: 1.7; background: #fafbfc; border: 1px dashed #e4e8ec; border-radius: 9px; }
 .ha-console .console-node-column .console-empty { min-height: 104px; }
@@ -421,4 +423,385 @@ body.console-page::before { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .ha-console *, .ha-console *::before, .ha-console *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
+}
+
+/* Console data UI: a shared rhythm for management views, tables and dialogs. */
+.console-page {
+  --console-space-1: 4px;
+  --console-space-2: 8px;
+  --console-space-3: 12px;
+  --console-space-4: 16px;
+  --console-space-5: 20px;
+  --console-space-6: 24px;
+  --console-radius-sm: 6px;
+  --console-radius-md: 10px;
+  --console-radius-lg: 14px;
+  min-width: 0;
+  color: var(--ink);
+}
+body.console-page { min-width: 320px; overflow-x: hidden; }
+.console-page main { min-width: 0; overflow-x: hidden; }
+.ha-console :where(.console-management, .console-overview, .console-topbar, .console-nav, .console-view-heading) { min-width: 0; }
+.ha-console :where(.console-brand-copy, .console-brand > div, .console-panel-head > div, .section-title > div) { min-width: 0; }
+
+/* Numbers and machine identifiers should scan as columns, not prose. */
+.ha-console :where(.console-kpis strong, .console-kpi-foot, .console-nav-count, .console-column-count,
+  .console-fleet-total, .console-node-count, .console-count, .console-runner-foot,
+  .console-latency strong, .console-trend-metrics strong, #consoleClock, #consoleSync,
+  .console-version, .console-route-label, .console-panel-meta, .device-id, .job-id,
+  #consoleSample, #endpoint, #newToken, #assistCommand, #assistLink) {
+  font-variant-numeric: tabular-nums;
+}
+.ha-console :where(.device-id, .job-id, #endpoint, #newToken, #assistCommand, #assistLink,
+  .project-path-field input, .console-route-label, .console-panel-meta) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  overflow-wrap: anywhere;
+}
+.ha-console #endpoint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ha-console #oauthClients td:nth-child(2) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ha-console :where(.device-id, .job-id, .console-node-meta, .console-runner-projects > span,
+  .console-mini-title, .console-mini-meta, .console-feed-row > span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ha-console :where(.device-id, .job-id, .console-node-meta, .console-runner-projects > span,
+  .console-mini-title, .console-mini-meta, .console-feed-row > span) { white-space: nowrap; }
+
+/* Keep the console's surfaces on one quiet elevation scale. */
+.ha-console :where(.console-network-panel, .console-feed-panel,
+  .console-management .card, .console-management .device) {
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+}
+.ha-console .console-management { padding-bottom: var(--console-space-2); }
+.ha-console .console-management .card {
+  min-width: 0;
+  margin-bottom: var(--console-space-4);
+  padding: var(--console-space-5);
+  border-radius: var(--console-radius-lg);
+}
+.ha-console .console-management .card:last-child { margin-bottom: 0; }
+.ha-console .console-management .section-title {
+  align-items: flex-start;
+  min-width: 0;
+  margin-bottom: var(--console-space-4);
+  padding-bottom: var(--console-space-3);
+  border-bottom: 1px solid var(--soft-line);
+}
+.ha-console .console-management .section-title h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.35;
+}
+.ha-console .console-management .section-title p { margin: 5px 0 0; line-height: 1.5; }
+.ha-console .console-management .section-title .eyebrow { margin-bottom: 5px; }
+.ha-console .console-management .section-title > :last-child { flex-shrink: 0; }
+.ha-console .console-management .info-banner {
+  margin-bottom: var(--console-space-4);
+  padding: var(--console-space-4);
+  border-radius: var(--console-radius-md);
+}
+.ha-console .console-management .device-grid {
+  align-items: stretch;
+  gap: var(--console-space-3);
+}
+.ha-console .console-management .device {
+  min-width: 0;
+  padding: var(--console-space-4);
+  border-radius: var(--console-radius-md);
+}
+.ha-console .console-management .device:hover,
+.ha-console .console-management .device:focus-within {
+  border-color: color-mix(in srgb, var(--blue) 36%, var(--line));
+  box-shadow: var(--shadow);
+}
+.ha-console .console-management .device-top { margin-bottom: var(--console-space-4); }
+.ha-console .console-management .device-projects { gap: var(--console-space-2); margin-bottom: var(--console-space-3); }
+.ha-console .console-management .project-chip {
+  min-width: 0;
+  padding: var(--console-space-2) var(--console-space-3);
+  border-color: var(--soft-line);
+  border-radius: var(--console-radius-sm);
+}
+.ha-console .console-management .project-chip-main { min-width: 0; }
+.ha-console .console-management .device-meta { min-height: 1.65em; margin-bottom: var(--console-space-3); }
+.ha-console .console-management .device-actions {
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--console-space-2);
+  padding-top: var(--console-space-3);
+}
+.ha-console .console-management .actions { justify-content: flex-end; }
+.ha-console .console-management .actions .danger:not(:first-child) { margin-left: auto; }
+.ha-console .console-management .device-actions .danger { margin-left: auto; }
+
+/* Scroll containers own overflow so a wide table never widens a 360px page. */
+.ha-console .console-management .table-card .scroll {
+  width: auto;
+  max-width: none;
+  max-height: min(62vh, 660px);
+  margin-inline: calc(var(--console-space-5) * -1);
+  overflow: auto;
+  border-block: 1px solid var(--soft-line);
+  overscroll-behavior: contain;
+}
+.ha-console .console-management table {
+  min-width: 710px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.ha-console .console-management thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 10px var(--console-space-4);
+  color: var(--subtle);
+  background: var(--panel);
+  border-top: 0;
+  box-shadow: 0 1px 0 var(--line);
+  font-size: 10px;
+  letter-spacing: .02em;
+}
+.ha-console .console-management tbody td {
+  max-width: 280px;
+  padding: 11px var(--console-space-4);
+  color: var(--muted);
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ha-console .console-management tbody tr:nth-child(even) { background: color-mix(in srgb, var(--blue-soft) 24%, var(--panel)); }
+.ha-console .console-management tbody tr:hover,
+.ha-console .console-management tbody tr:focus-within { background: var(--blue-soft); }
+.ha-console .console-management tbody tr:last-child td { border-bottom: 0; }
+.ha-console .console-management tbody td:has(.empty-state) {
+  max-width: none;
+  padding: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.ha-console .console-management tbody td > :where(strong, span, small, code, a) {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ha-console .console-management tbody td > .cell-subtitle,
+.ha-console .console-management tbody td > small { display: block; }
+.ha-console .console-management tbody td > button { max-width: 100%; }
+.ha-console .console-management .empty-state {
+  min-height: 108px;
+  padding: var(--console-space-6) var(--console-space-4);
+}
+.ha-console .console-management .table-footnote { margin: var(--console-space-3) 0 0; }
+
+/* Explicit numeric columns keep counts and times aligned. */
+.ha-console table:has(#jobs) :is(th:nth-child(1), th:nth-child(4), th:nth-child(5)),
+.ha-console #jobs :is(td:nth-child(1), td:nth-child(4), td:nth-child(5)),
+.ha-console table:has(#authorizations) :is(th:nth-child(4), th:nth-child(5)),
+.ha-console #authorizations :is(td:nth-child(4), td:nth-child(5)),
+.ha-console table:has(#audit) :is(th:nth-child(1), th:nth-child(6)),
+.ha-console #audit :is(td:nth-child(1), td:nth-child(6)),
+.ha-console table:has(#tokens) :is(th:nth-child(4), th:nth-child(5)),
+.ha-console #tokens :is(td:nth-child(4), td:nth-child(5)),
+.ha-console table:has(#sessions) :is(th:nth-child(2), th:nth-child(3)),
+.ha-console #sessions :is(td:nth-child(2), td:nth-child(3)),
+.ha-console table:has(#versions) :is(th:nth-child(2)),
+.ha-console #versions :is(td:nth-child(2)) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Forms use the same compact control height and reserve room for status text. */
+.ha-console .console-management form { gap: var(--console-space-3); }
+.ha-console .console-management label {
+  gap: var(--console-space-1);
+  color: var(--ink);
+  line-height: 1.4;
+}
+.ha-console .console-management :where(input:not([type="checkbox"]):not([type="hidden"]), select, textarea) {
+  min-height: 38px;
+  padding: 8px 10px;
+  border-color: var(--line);
+  border-radius: var(--console-radius-sm);
+}
+.ha-console .console-management textarea { min-height: 86px; }
+.ha-console .console-management .field-hint {
+  display: block;
+  margin-top: var(--console-space-1);
+  color: var(--muted);
+  line-height: 1.5;
+}
+.ha-console .console-management .permission-switch,
+.ha-console .console-management .project-target label { flex-direction: row; align-items: center; gap: var(--console-space-2); }
+.ha-console .console-management .permission-switch .field-hint { flex-basis: 100%; margin-left: 23px; }
+.ha-console .console-management .form-grid { gap: var(--console-space-3); }
+.ha-console .console-management .form-submit {
+  align-items: center;
+  gap: var(--console-space-3);
+  margin-top: var(--console-space-1);
+  padding-top: var(--console-space-3);
+}
+.ha-console .console-management .form-submit > span { max-width: 46ch; line-height: 1.5; }
+.ha-console :where(#pairResult, #tokenStatus, #assistLinkPanel > p[role="status"]) { min-height: 1.65em; margin-bottom: 0; }
+.ha-console .console-management :where(.error, [role="alert"]).error,
+.console-page .editor-dialog :where(.error, [role="alert"]).error {
+  padding: var(--console-space-2) var(--console-space-3);
+  border-left: 3px solid var(--red);
+  border-radius: 0 var(--console-radius-sm) var(--console-radius-sm) 0;
+  background: var(--red-soft);
+}
+.ha-console .console-management :is(input:not([type="checkbox"]), select, textarea):invalid,
+.ha-console .console-management :is(input:not([type="checkbox"]), select, textarea)[aria-invalid="true"],
+.console-page .editor-dialog :is(input:not([type="checkbox"]), select, textarea):invalid,
+.console-page .editor-dialog :is(input:not([type="checkbox"]), select, textarea)[aria-invalid="true"],
+.console-page .confirm-dialog :is(input:not([type="checkbox"]), select, textarea):invalid,
+.console-page .confirm-dialog :is(input:not([type="checkbox"]), select, textarea)[aria-invalid="true"] {
+  border-color: var(--red);
+  border-style: dashed;
+  box-shadow: 0 0 0 3px var(--red-soft);
+}
+.ha-console button[aria-busy="true"],
+.console-page button[aria-busy="true"] {
+  position: relative;
+  cursor: progress;
+  pointer-events: none;
+}
+.console-page button[aria-busy="true"]::after {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  content: "处理中…";
+  color: var(--blue);
+  background: var(--panel);
+  border-radius: inherit;
+}
+.console-page button:not(.secondary)[aria-busy="true"]::after { color: var(--panel); background: var(--blue); }
+.ha-console .output-card[aria-busy="true"] { position: relative; cursor: progress; }
+.ha-console .output-card[aria-busy="true"]::after {
+  position: absolute;
+  top: var(--console-space-5);
+  right: var(--console-space-5);
+  padding: var(--console-space-1) var(--console-space-2);
+  content: "正在读取输出…";
+  color: var(--blue);
+  background: var(--blue-soft);
+  border-radius: var(--console-radius-sm);
+  font-size: 10px;
+}
+
+/* Permission editors and confirmations stay focused, with actions aligned to the edge. */
+.console-page :is(.editor-dialog, .confirm-dialog) {
+  color: var(--ink);
+  background: var(--panel);
+  border-color: var(--line);
+  border-radius: var(--console-radius-lg);
+  box-shadow: var(--shadow);
+}
+.console-page .editor-header,
+.console-page .editor-footer { background: var(--panel); border-color: var(--line); }
+.console-page .editor-header { padding: var(--console-space-4) var(--console-space-6); }
+.console-page .editor-content { padding: var(--console-space-5) var(--console-space-6); background: color-mix(in srgb, var(--soft-line) 34%, var(--panel)); }
+.console-page .editor-footer { padding: var(--console-space-3) var(--console-space-6) var(--console-space-4); }
+.console-page .editor-footer .actions,
+.console-page .confirm-dialog .actions { justify-content: flex-end; align-items: center; }
+.console-page .editor-footer .actions .danger,
+.console-page .confirm-dialog .actions .danger { margin-left: var(--console-space-2); }
+.console-page .editor-dialog[aria-busy="true"] .editor-content { opacity: .65; cursor: progress; }
+.console-page .permission-project {
+  gap: var(--console-space-3);
+  padding: var(--console-space-4);
+  margin-bottom: var(--console-space-3);
+  background: var(--panel);
+  border-color: var(--line);
+  border-radius: var(--console-radius-md);
+  box-shadow: var(--shadow);
+}
+.console-page .permission-project .section-title { margin-bottom: var(--console-space-1); padding-bottom: var(--console-space-2); }
+.console-page :where(.permission-project, .project-target, fieldset) { min-width: 0; }
+.console-page .project-target {
+  gap: var(--console-space-2);
+  padding: var(--console-space-3);
+  background: color-mix(in srgb, var(--soft-line) 42%, var(--panel));
+  border-color: var(--line);
+  border-radius: var(--console-radius-sm);
+}
+.console-page .project-target-heading { display: flex; align-items: center; gap: var(--console-space-2); min-width: 0; }
+.console-page .project-target-heading .project-selection-count { margin-left: auto; white-space: nowrap; }
+.console-page .permission-tools { gap: var(--console-space-2); max-height: 280px; }
+.console-page .confirm-dialog { padding: var(--console-space-6); }
+.console-page .confirm-dialog form { gap: var(--console-space-3); }
+.console-page .confirm-dialog .confirm-symbol { margin-bottom: var(--console-space-1); }
+
+/* Overview rows need the same affordances as management tables. */
+.ha-console .console-node:focus-visible,
+.ha-console .console-mini-row:focus-visible,
+.ha-console .console-feed-row:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+.ha-console .console-feed-row { min-width: 0; }
+.ha-console .console-feed-row:hover { background: color-mix(in srgb, var(--blue-soft) 58%, var(--panel)); }
+.ha-console .console-status-card { box-shadow: none; border-color: var(--line); }
+.ha-console .console-empty { border-color: var(--line); background: color-mix(in srgb, var(--soft-line) 45%, var(--panel)); }
+.ha-console [aria-busy="true"] { cursor: progress; }
+
+@media (min-width: 1600px) {
+  .ha-console .console-management .card { padding: var(--console-space-6); }
+  .ha-console .console-management .table-card .scroll { margin-inline: calc(var(--console-space-6) * -1); }
+}
+
+@media (max-width: 1100px) {
+  .ha-console .console-management .card { padding: var(--console-space-4); }
+  .ha-console .console-management .table-card .scroll { margin-inline: calc(var(--console-space-4) * -1); }
+  .ha-console .console-management .section-title { margin-bottom: var(--console-space-3); }
+}
+
+@media (max-width: 800px) {
+  .ha-console .console-management .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ha-console .console-management .section-title { flex-wrap: wrap; }
+  .ha-console .console-management .section-title > :last-child { margin-left: auto; }
+  .ha-console .console-management .table-card .scroll { max-height: 58vh; }
+  .console-page .editor-header { padding-inline: var(--console-space-4); }
+  .console-page .editor-content { padding: var(--console-space-4); }
+  .console-page .editor-footer { padding-inline: var(--console-space-4); }
+}
+
+@media (max-width: 620px) {
+  .console-page main { padding-inline: 12px; }
+  .ha-console .console-management .card { padding: var(--console-space-3); border-radius: var(--console-radius-md); }
+  .ha-console .console-management .table-card .scroll { margin-inline: calc(var(--console-space-3) * -1); }
+  .ha-console .console-management .form-grid,
+  .ha-console .console-management .permission-grid,
+  .ha-console .console-management .project-targets { grid-template-columns: 1fr; }
+  .ha-console .console-management .form-grid > label:first-child { grid-column: auto; }
+  .ha-console .console-management .form-submit { align-items: flex-start; flex-wrap: wrap; }
+  .ha-console .console-management .form-submit button { margin-left: auto; }
+  .ha-console .console-management .device-actions { justify-content: flex-end; }
+  .ha-console .console-management .device-actions .danger { margin-left: var(--console-space-2); }
+  .ha-console .console-management .section-title > :last-child { margin-left: 0; }
+  .ha-console .console-management .empty-state { min-height: 92px; padding: var(--console-space-4) var(--console-space-3); }
+  .ha-console .console-management .table-footnote { line-height: 1.5; }
+  .console-page :is(.editor-dialog, .confirm-dialog) { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
+  .console-page .editor-header,
+  .console-page .editor-content,
+  .console-page .editor-footer,
+  .console-page .confirm-dialog { padding-inline: var(--console-space-3); }
+  .console-page .editor-footer .actions { gap: var(--console-space-1); }
+  .console-page .editor-footer .actions .danger,
+  .console-page .confirm-dialog .actions .danger { margin-left: var(--console-space-1); }
+  .console-page .permission-project { padding: var(--console-space-3); }
+  .console-page .project-target-heading { align-items: flex-start; flex-wrap: wrap; }
+  .console-page .project-target-heading .project-selection-count { width: 100%; margin-left: 23px; }
 }

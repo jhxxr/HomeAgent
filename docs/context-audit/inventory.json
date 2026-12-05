@@ -1,0 +1,358 @@
+{
+  "sourceCommit": "58e48f72fa572ec24a9ec912da57dcd2bf9468ac",
+  "generatedAt": "2026-12-05T05:21:16.457Z",
+  "instructionDiscovery": {
+    "rootInstructions": [],
+    "repositorySkills": [],
+    "cursorRules": [],
+    "ignoredLocalDirectory": ".claude/worktrees (contains only an unrelated .git pointer)",
+    "externalHarnessSkills": [
+      "graphify metadata is supplied by the user environment; outside repository scope; not opened or used by the parent"
+    ]
+  },
+  "files": [
+    {
+      "path": ".github/PULL_REQUEST_TEMPLATE.md",
+      "bytes": 464,
+      "sha256": "43d8e1d29b45df4c1a8d028db7281e3f69c1f08563b7f60410dc12c4ca273812",
+      "committedBytes": 464,
+      "committedSha256": "43d8e1d29b45df4c1a8d028db7281e3f69c1f08563b7f60410dc12c4ca273812",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "bytes": 26521,
+      "sha256": "e2a7d5665543d93b511121b47fc3b18add8ce1e42c80ed33461f3dea1a587490",
+      "committedBytes": 26521,
+      "committedSha256": "e2a7d5665543d93b511121b47fc3b18add8ce1e42c80ed33461f3dea1a587490",
+      "userModified": false,
+      "role": "historical-or-acceptance"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "bytes": 2591,
+      "sha256": "b56c0fc12f48178ca01fb81200d00ad6614141f667506e31650fba59e950886a",
+      "committedBytes": 2591,
+      "committedSha256": "b56c0fc12f48178ca01fb81200d00ad6614141f667506e31650fba59e950886a",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "README.md",
+      "bytes": 22384,
+      "sha256": "4686037649c2823eb78a60db37f4d5ba9b1225db1fe3724131b76e924b12202e",
+      "committedBytes": 22384,
+      "committedSha256": "4686037649c2823eb78a60db37f4d5ba9b1225db1fe3724131b76e924b12202e",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "README.zh-CN.md",
+      "bytes": 21622,
+      "sha256": "a6de10adc4c300a6a93cb43e77beab455b3ea2676320038897c2cf9cee06927e",
+      "committedBytes": 21622,
+      "committedSha256": "a6de10adc4c300a6a93cb43e77beab455b3ea2676320038897c2cf9cee06927e",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "SECURITY.md",
+      "bytes": 7721,
+      "sha256": "432d9164d86b7b785a532db2d9e5aa30ff4d9305581a99b980b607a305db3aa3",
+      "committedBytes": 7721,
+      "committedSha256": "432d9164d86b7b785a532db2d9e5aa30ff4d9305581a99b980b607a305db3aa3",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "bytes": 2389,
+      "sha256": "2882316ab99501d1cb4391aaa4fc99c4d946c4757ef16c342c0a0b905683347f",
+      "committedBytes": 2389,
+      "committedSha256": "2882316ab99501d1cb4391aaa4fc99c4d946c4757ef16c342c0a0b905683347f",
+      "userModified": false,
+      "role": "legal-attribution"
+    },
+    {
+      "path": "docs/ALWAYS_ON_V2_ACCEPTANCE_2026-12-04.md",
+      "bytes": 7361,
+      "sha256": "f893046b8c3123d0636c9c6a6997bf4c900de138525b81084f1498ecf541d34e",
+      "committedBytes": 7361,
+      "committedSha256": "6d7dc51de96dab347d2df8934c253f0ee5a0829fe1a0e9fd5b428ced10af5542",
+      "userModified": true,
+      "role": "historical-or-acceptance"
+    },
+    {
+      "path": "docs/ALWAYS_ON_V2_EXECUTION.md",
+      "bytes": 5810,
+      "sha256": "5797afd54a7b759e0da6202f9b9b4663cea1c2a89f8261021bbe84044b70c2d9",
+      "committedBytes": 5810,
+      "committedSha256": "5797afd54a7b759e0da6202f9b9b4663cea1c2a89f8261021bbe84044b70c2d9",
+      "userModified": false,
+      "role": "engineering-guidance"
+    },
+    {
+      "path": "docs/ALWAYS_ON_V2_EXTERNAL_ACCEPTANCE.md",
+      "bytes": 5484,
+      "sha256": "a1b85a99f19294b3f9b5a4e5974acf90aa3e94b0ad2ec2b6a9ed9854c3393e71",
+      "committedBytes": 5484,
+      "committedSha256": "a1b85a99f19294b3f9b5a4e5974acf90aa3e94b0ad2ec2b6a9ed9854c3393e71",
+      "userModified": false,
+      "role": "historical-or-acceptance"
+    },
+    {
+      "path": "docs/ALWAYS_ON_V2_PLAN.md",
+      "bytes": 46816,
+      "sha256": "90157c9e1e230f945afb2437365f38e12047366ed9f122e6747bbf054665e373",
+      "committedBytes": 46816,
+      "committedSha256": "90157c9e1e230f945afb2437365f38e12047366ed9f122e6747bbf054665e373",
+      "userModified": false,
+      "role": "engineering-guidance"
+    },
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "bytes": 15067,
+      "sha256": "b3075170a9d59e2750c2e5f513c49bc103e002e20f4aa45248ad8c4fc995e465",
+      "committedBytes": 15067,
+      "committedSha256": "b3075170a9d59e2750c2e5f513c49bc103e002e20f4aa45248ad8c4fc995e465",
+      "userModified": false,
+      "role": "engineering-guidance"
+    },
+    {
+      "path": "docs/ARCHITECTURE.zh-CN.md",
+      "bytes": 12679,
+      "sha256": "f6932f70827a1d1296331a65e6d664f09b92bbd5118266102a3c86976819d9af",
+      "committedBytes": 12679,
+      "committedSha256": "f6932f70827a1d1296331a65e6d664f09b92bbd5118266102a3c86976819d9af",
+      "userModified": false,
+      "role": "engineering-guidance"
+    },
+    {
+      "path": "docs/CLIENTS.md",
+      "bytes": 7437,
+      "sha256": "8a3115fce748b2a3e4d1cefbe49f716251dba4c045795678d363bc814bbcba50",
+      "committedBytes": 7437,
+      "committedSha256": "8a3115fce748b2a3e4d1cefbe49f716251dba4c045795678d363bc814bbcba50",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/CLIENTS.zh-CN.md",
+      "bytes": 6512,
+      "sha256": "3416432da055fd31b9619d37a1e0790f91bbfc49a90cff9bdd2f4f0d39e18307",
+      "committedBytes": 6512,
+      "committedSha256": "3416432da055fd31b9619d37a1e0790f91bbfc49a90cff9bdd2f4f0d39e18307",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/COMPARISON.md",
+      "bytes": 6062,
+      "sha256": "8db5a88dde3c7527c2c45c2d1b3af4683835fa315c1db1539202bc514ae57800",
+      "committedBytes": 6062,
+      "committedSha256": "8db5a88dde3c7527c2c45c2d1b3af4683835fa315c1db1539202bc514ae57800",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/COMPARISON.zh-CN.md",
+      "bytes": 5212,
+      "sha256": "fbd061164da3fd098af1d4e9c2ba24720a484446f5437d072c718a25060f94da",
+      "committedBytes": 5212,
+      "committedSha256": "fbd061164da3fd098af1d4e9c2ba24720a484446f5437d072c718a25060f94da",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/DEPLOYMENT.md",
+      "bytes": 25817,
+      "sha256": "5b32eb2aa022669d1ac3b28cfd8c01eb4dc50ea7d53c1c5924fb2591c77f946f",
+      "committedBytes": 25817,
+      "committedSha256": "5b32eb2aa022669d1ac3b28cfd8c01eb4dc50ea7d53c1c5924fb2591c77f946f",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/DEPLOYMENT.zh-CN.md",
+      "bytes": 22404,
+      "sha256": "082073502eb372f991625068d24af253c0759e24d94d1afaeaff6f2e9421d529",
+      "committedBytes": 22404,
+      "committedSha256": "082073502eb372f991625068d24af253c0759e24d94d1afaeaff6f2e9421d529",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/DEVELOPMENT_WORKFLOW.md",
+      "bytes": 13358,
+      "sha256": "45f6bba5a6bfd5f3d08cd759aad759a03e29f0e5f1032bab8c02ce291279b2f4",
+      "committedBytes": 13358,
+      "committedSha256": "45f6bba5a6bfd5f3d08cd759aad759a03e29f0e5f1032bab8c02ce291279b2f4",
+      "userModified": false,
+      "role": "engineering-guidance"
+    },
+    {
+      "path": "docs/DEVELOPMENT_WORKFLOW.zh-CN.md",
+      "bytes": 11339,
+      "sha256": "b06d25f99bca0e502be4f9cd97d4c84aacd2217a81a8c64cfe67c41c92059150",
+      "committedBytes": 11339,
+      "committedSha256": "b06d25f99bca0e502be4f9cd97d4c84aacd2217a81a8c64cfe67c41c92059150",
+      "userModified": false,
+      "role": "engineering-guidance"
+    },
+    {
+      "path": "docs/OPEN_SOURCE.md",
+      "bytes": 11874,
+      "sha256": "8135982d0fa7cb244d83706df16d4111988ec30143a0dba37fa6ccf5dd4c6ada",
+      "committedBytes": 11874,
+      "committedSha256": "8135982d0fa7cb244d83706df16d4111988ec30143a0dba37fa6ccf5dd4c6ada",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/OPEN_SOURCE.zh-CN.md",
+      "bytes": 10091,
+      "sha256": "be9d5671411af4deb7da23b6d8b48a4d346a30a118572e6dc087e091eaacfbf4",
+      "committedBytes": 10091,
+      "committedSha256": "be9d5671411af4deb7da23b6d8b48a4d346a30a118572e6dc087e091eaacfbf4",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/README.md",
+      "bytes": 2390,
+      "sha256": "d25547fbcc74e871066e9b38f134d622bcae438bbbc07422f6c33eb88003914f",
+      "committedBytes": 2390,
+      "committedSha256": "d25547fbcc74e871066e9b38f134d622bcae438bbbc07422f6c33eb88003914f",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/README.zh-CN.md",
+      "bytes": 2056,
+      "sha256": "0a8ae4bf8540927d7c3d25830dda8d38b7bf33190a7074d7a9c3566095428006",
+      "committedBytes": 2056,
+      "committedSha256": "0a8ae4bf8540927d7c3d25830dda8d38b7bf33190a7074d7a9c3566095428006",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/REMOTE_ASSIST.md",
+      "bytes": 7125,
+      "sha256": "2fa67bb6719caff71998058e3e12159503b033ee81bf1754101ea5d8ca10e04c",
+      "committedBytes": 7125,
+      "committedSha256": "2fa67bb6719caff71998058e3e12159503b033ee81bf1754101ea5d8ca10e04c",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/REMOTE_ASSIST.zh-CN.md",
+      "bytes": 5704,
+      "sha256": "5ad825f2206a1d757d38a8a41c114a6bb9031789e8ffd1da0baecb409528eada",
+      "committedBytes": 5704,
+      "committedSha256": "5ad825f2206a1d757d38a8a41c114a6bb9031789e8ffd1da0baecb409528eada",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/RUNTIME.md",
+      "bytes": 9234,
+      "sha256": "44f150bc355f5671a1df41364c950b7c29de12ab675c9a8192d90cdbe2ae1bb5",
+      "committedBytes": 9234,
+      "committedSha256": "44f150bc355f5671a1df41364c950b7c29de12ab675c9a8192d90cdbe2ae1bb5",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/RUNTIME.zh-CN.md",
+      "bytes": 8051,
+      "sha256": "78bbe24a9aa4b3a9be0781913e17712a44221125170860a8ac96f80e0985b07e",
+      "committedBytes": 8051,
+      "committedSha256": "78bbe24a9aa4b3a9be0781913e17712a44221125170860a8ac96f80e0985b07e",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/TOOLS.md",
+      "bytes": 20677,
+      "sha256": "a62c2311d7c7b8533b3ee7717782e3ed6e46f4f9e6ecd0ba71555f12b4d78053",
+      "committedBytes": 20677,
+      "committedSha256": "a62c2311d7c7b8533b3ee7717782e3ed6e46f4f9e6ecd0ba71555f12b4d78053",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/TOOLS.zh-CN.md",
+      "bytes": 18263,
+      "sha256": "8b9a5adc6de2e137156e3357f9f4d1a91ea44ed08f3f303947f39abe1b7801ea",
+      "committedBytes": 18263,
+      "committedSha256": "8b9a5adc6de2e137156e3357f9f4d1a91ea44ed08f3f303947f39abe1b7801ea",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/V2_IMPLEMENTATION.md",
+      "bytes": 6709,
+      "sha256": "5ae6d396096d93d021c470eb27d87cbe12a6a53142f3969aa5324dbad129f940",
+      "committedBytes": 6709,
+      "committedSha256": "5ae6d396096d93d021c470eb27d87cbe12a6a53142f3969aa5324dbad129f940",
+      "userModified": false,
+      "role": "engineering-guidance"
+    },
+    {
+      "path": "docs/VALIDATION.md",
+      "bytes": 26630,
+      "sha256": "426a22923ecf064229678dc4ccfe3d81641b58f0df3af2b5b0736e2cac11cf87",
+      "committedBytes": 26630,
+      "committedSha256": "6fa349256853ca0df310f8be204adb382fb0edee353b1a32bbd4541ea64352fd",
+      "userModified": true,
+      "role": "historical-or-acceptance"
+    },
+    {
+      "path": "docs/VALIDATION.zh-CN.md",
+      "bytes": 22711,
+      "sha256": "5c09fbb8b3ced3d9020192b40afae7c193566c2a9ef4205ad03680fc76bc6146",
+      "committedBytes": 22711,
+      "committedSha256": "947bb26c6fa1342e32a6f06927fb62648a0b5c860ba46431655d4327be7ac2b2",
+      "userModified": true,
+      "role": "historical-or-acceptance"
+    },
+    {
+      "path": "docs/WEBCODEX_CODE_AUDIT.md",
+      "bytes": 17521,
+      "sha256": "308cfe76af86a481739655ff732abc27cf238fdb0d2f2ea7cdb83005949f812f",
+      "committedBytes": 17521,
+      "committedSha256": "308cfe76af86a481739655ff732abc27cf238fdb0d2f2ea7cdb83005949f812f",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "docs/WEBCODEX_CODE_AUDIT.zh-CN.md",
+      "bytes": 15178,
+      "sha256": "10360b13edd815153aef905c9140c11c62a4ebb3a23e3453f2b92e7c6c6e4160",
+      "committedBytes": 15178,
+      "committedSha256": "10360b13edd815153aef905c9140c11c62a4ebb3a23e3453f2b92e7c6c6e4160",
+      "userModified": false,
+      "role": "operator-reference"
+    },
+    {
+      "path": "licenses/http_ece-1.2.0-LICENSE.txt",
+      "bytes": 1082,
+      "sha256": "717363ac0c7f0883042868db171cfed1f4b423119249eac9bce5131291017ea8",
+      "committedBytes": 1082,
+      "committedSha256": "717363ac0c7f0883042868db171cfed1f4b423119249eac9bce5131291017ea8",
+      "userModified": false,
+      "role": "legal-attribution"
+    },
+    {
+      "path": "licenses/npm-runtime.txt",
+      "bytes": 188457,
+      "sha256": "0344f1045e2063e735757b0f6ff144ad48f34d6b3baa1d514032bb5aa41c9b48",
+      "committedBytes": 188457,
+      "committedSha256": "0344f1045e2063e735757b0f6ff144ad48f34d6b3baa1d514032bb5aa41c9b48",
+      "userModified": false,
+      "role": "legal-attribution"
+    }
+  ],
+  "totalBytes": 648803
+}

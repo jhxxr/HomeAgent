@@ -26,9 +26,13 @@ async function startRunner(config: Awaited<ReturnType<typeof loadRunnerConfig>>,
     version: VERSION, node: process.version, platform: process.platform, arch: process.arch,
     device: config.name, server: config.server, config: shortenHome(filename),
   }) : undefined;
-  const agent = new Agent(config, credential, tui ? message => tui.log(message) : console.log, tui ? (state, detail) => tui.setState(state, detail) : undefined);
+  const log = tui ? (message: string) => tui.log(message) : console.log;
+  const agent = new Agent(config, credential, log, tui ? (state, detail) => tui.setState(state, detail) : undefined, undefined, undefined, tui ? info => tui.updateInfo(info) : undefined);
   if (tui) tui.start();
   else { console.log(versionBanner('Runner')); console.log(`Runner 配置：${filename}`); }
+  void agent.installedHarnesses().then(harnesses => tui?.updateInfo({ harnesses: harnesses.map(harness => harness.kind) })).catch(() => {
+    if (!tui) log('本机引擎探测失败。');
+  });
   await rememberRunnerConfigPath(filename).catch(() => (tui ? tui.log('无法记录配置位置，下次启动请通过 --config 指定路径。') : console.error('无法记录配置位置，下次启动请通过 --config 指定路径。')));
   agent.start();
   let closing = false;

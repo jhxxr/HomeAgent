@@ -12,7 +12,7 @@ This file keeps the verification facts of local, temporary Linux environments an
 
 ## v2.0.0 Local CLI Orchestration
 
-2026-12-04, local Windows Node 24.14.1: `npm run verify` passed type checking, a clean build, **591/591 tests**, and the release inventory/credential/Markdown-link checks. The inventory covered 242 tracked files, `npm run notices:check` matched all 112 locked production packages and `npm audit --omit=dev --audit-level=high` reported 0 vulnerabilities. No tests failed or were skipped.
+2026-12-04, local Windows Node 24.14.1: `npm run verify` passed type checking, a clean build, **592/592 tests**, and the release inventory/credential/Markdown-link checks. The inventory covered 242 tracked files, `npm run notices:check` matched all 112 locked production packages and `npm audit --omit=dev --audit-level=high` reported 0 vulnerabilities. No tests failed or were skipped.
 
 The `licenses/http_ece-1.2.0-LICENSE.txt` notice had lost its trailing newline, so its SHA-256 no longer matched the audited upstream file. It was restored byte-for-byte to the upstream license at the pinned commit (SHA-256 `717363ac0c7f0883042868db171cfed1f4b423119249eac9bce5131291017ea8`) rather than editing the recorded checksum.
 

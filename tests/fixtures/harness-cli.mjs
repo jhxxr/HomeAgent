@@ -52,9 +52,13 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
     return false;
   }
   function text() { return settings.scenario === 'large-final' ? '文'.repeat(25000) : 'fixture final ✓'; }
+  function modelFields(stage) {
+    if (settings.scenario !== 'model' && !(settings.scenario === 'model-message' && stage === 'message')) return {};
+    return { model: engine === 'pi' && stage === 'init' ? { id: 'fixture-model', provider: 'pi' } : `${engine}/fixture-model` };
+  }
   function claudeDone() {
-    send({ type: 'assistant', message: { content: [{ type: 'text', text: 'intermediate text' }, { type: 'tool_use', name: 'Read', input: { file_path: 'README.md' } }] } });
-    const message = { type: 'result', subtype: settings.scenario === 'error-result' ? 'error_max_turns' : 'success', is_error: settings.scenario === 'error-result', session_id: args.includes('--resume') ? args[args.indexOf('--resume') + 1] : 'claude-session-1', result: text() };
+    send({ type: 'assistant', message: { ...modelFields('message'), content: [{ type: 'text', text: 'intermediate text' }, { type: 'tool_use', name: 'Read', input: { file_path: 'README.md' } }] } });
+    const message = { type: 'result', ...modelFields('result'), subtype: settings.scenario === 'error-result' ? 'error_max_turns' : 'success', is_error: settings.scenario === 'error-result', session_id: args.includes('--resume') ? args[args.indexOf('--resume') + 1] : 'claude-session-1', result: text() };
     if (settings.scenario === 'split-json') {
       const encoded = Buffer.from(JSON.stringify(message) + '\r\n');
       const split = encoded.indexOf(Buffer.from('✓')) + 1;
@@ -75,9 +79,9 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
       notify('item/agentMessage/delta', { itemId: 'answer', delta: 'final ✓' });
     } else {
       notify('item/agentMessage/delta', { itemId: 'answer', delta: 'stream text' });
-      notify('item/completed', { item: { id: 'answer', type: 'agentMessage', text: commandDecision === 'decline' ? 'denied' : text(), phase: 'final_answer' } });
+      notify('item/completed', { item: { id: 'answer', type: 'agentMessage', ...modelFields('message'), text: commandDecision === 'decline' ? 'denied' : text(), phase: 'final_answer' } });
     }
-    notify('turn/completed', { turn: { id: turnId, items, status: settings.scenario === 'error-result' ? 'failed' : 'completed', error: settings.scenario === 'error-result' ? { message: 'fixture failure' } : null } });
+    notify('turn/completed', { turn: { id: turnId, ...modelFields('result'), items, status: settings.scenario === 'error-result' ? 'failed' : 'completed', error: settings.scenario === 'error-result' ? { message: 'fixture failure' } : null } });
   }
   function codexApproval(method, id, requestedItemId) {
     const file = method === 'item/fileChange/requestApproval';
@@ -109,7 +113,9 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
     send({ type: 'turn_start' });
     send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'stream text' } });
     send({ type: 'tool_execution_start', toolName: 'read', toolCallId: 'read-1' });
-    send({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: failed ? '' : text() }], stopReason: failed ? 'error' : 'stop', errorMessage: failed ? 'fixture provider error' : undefined } });
+    const message = { role: 'assistant', ...modelFields('message'), content: [{ type: 'text', text: failed ? '' : text() }], stopReason: failed ? 'error' : 'stop', errorMessage: failed ? 'fixture provider error' : undefined };
+    send({ type: 'message_end', message });
+    if (settings.scenario === 'model' || settings.scenario === 'model-message') send({ type: 'turn_end', message });
     send({ type: 'agent_end', messages: [], willRetry: false });
     if (settings.scenario !== 'pi-no-settle') setTimeout(() => send({ type: 'agent_settled', aborted: settings.scenario === 'pi-settled-aborted' }), 50);
   }
@@ -123,7 +129,7 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
         return;
       }
       rememberPrompt(message.message.content[0].text);
-      send({ type: 'system', subtype: 'init', session_id: settings.scenario === 'wrong-session' ? 'unexpected-session' : args.includes('--resume') ? args[args.indexOf('--resume') + 1] : 'claude-session-1' });
+      send({ type: 'system', subtype: 'init', ...modelFields('init'), session_id: settings.scenario === 'wrong-session' ? 'unexpected-session' : args.includes('--resume') ? args[args.indexOf('--resume') + 1] : 'claude-session-1' });
       if (fault()) return;
       if (settings.scenario.startsWith('approval')) {
         send({ type: 'control_request', request_id: 'permission-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'fixture command' } } });
@@ -139,13 +145,13 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
         if (!initialized) { send({ id: message.id, error: { code: -32002, message: 'initialized notification required' } }); return; }
         threadId = settings.scenario === 'wrong-session' ? 'unexpected-thread' : message.params.threadId ?? 'codex-thread-1';
         const history = settings.scenario === 'large-history' ? 'old answer'.repeat(150000) : 'old answer must not leak';
-        send({ id: message.id, result: { thread: { id: threadId, turns: message.params.excludeTurns ? [] : [{ id: 'historical', items: [{ type: 'agentMessage', text: history }] }] } } });
+        send({ id: message.id, result: { thread: { id: threadId, ...modelFields('init'), turns: message.params.excludeTurns ? [] : [{ id: 'historical', items: [{ type: 'agentMessage', text: history }] }] } } });
       } else if (message.method === 'turn/start') {
         rememberPrompt(message.params.input[0].text);
         turnRequestId = message.id;
         if (settings.scenario === 'rpc-error') { send({ id: message.id, error: { code: -32001, message: 'fixture turn error' } }); return; }
-        if (settings.scenario !== 'approval-before-response') send({ id: message.id, result: { turn: { id: settings.scenario === 'wrong-turn-response' ? 'unexpected-turn' : turnId, items: [], status: 'inProgress' } } });
-        notify('turn/started', { turn: { id: turnId, items: [], status: 'inProgress' } });
+        if (settings.scenario !== 'approval-before-response') send({ id: message.id, result: { turn: { id: settings.scenario === 'wrong-turn-response' ? 'unexpected-turn' : turnId, ...modelFields('init'), items: [], status: 'inProgress' } } });
+        notify('turn/started', { turn: { id: turnId, ...modelFields('init'), items: [], status: 'inProgress' } });
         if (fault()) return;
         if (settings.scenario === 'uncorrelated-rpc-error') send({ id: 'unexpected-request-id', error: { code: -32003, message: 'uncorrelated failure' } });
         if (settings.scenario === 'unknown-request') { send({ id: 'unknown', method: 'item/unknown/requestApproval', params: {} }); return; }
@@ -179,7 +185,7 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
     } else {
       if (message.type === 'get_state') send({ type: 'response', id: message.id, command: 'get_state', success: true, data: {
         sessionFile: settings.scenario === 'pi-missing-session-file' ? undefined : settings.scenario === 'wrong-session' ? join(process.cwd(), 'unexpected-session.jsonl') : settings.scenario === 'pi-relative-session-file' ? 'relative-session.jsonl' : sessionFile,
-        sessionId: 'pi-session-1',
+        sessionId: 'pi-session-1', ...modelFields('init'),
       } });
       else if (message.type === 'get_commands') {
         const extensionPath = args[args.indexOf('--extension') + 1];

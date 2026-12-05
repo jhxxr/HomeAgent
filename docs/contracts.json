@@ -1,0 +1,3403 @@
+{
+  "generatedFrom": [
+    "src/shared/delegation.ts",
+    "src/shared/tools.ts",
+    "src/shared/protocol-v2.ts",
+    "src/runtime/config.ts",
+    "src/shared/memory-limits.ts"
+  ],
+  "publicMcp": [
+    {
+      "name": "delegate_run",
+      "description": "Queue an autonomous run in one explicitly authorized runtime scope. Returns immediately with the run, event and any already-assigned session IDs; this does not wait for execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "scope_key": {
+            "type": "string",
+            "maxLength": 125,
+            "pattern": "^[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.:-]{1,120}$"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+          },
+          "harness": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex",
+              "pi"
+            ]
+          },
+          "isolated_worktree": {
+            "type": "boolean"
+          },
+          "dedupe_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "scope_key",
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "steer_or_reply",
+      "description": "Queue a follow-up message for an authorized run, optionally handing the same session to another harness. Returns immediately with the accepted event and session identifiers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+          },
+          "harness": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex",
+              "pi"
+            ]
+          },
+          "dedupe_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "run_id",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "resolve_approval",
+      "description": "Approve or reject one authorized, unexpired deferred tool call. Approval is bound to the runtime approval record and its scope.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "approval_id",
+          "decision"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "inspect_runs",
+      "description": "Inspect run status and bounded summaries for scopes and projects authorized to this client.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "scope_key": {
+            "type": "string",
+            "maxLength": 125,
+            "pattern": "^[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.:-]{1,120}$"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "list_runners",
+      "description": "List Runner status and project aliases visible to this client; unauthorized devices and projects are omitted.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "requiredScope": "read"
+    }
+  ],
+  "administratorRunnerInternals": [
+    {
+      "name": "get_project_context",
+      "description": "Inspect project manifests, local instructions, configured commands/aliases/environment names and Git state. Does not execute project scripts or expose environment values.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "includeInstructions": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "includeInstructions"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "save_project_note",
+      "description": "Save your bounded project handoff note for the next conversation. Note is tied to this client identity, project and local root; it grants no authority.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "required": [
+          "projectId",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "read_files",
+      "description": "Read up to 16 UTF-8 files by line range in one bounded call. Returns full-file SHA-256 for revision-fenced edits, per-file errors and nextStartLine.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "files": {
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                "startLine": {
+                  "default": 1,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "endLine": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "expectedSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "path",
+                "startLine"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "maxBytes": {
+            "default": 131072,
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 262144
+          }
+        },
+        "required": [
+          "projectId",
+          "files",
+          "maxBytes"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "edit_files",
+      "description": "Preflight a batch of explicit create/replace/exact-edit/delete operations. Existing files require SHA-256. Uses a durable journal and conflict-aware rollback; dryRun previews without writes. Not filesystem snapshot isolation.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "changes": {
+            "minItems": 1,
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "operation": {
+                      "type": "string",
+                      "const": "create"
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
+                    },
+                    "content": {
+                      "type": "string",
+                      "maxLength": 262144
+                    }
+                  },
+                  "required": [
+                    "operation",
+                    "path",
+                    "content"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "operation": {
+                      "type": "string",
+                      "const": "replace"
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
+                    },
+                    "expectedSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "content": {
+                      "type": "string",
+                      "maxLength": 262144
+                    }
+                  },
+                  "required": [
+                    "operation",
+                    "path",
+                    "expectedSha256",
+                    "content"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "operation": {
+                      "type": "string",
+                      "const": "delete"
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
+                    },
+                    "expectedSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "operation",
+                    "path",
+                    "expectedSha256"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "operation": {
+                      "type": "string",
+                      "const": "edit"
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
+                    },
+                    "expectedSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "edits": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "oldText": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 131072
+                          },
+                          "newText": {
+                            "type": "string",
+                            "maxLength": 131072
+                          }
+                        },
+                        "required": [
+                          "oldText",
+                          "newText"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "operation",
+                    "path",
+                    "expectedSha256",
+                    "edits"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "dryRun": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "changes",
+          "dryRun"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "apply_unified_diff",
+      "description": "Apply a textual unified diff (---/+++/@@) through the journaled editor. Every path requires its expected SHA-256, or null for creation. Supports bounded fuzzy hunk relocation (fuzz) and optional whitespace tolerance while rejecting ambiguous or stale contexts.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "diff": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 262144
+          },
+          "expectedSha256": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "dryRun": {
+            "default": false,
+            "type": "boolean"
+          },
+          "fuzz": {
+            "default": 20,
+            "description": "Maximum line offset for relocating hunks whose @@ line numbers are slightly off; 0 requires exact line numbers",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200
+          },
+          "ignoreWhitespace": {
+            "default": false,
+            "description": "Allow matching hunk context when only leading/trailing horizontal whitespace differs",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "diff",
+          "expectedSha256",
+          "dryRun",
+          "fuzz",
+          "ignoreWhitespace"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "get_edit_transactions",
+      "description": "List your recent edit receipts and unresolved recovery transactions for this project; does not expose backup contents.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "recover_edit_transaction",
+      "description": "Recover your interrupted edit batch. Restores only paths still matching transaction after-images; refuses to overwrite external changes.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "transactionId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "projectId",
+          "transactionId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "list_directory",
+      "description": "List a project directory in bounded live pages using nextOffset. Concurrent directory changes can shift entries.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "limit": {
+            "default": 200,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "projectId",
+          "path",
+          "offset",
+          "limit"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "read_file",
+      "description": "Read a UTF-8 file in byte ranges; reuse revision as expectedRevision on continuation to reject changed files. Returns SHA-256 for small files.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "length": {
+            "default": 65536,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 131072
+          },
+          "expectedRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "path",
+          "offset",
+          "length"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "write_file",
+      "description": "Write or append UTF-8 text; optional expectedSha256 prevents stale edits.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 262144
+          },
+          "append": {
+            "default": false,
+            "type": "boolean"
+          },
+          "expectedSha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "path",
+          "content",
+          "append"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "create_directory",
+      "description": "Create directories inside the selected project.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "projectId",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "move_file",
+      "description": "Move a file or directory within one project; refuses overwrite.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "source": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "destination": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "projectId",
+          "source",
+          "destination"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "search_files",
+      "description": "Search file names or literal text; bounded scan, skips symlinks and .git.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "content": {
+            "default": false,
+            "type": "boolean"
+          },
+          "caseSensitive": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "include": {
+            "default": [],
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "exclude": {
+            "default": [],
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "contextLines": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "respectGitIgnore": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "path",
+          "query",
+          "content",
+          "caseSensitive",
+          "limit",
+          "include",
+          "exclude",
+          "contextLines",
+          "respectGitIgnore"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "edit_block",
+      "description": "Replace one unique exact text block in a file.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "oldText": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 131072
+          },
+          "newText": {
+            "type": "string",
+            "maxLength": 131072
+          },
+          "expectedSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "path",
+          "oldText",
+          "newText"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "write"
+    },
+    {
+      "name": "get_file_info",
+      "description": "Inspect file size, modification time and type.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "projectId",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "start_process",
+      "description": "Start a tracked subprocess with executable + argv (no shell). Requires a locally allowed executable. Returns processId immediately; poll read_process_output.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "executable": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "args": {
+            "default": [],
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          },
+          "cwd": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "timeoutMs": {
+            "default": 3600000,
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 86400000
+          },
+          "environment": {
+            "description": "Administrator-configured environment profile name; values are delivered by the Server",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "idempotencyKey": {
+            "description": "Reuse the same key and identical arguments after an uncertain response; retained for 48 hours",
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "projectId",
+          "executable",
+          "args",
+          "cwd",
+          "timeoutMs"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "requiredScope": "execute"
+    },
+    {
+      "name": "run_command",
+      "description": "Run a permitted executable or local alias; wait briefly for completion and return its tail output in one call. Longer commands return a tracked process ID for wait_process. No implicit shell.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "executable": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "args": {
+            "default": [],
+            "maxItems": 256,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          },
+          "cwd": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "timeoutMs": {
+            "default": 3600000,
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 86400000
+          },
+          "environment": {
+            "description": "Administrator-configured environment profile name; values are delivered by the Server",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "idempotencyKey": {
+            "description": "Reuse the same key and identical arguments after an uncertain response; retained for 48 hours",
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "waitMs": {
+            "default": 1500,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000
+          },
+          "length": {
+            "default": 32768,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536
+          }
+        },
+        "required": [
+          "projectId",
+          "executable",
+          "args",
+          "cwd",
+          "timeoutMs",
+          "waitMs",
+          "length"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "requiredScope": "execute"
+    },
+    {
+      "name": "wait_process",
+      "description": "Wait up to 20 seconds for output changes or completion, without restarting the job. Returns bounded tail, status and absolute byte cursor; cancellation only stops waiting.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "processId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "waitMs": {
+            "default": 10000,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000
+          },
+          "until": {
+            "default": "finished",
+            "type": "string",
+            "enum": [
+              "output",
+              "finished"
+            ]
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "length": {
+            "default": 32768,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536
+          }
+        },
+        "required": [
+          "projectId",
+          "processId",
+          "waitMs",
+          "until",
+          "length"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "tail_process_output",
+      "description": "Read the rolling last 64 KiB of a job, including errors produced after the initial output cap. Absolute cursors and skippedBytes explicitly report overwritten output.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "processId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "length": {
+            "default": 32768,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536
+          }
+        },
+        "required": [
+          "projectId",
+          "processId",
+          "length"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "read_process_output",
+      "description": "Read bounded process output by byte cursor, including completion status.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "processId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "cursor": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "length": {
+            "default": 65536,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 131072
+          }
+        },
+        "required": [
+          "projectId",
+          "processId",
+          "cursor",
+          "length"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "write_process_input",
+      "description": "Send text to a tracked process stdin, optionally closing it.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "processId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 65536
+          },
+          "close": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "processId",
+          "input",
+          "close"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "requiredScope": "execute"
+    },
+    {
+      "name": "list_processes",
+      "description": "List your tracked processes for this project.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "stop_process",
+      "description": "Terminate a tracked process and its process tree.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "processId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "projectId",
+          "processId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "execute"
+    },
+    {
+      "name": "start_shell",
+      "description": "Start a persistent stateful shell session (preserving working directory and shell variables across commands) supervised by the Runner process manager. Requires a permitted shell executable or alias.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "shell": {
+            "description": "Shell executable or command alias; defaults to a permitted project shell or platform shell",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "cwd": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "timeoutMs": {
+            "default": 3600000,
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 86400000
+          },
+          "environment": {
+            "description": "Administrator-configured environment profile name",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "projectId",
+          "cwd",
+          "timeoutMs"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "requiredScope": "execute"
+    },
+    {
+      "name": "run_shell",
+      "description": "Execute a command inside a persistent shell session (or auto-start/reuse one), wait for command completion and return its isolated output, exitCode and updated cwd while keeping the shell alive.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "sessionId": {
+            "description": "Existing shell session ID; if omitted, reuses an idle session or starts a new one",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536
+          },
+          "shell": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "cwd": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "timeoutMs": {
+            "default": 3600000,
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 86400000
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "waitMs": {
+            "default": 20000,
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 20000
+          }
+        },
+        "required": [
+          "projectId",
+          "command",
+          "cwd",
+          "timeoutMs",
+          "waitMs"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "requiredScope": "execute"
+    },
+    {
+      "name": "list_shells",
+      "description": "List your persistent shell sessions for this project, including current working directory and ready/running state.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "stop_shell",
+      "description": "Terminate a persistent shell session and its supervised process tree.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "sessionId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "projectId",
+          "sessionId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "execute"
+    },
+    {
+      "name": "lsp_document_symbols",
+      "description": "Extract structured symbols (classes, interfaces, functions, methods, types, constants) and module imports from a project source file.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "projectId",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "lsp_workspace_symbols",
+      "description": "Search symbol definitions across the project workspace by name and kind, respecting .gitignore and directory policies.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "default": ".",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "class",
+              "interface",
+              "type",
+              "enum",
+              "function",
+              "method",
+              "property",
+              "constant",
+              "variable",
+              "struct",
+              "trait",
+              "impl",
+              "module"
+            ]
+          },
+          "exportedOnly": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "respectGitIgnore": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "path",
+          "exportedOnly",
+          "limit",
+          "respectGitIgnore"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "lsp_definition",
+      "description": "Locate the definition of a symbol at a 1-based line/column or by name, resolving local declarations, relative/module imports and workspace exports.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "column": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "respectGitIgnore": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "path",
+          "respectGitIgnore"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "lsp_references",
+      "description": "Find identifier-boundary references to a symbol across the project workspace, distinguishing declarations and imports.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "column": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "includeDeclaration": {
+            "default": true,
+            "type": "boolean"
+          },
+          "contextLines": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "respectGitIgnore": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "path",
+          "includeDeclaration",
+          "contextLines",
+          "limit",
+          "respectGitIgnore"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "lsp_hover",
+      "description": "Inspect the declaration signature, documentation comment, symbol kind and definition preview for a symbol at a 1-based line/column or by name.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "column": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "respectGitIgnore": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "path",
+          "respectGitIgnore"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "lsp_diagnostics",
+      "description": "Collect syntax, import-resolution and TypeScript/LSP diagnostics for a file or project. Optionally queries a permitted stdio LSP server.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "respectGitIgnore": {
+            "default": true,
+            "type": "boolean"
+          },
+          "serverExecutable": {
+            "description": "Optional permitted stdio LSP server executable or alias",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "serverArgs": {
+            "default": [],
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          }
+        },
+        "required": [
+          "projectId",
+          "limit",
+          "respectGitIgnore",
+          "serverArgs"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "git_status",
+      "description": "Read Git porcelain status.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "projectId",
+          "repository"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "git_diff",
+      "description": "Read bounded working tree or staged Git diff.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "staged": {
+            "default": false,
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "projectId",
+          "repository",
+          "staged"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "git_log",
+      "description": "Read recent commits.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "projectId",
+          "repository",
+          "limit"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "git_add",
+      "description": "Stage explicitly named project paths.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "paths": {
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          }
+        },
+        "required": [
+          "projectId",
+          "repository",
+          "paths"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "git"
+    },
+    {
+      "name": "git_commit",
+      "description": "Commit staged changes; hooks/signing disabled. Requires locally enabled Git writes.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "expectedIndexTree": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedHead": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedBranch": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "projectId",
+          "repository",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "git"
+    },
+    {
+      "name": "git_commit_paths",
+      "description": "Commit only explicit file snapshots with expected HEAD and SHA-256 checks. Refuses selected paths with pre-existing staged changes and preserves unrelated staged entries. Requires Git writes.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "files": {
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                "expectedSha256": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "expectedSha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "expectedHead": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "projectId",
+          "repository",
+          "files",
+          "expectedHead",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "git"
+    },
+    {
+      "name": "git_branches",
+      "description": "Inspect current branch, exact HEAD and bounded local branch list.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "approvalIndexTree": {
+            "type": "boolean"
+          },
+          "approvalRemote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "approvalPushUrl": {
+            "type": "boolean"
+          },
+          "requireLinkedWorktree": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "repository"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "read"
+    },
+    {
+      "name": "git_switch_branch",
+      "description": "Switch to or create a local branch only in a clean working tree/index. Refuses force switching and does not push.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "create": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "repository",
+          "branch",
+          "create"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "git"
+    },
+    {
+      "name": "git_fetch",
+      "description": "Fetch a named configured HTTPS/SSH remote without submodules. Requires owner-enabled Git writes and network access. Use repository to select a nested repository.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "remote": {
+            "default": "origin",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "expectedRemoteUrlSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "repository",
+          "remote"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "requiredScope": "git"
+    },
+    {
+      "name": "git_pull",
+      "description": "Fast-forward a clean repository from a named configured HTTPS/SSH remote; never rebase, merge divergent history or recurse into submodules. Requires Git network access.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "remote": {
+            "default": "origin",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "expectedRemoteUrlSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedHead": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedBranch": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "projectId",
+          "repository",
+          "remote"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "requiredScope": "git"
+    },
+    {
+      "name": "git_push",
+      "description": "Push HEAD to one branch on a named configured HTTPS/SSH remote, without force, deletion or tags. Requires the owner to separately enable Git push.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "description": "Required when more than one authorized device is online",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Project ID from list_devices"
+          },
+          "repository": {
+            "default": ".",
+            "description": "Repository directory relative to the project root; absolute paths require device-wide file access",
+            "type": "string",
+            "maxLength": 4096
+          },
+          "remote": {
+            "default": "origin",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "expectedRemoteUrlSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedHead": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedBranch": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "projectId",
+          "repository",
+          "remote"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "requiredScope": "git"
+    },
+    {
+      "name": "submit_event",
+      "description": "Submit a one-sentence instruction to an administrator-bound runtime scope. Requires a write grant to that exact device/project. Replies may include the original sessionId; optional dedupeKey prevents duplicate delivery. Runs asynchronously on the Server.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "scopeKey": {
+            "type": "string",
+            "pattern": "^(?:proj|dev):[A-Za-z0-9_.:-]{1,120}$"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+          },
+          "dedupeKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "sessionId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "scopeKey",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScope": "write"
+    }
+  ],
+  "runnerProtocol": {
+    "runExecute": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "run.execute"
+        },
+        "eventId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "sessionId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "scopeKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "projectSlug": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "harness": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex",
+            "pi"
+          ]
+        },
+        "principal": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "agentRole": {
+              "type": "string",
+              "enum": [
+                "worker",
+                "supervisor",
+                "observer"
+              ]
+            },
+            "bindingMode": {
+              "type": "string",
+              "enum": [
+                "bound_projects",
+                "none"
+              ]
+            },
+            "displayName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "scopes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write",
+                  "execute",
+                  "git"
+                ]
+              }
+            },
+            "devices": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projects": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projectGrants": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "tools": {
+              "maxItems": 100,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "authorizationId": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "authorizationExpiresAt": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "authorizationRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "machineAccess": {
+              "type": "boolean"
+            },
+            "unrestrictedExecution": {
+              "type": "boolean"
+            },
+            "runtimeWorktreeOnly": {
+              "type": "boolean"
+            },
+            "credentialExpiresAt": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "assist": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "localConsentRevision": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "sessionId",
+                "localConsentRevision"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "id",
+            "scopes",
+            "devices",
+            "projects"
+          ],
+          "additionalProperties": false
+        },
+        "vendorSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "worktreePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "branchName": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "useIsolatedWorktree": {
+          "type": "boolean"
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 131072
+        },
+        "oneShotApprovedDigest": {
+          "type": "object",
+          "properties": {
+            "cmdDigest": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "cmdDigest",
+            "expiresAt"
+          ],
+          "additionalProperties": false
+        },
+        "maxTurns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "timeoutMs": {
+          "default": 900000,
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 3600000
+        },
+        "readOnly": {
+          "default": false,
+          "type": "boolean"
+        },
+        "memoryIndex": {
+          "type": "string",
+          "maxLength": 25600
+        },
+        "replaceMemoryIndex": {
+          "type": "boolean"
+        },
+        "maintenance": {
+          "default": false,
+          "type": "boolean"
+        },
+        "recentAlerts": {
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fingerprint": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "critical"
+                ]
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "createdAt": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "fingerprint",
+              "level",
+              "title",
+              "body",
+              "createdAt"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "type",
+        "eventId",
+        "sessionId",
+        "scopeKey",
+        "projectSlug",
+        "harness",
+        "principal",
+        "useIsolatedWorktree",
+        "prompt",
+        "maxTurns",
+        "timeoutMs",
+        "readOnly",
+        "maintenance"
+      ],
+      "additionalProperties": false
+    },
+    "runInitAck": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "run.init_ack"
+        },
+        "eventId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "sessionId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "vendorSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "worktreePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "branchName": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "memoryIndex": {
+          "type": "string",
+          "maxLength": 25600
+        }
+      },
+      "required": [
+        "type",
+        "eventId",
+        "sessionId",
+        "worktreePath",
+        "branchName"
+      ],
+      "additionalProperties": false
+    },
+    "runFinished": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "run.finished"
+        },
+        "eventId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "sessionId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "vendorSessionId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "deferred",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "finalText": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "diffStat": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "memoryIndex": {
+          "type": "string",
+          "maxLength": 25600
+        }
+      },
+      "required": [
+        "type",
+        "eventId",
+        "sessionId",
+        "outcome",
+        "finalText"
+      ],
+      "additionalProperties": false
+    },
+    "bridgeAction": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "set_followup"
+            },
+            "delaySec": {
+              "type": "integer",
+              "minimum": 15,
+              "maximum": 86400
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            }
+          },
+          "required": [
+            "kind",
+            "delaySec",
+            "prompt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "delegate_peer"
+            },
+            "targetHarness": {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi"
+              ]
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32768
+            }
+          },
+          "required": [
+            "kind",
+            "targetHarness",
+            "prompt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "send_outbox"
+            },
+            "level": {
+              "type": "string",
+              "enum": [
+                "info",
+                "warn",
+                "critical"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16384
+            },
+            "fingerprint": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "kind",
+            "level",
+            "title",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ask_permission"
+            },
+            "toolName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "toolArgs": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            "riskReason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "diffPreview": {
+              "type": "string",
+              "maxLength": 24000
+            }
+          },
+          "required": [
+            "kind",
+            "toolName",
+            "toolArgs",
+            "riskReason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "defaultRuntimeLimits": {
+    "maxTurnsPerRun": 20,
+    "maxFollowupsChain": 5,
+    "hourlyScopeTokenCap": 250000,
+    "deferredApprovalTtlMs": 14400000,
+    "memoryIndexLines": 200,
+    "memoryIndexBytes": 25600,
+    "compactAtTokens": 68000,
+    "runTimeoutMs": 300000,
+    "maxRunsPerHour": 12
+  },
+  "hardRuntimeLimits": {
+    "APPROVAL_HOT_WAIT_MS": 45000,
+    "DEFERRED_APPROVAL_TTL_MS": 14400000,
+    "MAX_FOLLOWUP_DEPTH": 5,
+    "MAX_RUNS_PER_HOUR": 12,
+    "MAX_TURNS_PER_RUN": 20
+  },
+  "memoryIndexHardLimits": {
+    "bytes": 25600,
+    "lines": 200
+  },
+  "behavioralValidation": [
+    "tests/architecture-contracts.test.ts",
+    "tests/delegation-mcp.test.ts",
+    "tests/protocol.test.ts",
+    "tests/runtime-memory.test.ts",
+    "tests/harness-worktree.test.ts",
+    "tests/permissions.test.ts",
+    "tests/runtime-security.test.ts"
+  ]
+}

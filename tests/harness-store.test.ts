@@ -32,14 +32,18 @@ test('runtime session pointers migrate incrementally and round-trip across creat
   assert.equal(store.getSession('historic-session')?.harness, undefined);
   store.upsertScope(binding('new'));
   const session = store.createSession('new', 20, {
-    harness: 'codex', vendorSessionId: 'thread-42', worktreePath: 'C:/work/repo', branchName: 'ha/run-42',
+    harness: 'codex', model: 'gpt-5.4-mini', vendorSessionId: 'thread-42', worktreePath: 'C:/work/repo', branchName: 'ha/run-42',
     lastSummary: 'Implemented the change.', lastDiffStat: '2 files changed', turnCount: 7, runnerId: 'runner-a',
   });
   assert.equal(session.harness, 'codex');
+  assert.equal(session.model, 'gpt-5.4-mini');
+  session.model = 'gpt-5.4';
   session.lastSummary = 'Final summary';
   session.turnCount = 8;
   store.saveSession(session);
   assert.deepEqual(store.getSession(session.id), session);
+  assert.deepEqual(store.listSessions('new'), [session]);
+  assert.equal(store.listSessions().find(item => item.id === session.id)?.model, 'gpt-5.4');
   const oldApiSession = { id: session.id, scopeKey: session.scopeKey, status: session.status,
     messages: session.messages, tokenEst: session.tokenEst, followupDepth: session.followupDepth, updatedAt: session.updatedAt } as RuntimeSession;
   store.saveSession(oldApiSession);
@@ -50,8 +54,11 @@ test('runtime session pointers migrate incrementally and round-trip across creat
   let piSession = store.saveSession(switched);
   assert.equal(piSession.harness, 'pi');
   assert.equal(piSession.vendorSessionId, undefined, 'switching harness clears a stale vendor session ID');
+  assert.equal(piSession.model, undefined, 'switching harness clears the previous model even when the saved object still contains it');
+  assert.equal(store.getSession(session.id)?.model, undefined);
+  assert.equal(store.listSessions('new')[0]?.model, undefined);
   assert.equal(piSession.worktreePath, 'C:/work/repo', 'harness switches retain the worktree');
-  piSession = store.saveSession({ ...piSession, vendorSessionId: 'pi-session-9' });
+  piSession = store.saveSession({ ...piSession, model: 'provider/pi-model', vendorSessionId: 'pi-session-9' });
   const sameHarnessLegacySave = { id: piSession.id, scopeKey: piSession.scopeKey, status: piSession.status,
     messages: piSession.messages, tokenEst: piSession.tokenEst, followupDepth: piSession.followupDepth, updatedAt: piSession.updatedAt } as RuntimeSession;
   store.saveSession(sameHarnessLegacySave);
@@ -63,6 +70,66 @@ test('runtime session pointers migrate incrementally and round-trip across creat
   store = new RuntimeStore(db);
   assert.deepEqual(store.getSession(session.id), piSession);
   assert.equal(store.getSession('historic-session')?.id, 'historic-session');
+});
+
+test('existing session pointers gain a model column without losing their metadata', t => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'homeagent-model-migration-'));
+  const filename = path.join(directory, 'runtime.sqlite');
+  let db = new DatabaseSync(filename);
+  t.after(() => { if (db.isOpen) db.close(); rmSync(directory, { recursive: true, force: true }); });
+  db.exec(runtimeSchema.replace(', model TEXT', ''));
+  assert.equal(db.prepare('PRAGMA table_info(runtime_session_pointers)').all().some(row => row.name === 'model'), false);
+  db.prepare('INSERT INTO runtime_scopes VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run('legacy', 'legacy-device', 'legacy-project', 1, 1, 1, 1, 1, 1, 1, null, null);
+  db.prepare('INSERT INTO runtime_sessions VALUES(?,?,?,?,?,?,?)').run('legacy-session', 'legacy', 'idle', '[]', 0, 0, 10);
+  db.prepare('INSERT INTO runtime_session_pointers VALUES(?,?,?,?,?,?,?,?,?)')
+    .run('legacy-session', 'codex', 'legacy-thread', 'C:/work/legacy', 'ha/legacy', 'Saved summary', '1 file changed', 3, 'legacy-runner');
+  db.close(); db = new DatabaseSync(filename);
+
+  let store = new RuntimeStore(db);
+  assert.equal(db.prepare('PRAGMA table_info(runtime_session_pointers)').all().find(row => row.name === 'model')?.type, 'TEXT');
+  assert.equal(db.prepare('SELECT model FROM runtime_session_pointers WHERE session_id=?').get('legacy-session')?.model, null);
+  const legacy: RuntimeSession = { id: 'legacy-session', scopeKey: 'legacy', status: 'idle', messages: [], tokenEst: 0,
+    followupDepth: 0, updatedAt: 10, harness: 'codex', vendorSessionId: 'legacy-thread', worktreePath: 'C:/work/legacy',
+    branchName: 'ha/legacy', lastSummary: 'Saved summary', lastDiffStat: '1 file changed', turnCount: 3, runnerId: 'legacy-runner' };
+  assert.deepEqual(store.getSession(legacy.id), legacy);
+  assert.deepEqual(store.listSessions('legacy'), [legacy]);
+  const updated = store.saveSession({ ...legacy, model: 'gpt-5.4' });
+  assert.deepEqual(updated, { ...legacy, model: 'gpt-5.4' });
+
+  db.close(); db = new DatabaseSync(filename); store = new RuntimeStore(db);
+  assert.equal(db.prepare('PRAGMA table_info(runtime_session_pointers)').all().filter(row => row.name === 'model').length, 1);
+  assert.deepEqual(store.getSession(legacy.id), updated);
+  assert.deepEqual(store.listSessions('legacy'), [updated]);
+});
+
+test('session models accept the 256-byte boundary when creating and saving', t => {
+  const db = new DatabaseSync(':memory:'); t.after(() => db.close());
+  const store = new RuntimeStore(db); store.upsertScope(binding());
+  for (const model of ['x'.repeat(256), 'é'.repeat(128)]) {
+    assert.equal(Buffer.byteLength(model), 256);
+    const session = store.createSession('scope', 20, { harness: 'codex', model });
+    assert.equal(session.model, model);
+    const updated = store.saveSession({ ...session, model });
+    assert.equal(updated.model, model);
+    assert.equal(store.getSession(session.id)?.model, updated.model);
+    assert.equal(store.listSessions('scope').find(item => item.id === session.id)?.model, updated.model);
+  }
+});
+
+for (const [description, model] of [
+  ['empty', ''], ['spaces only', '   '], ['tab only', '\t'], ['NUL', 'model\0suffix'],
+  ['carriage return', 'model\rsuffix'], ['line feed', 'model\nsuffix'],
+  ['257 ASCII bytes', 'x'.repeat(257)], ['258 UTF-8 bytes', 'é'.repeat(129)],
+] as const) for (const operation of ['create', 'save'] as const) test(`session ${operation} rejects a model containing ${description}`, t => {
+  const db = new DatabaseSync(':memory:'); t.after(() => db.close());
+  const store = new RuntimeStore(db); store.upsertScope(binding());
+  const session = store.createSession('scope', 20, { harness: 'codex', model: 'gpt-5.4' });
+  assert.throws(() => operation === 'create'
+    ? store.createSession('scope', 20, { harness: 'codex', model })
+    : store.saveSession({ ...session, model }), { message: 'Invalid session model' });
+  assert.deepEqual(store.getSession(session.id), session, 'rejected metadata leaves the saved session intact');
+  assert.deepEqual(store.listSessions('scope'), [session], 'rejected metadata cannot add a session');
 });
 
 test('hourly run reservations are atomic, capped, reset by hour, and durable over restart', t => {

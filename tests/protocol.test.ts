@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createHomeServer } from '../src/server/app.js';
+import { runProgressSchema } from '../src/shared/protocol-v2.js';
 import { fixture, freePort } from './helpers.js';
 
 test('official v2 client negotiates 2026 discovery/envelopes while legacy 2025 remains usable', async t => {
@@ -26,7 +27,9 @@ test('official v2 client negotiates 2026 discovery/envelopes while legacy 2025 r
         const body = JSON.parse(init.body);
         requests.push({ method: body.method, version: body.params?._meta?.['io.modelcontextprotocol/protocolVersion'] });
       }
-      return fetch(input, init);
+      const response = await fetch(input, init);
+      assert.equal(response.headers.get('mcp-session-id'), null, 'stateless MCP must not create transport sessions');
+      return response;
     },
   });
   await modern.connect(transport);
@@ -72,4 +75,29 @@ test('official v2 client negotiates 2026 discovery/envelopes while legacy 2025 r
   assert.equal(unsupported.status, 400);
   const rejected = await unsupported.json() as any;
   assert.ok(rejected.error); assert.ok(!rejected.result);
+});
+
+test('run progress accepts legacy summaries and optional models within the UTF-8 byte limit', () => {
+  const progress = { type: 'run.progress' as const, eventId: randomUUID(), sessionId: randomUUID(), summary: 'Inspecting the project' };
+  assert.deepEqual(runProgressSchema.parse(progress), progress);
+  for (const model of ['gpt-5.4', 'anthropic/claude-sonnet-4-6', 'x'.repeat(256), 'é'.repeat(128)]) {
+    const reported = { ...progress, summary: '', model };
+    assert.deepEqual(runProgressSchema.parse(reported), reported, 'a model-only update may have an empty summary');
+  }
+});
+
+for (const [description, model] of [
+  ['empty', ''], ['spaces only', '   '], ['tab only', '\t'], ['NUL', 'model\0suffix'],
+  ['carriage return', 'model\rsuffix'], ['line feed', 'model\nsuffix'],
+  ['257 ASCII bytes', 'x'.repeat(257)], ['258 UTF-8 bytes', 'é'.repeat(129)],
+  ['number', 42], ['boolean', true], ['null', null], ['array', ['gpt-5.4']], ['object', { name: 'gpt-5.4' }],
+] as const) test(`run progress rejects a model that is ${description}`, () => {
+  const progress = { type: 'run.progress', eventId: randomUUID(), sessionId: randomUUID(), summary: 'Inspecting', model };
+  assert.equal(runProgressSchema.safeParse(progress).success, false);
+});
+
+test('run progress rejects unknown extra keys with and without a model', () => {
+  const progress = { type: 'run.progress', eventId: randomUUID(), sessionId: randomUUID(), summary: 'Inspecting' };
+  assert.equal(runProgressSchema.safeParse({ ...progress, unexpected: true }).success, false);
+  assert.equal(runProgressSchema.safeParse({ ...progress, model: 'gpt-5.4', unexpected: true }).success, false);
 });

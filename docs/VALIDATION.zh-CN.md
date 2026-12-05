@@ -12,7 +12,7 @@
 
 ## v2.0.0 本地 CLI 编排
 
-2026-12-04，本地 Windows Node 24.14.1 执行 `npm run verify`：类型检查、干净构建、**591/591 测试**及发布文件／凭据／Markdown 链接检查通过。发布清单覆盖 242 个文件，`npm run notices:check` 匹配 112 个锁定生产依赖，`npm audit --omit=dev --audit-level=high` 为 0 漏洞，0 失败、0 跳过。
+2026-12-04，本地 Windows Node 24.14.1 执行 `npm run verify`：类型检查、干净构建、**592/592 测试**及发布文件／凭据／Markdown 链接检查通过。发布清单覆盖 242 个文件，`npm run notices:check` 匹配 112 个锁定生产依赖，`npm audit --omit=dev --audit-level=high` 为 0 漏洞，0 失败、0 跳过。
 
 `licenses/http_ece-1.2.0-LICENSE.txt` 曾丢失文件末尾换行，导致 SHA-256 与已审核的上游文件不一致。已按固定上游提交将其逐字节恢复（SHA-256 `717363ac0c7f0883042868db171cfed1f4b423119249eac9bce5131291017ea8`），而不是修改校验记录。
 

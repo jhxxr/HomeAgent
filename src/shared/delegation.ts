@@ -77,7 +77,9 @@ export const delegationToolDefinitions = ([
   },
 ] satisfies Array<{ name: DelegationToolName; description: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean } }>).map(tool => ({ ...tool, inputSchema: z.toJSONSchema(delegationToolSchemas[tool.name], { target: 'draft-7' }) }));
 
-const writeTools = new Set<DelegationToolName>(['delegate_run', 'steer_or_reply', 'resolve_approval']);
+export const delegationToolScopes = {
+  delegate_run: 'write', steer_or_reply: 'write', resolve_approval: 'write', inspect_runs: 'read', list_runners: 'read',
+} satisfies Record<DelegationToolName, 'read' | 'write'>;
 
 /** Each constrained credential must explicitly name the exact delegation tool it may use. */
 export function delegationToolVisible(principal: Principal, name: DelegationToolName): boolean {
@@ -86,6 +88,5 @@ export function delegationToolVisible(principal: Principal, name: DelegationTool
   if ((current.authorizationExpiresAt ?? Infinity) <= Date.now() || (current.credentialExpiresAt ?? Infinity) <= Date.now()) return false;
   if (current.devices?.length === 0 || current.projects?.length === 0) return false;
   if (current.projectGrants && !Object.entries(current.projectGrants).some(([deviceId, projects]) => projects.some(projectId => projectGranted(current, deviceId, projectId)))) return false;
-  if (writeTools.has(name)) return current.scopes.includes('write');
-  return current.scopes.includes('read');
+  return current.scopes.includes(delegationToolScopes[name]);
 }

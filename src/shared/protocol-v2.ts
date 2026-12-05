@@ -30,7 +30,7 @@ export const runInitAckSchema = z.object({
   vendorSessionId: z.string().min(1).max(4096).optional(), worktreePath: singleLine, branchName: z.string().max(256),
   memoryIndex: memoryIndexSchema.optional(),
 }).strict();
-export const runProgressSchema = z.object({ type: z.literal('run.progress'), eventId: identifier, sessionId: identifier, summary: boundedText(2048) }).strict();
+export const runProgressSchema = z.object({ type: z.literal('run.progress'), eventId: identifier, sessionId: identifier, summary: boundedText(2048), model: boundedText(256).refine(value => value.trim().length > 0 && !/[\0\r\n]/.test(value)).optional() }).strict();
 export const runBridgeRequestSchema = z.object({
   type: z.literal('run.bridge_request'), requestId: identifier, eventId: identifier, sessionId: identifier, scopeKey: singleLine, action: bridgeActionSchema,
 }).strict();
@@ -66,6 +66,7 @@ export const serverToRunnerV2Schema = z.discriminatedUnion('type', [runExecuteSc
 export type RunnerToServerMsg = z.infer<typeof runnerToServerV2Schema>;
 export type ServerToRunnerMsg = z.infer<typeof serverToRunnerV2Schema>;
 export const LOCAL_HARNESS_CAPABILITY = 'local_harness_v2';
+export const LOCAL_HARNESS_MODEL_CAPABILITY = 'local_harness_model_v1';
 export function parseV2Frame(raw: string, direction: 'runner' | 'server') {
   if (Buffer.byteLength(raw) > MAX_FRAME) throw new Error('Runtime frame exceeds transport limit');
   return (direction === 'runner' ? runnerToServerV2Schema : serverToRunnerV2Schema).parse(JSON.parse(raw));

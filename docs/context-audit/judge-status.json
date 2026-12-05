@@ -1,0 +1,11 @@
+{
+  "status": "unavailable",
+  "providerInstanceId": "claudeAgent",
+  "requestedModel": "claude-opus-5-5",
+  "executedModel": null,
+  "samplesGraded": 0,
+  "failure": "Claude gave up after repeated API errors. The selected model may not exist or the current account may lack access.",
+  "threadLink": "t3-thread://v2/90c8eb6f-9feb-43f9-99cb-3863a844a473/thread:delegated-task:command%3Amcp%3Acd301569-cabb-4c6e-82d9-e27d29adfe45%3Adelegate-task%3Af1d1db0a-45e1-4c32-928a-93cef6588ffd",
+  "scoresImputed": false,
+  "providerOrModelSwitched": false
+}

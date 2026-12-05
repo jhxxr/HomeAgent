@@ -7,9 +7,81 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { approvalDigest } from '../src/shared/approval-digest.js';
 import { runHarnessTurn, type HarnessTurnOptions, type HarnessKind } from '../src/runner/harnesses/index.js';
+import { harnessModel } from '../src/runner/harnesses/types.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/harness-cli.mjs', import.meta.url));
 const kinds: HarnessKind[] = ['claude', 'codex', 'pi'];
+
+test('harnessModel: model strings pass through and surrounding whitespace is trimmed', () => {
+  assert.equal(harnessModel('claude-opus-4-6'), 'claude-opus-4-6');
+  assert.equal(harnessModel(' \t anthropic/claude-opus-4-6 \t '), 'anthropic/claude-opus-4-6');
+});
+
+test('harnessModel: every model and provider field alias is accepted and trimmed', () => {
+  for (const modelField of ['id', 'model', 'modelId', 'model_id']) {
+    assert.equal(harnessModel({ [modelField]: ' fixture-model ' }), 'fixture-model', modelField);
+    for (const providerField of ['provider', 'providerName', 'provider_name']) {
+      assert.equal(harnessModel({ [modelField]: ' fixture-model ', [providerField]: ' fixture-provider ' }),
+        'fixture-provider/fixture-model', `${modelField}/${providerField}`);
+    }
+  }
+});
+
+test('harnessModel: object aliases follow nullish precedence', () => {
+  assert.equal(harnessModel({ id: 'first', model: 'second', modelId: 'third', model_id: 'fourth' }), 'first');
+  assert.equal(harnessModel({ id: null, model: 'second', modelId: 'third', model_id: 'fourth' }), 'second');
+  assert.equal(harnessModel({ id: undefined, model: null, modelId: 'third', model_id: 'fourth' }), 'third');
+  assert.equal(harnessModel({ id: null, model: undefined, modelId: null, model_id: 'fourth' }), 'fourth');
+  assert.equal(harnessModel({ model: 'model', provider: 'first', providerName: 'second', provider_name: 'third' }), 'first/model');
+  assert.equal(harnessModel({ model: 'model', provider: null, providerName: 'second', provider_name: 'third' }), 'second/model');
+  assert.equal(harnessModel({ model: 'model', provider: undefined, providerName: null, provider_name: 'third' }), 'third/model');
+  assert.equal(harnessModel({ id: '', model: 'fallback' }), undefined);
+  assert.equal(harnessModel({ id: 1, model: 'fallback' }), undefined);
+});
+
+test('harnessModel: qualified models do not receive a second provider prefix', () => {
+  assert.equal(harnessModel({ model: ' other/model ', provider: ' provider ' }), 'other/model');
+  assert.equal(harnessModel({ model: 'nested/model/name', provider: 'provider' }), 'nested/model/name');
+});
+
+test('harnessModel: the model limit counts UTF-8 bytes after trimming', () => {
+  for (const boundary of ['m'.repeat(256), 'é'.repeat(128)]) {
+    assert.equal(harnessModel(` ${boundary} `), boundary);
+    assert.equal(harnessModel({ model: boundary }), boundary);
+    assert.equal(harnessModel(`${boundary}m`), undefined);
+    assert.equal(harnessModel({ model: `${boundary}m` }), undefined);
+  }
+});
+
+test('harnessModel: empty, non-string and control-character model values are rejected', () => {
+  for (const value of ['', ' \t ', undefined, null, false, 42, {}, [], ['model'], { id: 1 }, { model: false }, { modelId: [] }, { model_id: {} }]) {
+    assert.equal(harnessModel(value), undefined, JSON.stringify(value));
+  }
+  for (const control of ['\0', '\r', '\n']) {
+    const model = `model${control}name`;
+    assert.equal(harnessModel(model), undefined, JSON.stringify(model));
+    assert.equal(harnessModel({ model, provider: 'provider' }), undefined, JSON.stringify(model));
+  }
+});
+
+test('harnessModel: provider prefixes require a nonempty string of at most 64 UTF-8 bytes without NUL, CR or LF', () => {
+  for (const provider of ['p'.repeat(64), 'é'.repeat(32)]) {
+    assert.equal(harnessModel({ model: 'model', provider: ` ${provider} ` }), `${provider}/model`);
+    assert.equal(harnessModel({ model: 'model', provider: `${provider}p` }), 'model');
+  }
+  for (const provider of ['', ' \t ', 42, false, {}, [], 'bad\0provider', 'bad\rprovider', 'bad\nprovider']) {
+    assert.equal(harnessModel({ model: 'model', provider }), 'model', JSON.stringify(provider));
+  }
+  assert.equal(harnessModel({ model: 'm'.repeat(256), provider: 'p'.repeat(65) }), 'm'.repeat(256));
+});
+
+test('harnessModel: the final qualified model must also fit in 256 UTF-8 bytes', () => {
+  for (const provider of ['p', 'é']) {
+    const model = 'm'.repeat(255 - Buffer.byteLength(provider));
+    assert.equal(harnessModel({ model, provider }), `${provider}/${model}`);
+    assert.equal(harnessModel({ model: `${model}m`, provider }), undefined);
+  }
+});
 
 async function setup(kind: HarnessKind, scenario = 'normal', overrides: Partial<HarnessTurnOptions> = {}) {
   // Windows CI TEMP can be an 8.3 alias, so keep the fixture on its canonical path.
@@ -17,6 +89,7 @@ async function setup(kind: HarnessKind, scenario = 'normal', overrides: Partial<
   const logPath = join(directory, 'protocol.json');
   const initialized: string[] = [];
   const progress: string[] = [];
+  const models: string[] = [];
   const approvals: Array<{ name: string; args: Record<string, unknown> }> = [];
   const options: HarnessTurnOptions = {
     harnessInfo: { kind, executablePath: process.execPath, nodeScriptPath: fixture, version: 'mock' },
@@ -26,10 +99,11 @@ async function setup(kind: HarnessKind, scenario = 'normal', overrides: Partial<
     prompt: JSON.stringify({ scenario, logPath }), maxTurns: 4, readOnly: kind === 'pi',
     timeoutMs: 10000, rpcTimeoutMs: 5000, shutdownGraceMs: 100,
     onInitSession: id => initialized.push(id), onProgress: text => progress.push(text),
+    onModel: model => models.push(model),
     onApprovalGate: async (name, args) => { approvals.push({ name, args }); return 'allow'; },
     wasDeferredRef: { deferred: false }, ...overrides,
   };
-  return { directory, logPath, options, initialized, progress, approvals,
+  return { directory, logPath, options, initialized, progress, models, approvals,
     log: async () => JSON.parse(await readFile(logPath, 'utf8')),
     dispose: () => rm(directory, { recursive: true, force: true }),
   };
@@ -50,6 +124,8 @@ for (const kind of kinds) {
       const result = await runHarnessTurn(state.options);
       assert.equal(result.finalText, 'fixture final ✓');
       assert.equal(result.deferred, false);
+      assert.equal(result.model, undefined);
+      assert.deepEqual(state.models, []);
       assert.equal(state.initialized.length, 1);
       assert.equal(result.vendorSessionId, state.initialized[0]);
       if (kind !== 'codex') assert.ok(state.progress.some(text => text.includes('Read') || text.includes('read')));
@@ -90,6 +166,18 @@ for (const kind of kinds) {
         assert.deepEqual(log.requests.slice(0, 3).map((message: any) => message.type), ['get_state', 'get_commands', 'prompt']);
       }
     } finally { await state.dispose(); }
+  });
+
+  test(`${kind}: CLI models are returned and reported once across repeated model fields`, async () => {
+    for (const scenario of ['model', 'model-message']) {
+      const state = await setup(kind, scenario);
+      try {
+        const result = await runHarnessTurn(state.options);
+        assert.equal(result.finalText, 'fixture final ✓', scenario);
+        assert.equal(result.model, `${kind}/fixture-model`, scenario);
+        assert.deepEqual(state.models, [`${kind}/fixture-model`], scenario);
+      } finally { await state.dispose(); }
+    }
   });
 
   test(`${kind}: resume preserves the vendor session and excludes historical text`, async () => {

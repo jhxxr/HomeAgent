@@ -10,7 +10,7 @@ import { JobMirror, type JobRecord } from './jobs.js';
 import { configuredProjects, projectCatalog } from './projects.js';
 import { Calendar, type CalendarConfig } from './calendar.js';
 import type { ProbeCommand, ScopeBinding } from '../runtime/types.js';
-import { LOCAL_HARNESS_CAPABILITY, runnerToServerV2Schema, runExecuteSchema, type RunExecute, type RunFinished, type RunBridgeRequest, type RunBridgeResponse, type RunnerToServerMsg } from '../shared/protocol-v2.js';
+import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, runnerToServerV2Schema, runExecuteSchema, type RunExecute, type RunFinished, type RunBridgeRequest, type RunBridgeResponse, type RunnerToServerMsg } from '../shared/protocol-v2.js';
 
 interface Connection {
   socket: WebSocket; ready: boolean; alive: boolean; inFlight: number; instanceId: string; reconciled: boolean;
@@ -147,7 +147,7 @@ export class Hub {
           const families = [...new Set(this.store.all<ClientToken>('tokens').filter(token => !token.revoked && token.expires > Date.now()).map(token => token.family))].slice(0, 10000);
           const authorizations = [...families.map(id => ({ id, revision: this.store.get<{ revision: number }>('authorizations', id)?.revision ?? 0 })),
             ...this.runtimeGrants(device.id)];
-          socket.send(JSON.stringify({ type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId: device.id, authorizations, runtimeFeatures: [LOCAL_HARNESS_CAPABILITY], permissions: current.permissions ?? { revision: 0, projects: [], expiresAt: null, fallbackProjects: [] } }));
+          socket.send(JSON.stringify({ type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId: device.id, authorizations, runtimeFeatures: [LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY], permissions: current.permissions ?? { revision: 0, projects: [], expiresAt: null, fallbackProjects: [] } }));
         } else if (message.type === 'assist_approved' || message.type === 'assist_ended') {
           const current = this.store.get<Device>('devices', device.id), session = current && this.assist.forDevice(current);
           if (!connection.ready || !session || session.sessionId !== message.sessionId || session.runnerInstanceId !== connection.instanceId || message.localConsentRevision !== session.localConsentRevision) throw new Error('Invalid local consent receipt');

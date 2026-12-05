@@ -14,6 +14,13 @@ async function walk(directory) {
 }
 await walk('src');
 const problems = architectureProblems(sources);
+const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+if (Object.keys({ ...manifest.dependencies, ...manifest.devDependencies, ...manifest.optionalDependencies }).includes('node-pty')) {
+  problems.push('package.json: PTY dependencies bypass the JSON/RPC harness boundary');
+}
+if (Object.keys(manifest.imports ?? {}).length) problems.push('package.json: import aliases require explicit layer resolution before use');
+const config = JSON.parse(await readFile(path.join(root, 'tsconfig.json'), 'utf8'));
+if (config.compilerOptions?.paths || config.compilerOptions?.baseUrl) problems.push('tsconfig.json: module aliases require explicit layer resolution before use');
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exitCode = 1;

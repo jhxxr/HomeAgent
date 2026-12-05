@@ -2,7 +2,7 @@ import { lstat, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { HarnessProcess, deferred, queryHarness } from './harness-process.js';
 import { toSpawnSpec } from './resolve-cli.js';
-import { BRIDGE_TOOL_NAMES, boundedText, harnessEnvironment, record, sessionId, validateTurn, type HarnessTurnOptions, type HarnessTurnResult } from './types.js';
+import { BRIDGE_TOOL_NAMES, boundedText, harnessEnvironment, harnessModel, record, sessionId, validateTurn, type HarnessTurnOptions, type HarnessTurnResult } from './types.js';
 
 const COMMAND_APPROVAL = 'item/commandExecution/requestApproval';
 const FILE_APPROVAL = 'item/fileChange/requestApproval';
@@ -194,11 +194,17 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
   let threadId = '';
   let turnId = '';
   let finalText = '';
+  let modelId: string | undefined;
   let success = false;
+  const reportModel = (value: unknown) => {
+    const detected = harnessModel(value);
+    if (detected && detected !== modelId) { modelId = detected; options.onModel?.(detected); }
+  };
   const tools = new Set<string>();
   const messageTexts = new Map<string, string>();
   let finalAnswerId = '';
   const rememberText = (item: Record<string, unknown>) => {
+    reportModel(item.model ?? item.modelId ?? item.model_id);
     const id = sessionId(item.id);
     if (typeof item.text !== 'string') throw new Error('Invalid Codex assistant message');
     if (!messageTexts.has(id) && messageTexts.size >= 512) throw new Error('Codex message limit exceeded');
@@ -327,6 +333,8 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
     }
     if (!['item/started', 'item/completed', 'item/agentMessage/delta', 'turn/started', 'turn/completed'].includes(method)) return;
     const params = record(message.params);
+    if (method === 'turn/started' || method === 'turn/completed') reportModel(record(params.turn).model ?? params.model);
+    else reportModel(params.model);
     // Turn lifecycle notifications carry the ID in turn.id, unlike item events.
     checkTurn(params, method === 'turn/started' || method === 'turn/completed' ? record(params.turn).id : params.turnId);
     if (method === 'item/agentMessage/delta') {
@@ -366,10 +374,12 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
     const policy = { cwd: options.worktreePath, approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandbox: 'read-only' };
     // Keep the base sandbox read-only even for writable turns. Any escape from it
     // must be explicitly approved; no workspace write blanket grant is issued.
-    const thread = await processHandle.request('codex', options.vendorSessionId ? 'thread/resume' : 'thread/start', {
+    const threadResult = await processHandle.request('codex', options.vendorSessionId ? 'thread/resume' : 'thread/start', {
       ...policy, ...(options.vendorSessionId ? { threadId: options.vendorSessionId, excludeTurns: true } : { ephemeral: false }),
     });
-    threadId = sessionId(record(thread.thread).id);
+    const thread = record(threadResult.thread);
+    reportModel(thread.model ?? thread.modelId ?? thread.model_id);
+    threadId = sessionId(thread.id);
     if (options.vendorSessionId && threadId !== options.vendorSessionId) throw new Error('Codex resumed a different thread');
     options.onInitSession(threadId);
     const turn = await processHandle.race(Promise.race([
@@ -380,13 +390,15 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
       processHandle.deferredSignal.promise.then(() => null),
     ]));
     if (turn) {
-      const id = sessionId(record(turn.turn).id);
+      const responseTurn = record(turn.turn);
+      const id = sessionId(responseTurn.id);
+      reportModel(responseTurn.model ?? responseTurn.modelId ?? responseTurn.model_id);
       if (turnId && turnId !== id) throw new Error('Codex returned an unexpected turn');
       turnId = id;
       await processHandle.race(Promise.race([done.promise, processHandle.deferredSignal.promise]));
     }
     success = true;
-    return { vendorSessionId: threadId, finalText, deferred: options.wasDeferredRef.deferred };
+    return { vendorSessionId: threadId, finalText, deferred: options.wasDeferredRef.deferred, ...(modelId ? { model: modelId } : {}) };
   } finally {
     await processHandle.close(success, options.wasDeferredRef.deferred, (!success || options.wasDeferredRef.deferred) && threadId && turnId
       ? { id: 'ha-interrupt', method: 'turn/interrupt', params: { threadId, turnId } } : undefined);

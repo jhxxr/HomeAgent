@@ -33,7 +33,15 @@ function interactiveTerminal(color = false) {
   const click = (x: number, y: number) => key(`\x1b[<0;${x};${y}M\x1b[<0;${x};${y}m`);
   const clickLabel = (label: string) => { const p = point(label); click(p.x, p.y); };
   const hover = (x: number, y: number) => key(`\x1b[<35;${x};${y}M`);
-  return { ui, input, chunks, stream, key, click, clickLabel, point, hover };
+  const screen = () => {
+    const frame = chunks.findLast(chunk => chunk.includes(`\x1b[${stream.rows};1H`)) ?? '';
+    const lines = Array<string>(stream.rows).fill('');
+    for (const match of frame.matchAll(/\x1b\[(\d+);1H\x1b\[2K(.*?)(?=\x1b\[\d+;1H|\x1b\[H|$)/g)) {
+      lines[Number(match[1]) - 1] = stripAnsi(match[2] ?? '');
+    }
+    return lines;
+  };
+  return { ui, input, chunks, stream, key, click, clickLabel, point, hover, screen };
 }
 
 test('unsigned-in welcome screen remains full-screen and Enter starts login', async t => {
@@ -381,4 +389,214 @@ test('an already-confirmed system change does not report cancellation after it h
   assert.equal(signal.aborted, false);
   complete();
   await applying;
+});
+
+test('help opens without completing the current action and scrolls at 80×24 and 30×8', async t => {
+  const f = interactiveTerminal(); t.after(() => f.ui.stop());
+  f.ui.setState('connected');
+  const action = f.ui.waitForAction();
+  let settled = false;
+  void action.then(() => { settled = true; });
+  for (const [columns, rows] of [[80, 24], [30, 8]] as const) {
+    f.stream.columns = columns;
+    f.stream.rows = rows;
+    f.stream.emit('resize');
+    const overview = f.screen();
+    f.key('?');
+    const first = f.screen();
+    assert.ok(first.join('\n').includes('↑↓ / 滚轮'));
+    assert.ok(first.every(line => displayWidth(line) < columns));
+    if (rows > 8) {
+      assert.ok(first.join('\n').includes('快捷键'));
+      for (const key of ['Enter', 'Esc', 'Ctrl+C', 'r  刷新', '?  打开', 'm  切换']) assert.ok(first.join('\n').includes(key));
+    }
+    f.key('\x1b[B');
+    assert.notDeepEqual(f.screen(), first, 'Down scrolls help by one line');
+    f.key('\x1b[A');
+    assert.deepEqual(f.screen(), first);
+    f.key('\x1b[6~');
+    const page = f.screen();
+    assert.notDeepEqual(page, first, 'PageDown must move the help viewport');
+    f.key('\x1b[<64;3;4M');
+    assert.notDeepEqual(f.screen(), page, 'the wheel scrolls help without closing it');
+    f.key('\x1b[H');
+    assert.deepEqual(f.screen(), first, 'Home returns help to its first line');
+    f.key('\x1b[F');
+    assert.ok(f.screen().join('\n').includes('q  退出'), 'the final state action remains reachable');
+    f.key('?');
+    assert.deepEqual(f.screen(), overview);
+    await Promise.resolve();
+    assert.equal(settled, false, 'opening, scrolling and closing help must preserve the pending action');
+  }
+  f.key('s');
+  assert.equal(await action, 'settings');
+});
+
+test('help has clickable open and close controls and refresh remains a normal action', async t => {
+  const f = interactiveTerminal(); t.after(() => f.ui.stop());
+  const action = f.ui.waitForAction();
+  const overview = f.screen();
+  f.clickLabel('[? 帮助]');
+  assert.ok(f.screen().join('\n').includes('快捷键'));
+  f.clickLabel('[Esc 返回]');
+  assert.deepEqual(f.screen(), overview);
+  f.clickLabel('[? 帮助]');
+  f.clickLabel('[? 关闭]');
+  assert.deepEqual(f.screen(), overview);
+  f.clickLabel('[r 刷新]');
+  assert.equal(await action, 'refresh');
+  const refreshed = f.ui.waitForAction();
+  f.key('r');
+  assert.equal(await refreshed, 'refresh');
+});
+
+test('help resumes the selected menu entry and progress while question marks remain literal input', async t => {
+  const f = interactiveTerminal(); t.after(() => f.ui.stop());
+  const selection = f.ui.select('设置', [{ value: 'first', label: '第一项' }, { value: 'second', label: '第二项' }]);
+  f.key('\x1b[B');
+  const menu = f.screen();
+  f.key('?');
+  f.clickLabel('[Esc 返回]');
+  assert.deepEqual(f.screen(), menu);
+  f.key('\r');
+  assert.equal(await selection, 'second');
+  const answer = f.ui.ask('服务地址', 'https://example.com/');
+  f.key('?m');
+  assert.ok(!f.screen().join('\n').includes('快捷键'));
+  f.key('\r');
+  assert.equal(await answer, 'https://example.com/?m');
+  const progress = f.ui.progress('等待批准', ['当前设备'], signal => new Promise<void>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }));
+  f.key('?');
+  f.ui.showProgress('继续等待批准', ['已更新设备']);
+  assert.ok(f.screen().join('\n').includes('快捷键'));
+  f.clickLabel('[Esc 返回]');
+  assert.ok(f.screen().join('\n').includes('继续等待批准'));
+  assert.ok(f.screen().join('\n').includes('已更新设备'));
+  f.clickLabel('[Esc 取消]');
+  await assert.rejects(progress, TuiCancelError);
+});
+
+test('Escape closes help and Ctrl+C still exits the underlying interaction', async t => {
+  const f = interactiveTerminal(); t.after(() => f.ui.stop());
+  const action = f.ui.waitForAction();
+  f.key('?');
+  f.key('\x1b');
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.ok(!f.screen().join('\n').includes('快捷键'));
+  f.key('?');
+  f.key('\x03');
+  await assert.rejects(action, TuiExitError);
+});
+
+test('activity wheel and paging preserve scrollback, resume the live tail and clamp on resize and trim', async t => {
+  const f = interactiveTerminal(); t.after(() => f.ui.stop());
+  f.stream.columns = 80;
+  f.stream.rows = 24;
+  f.ui.setState('connected');
+  f.ui.log(Array.from({ length: 200 }, (_, index) => `活动 ${index}`).join('\n'));
+  const action = f.ui.waitForAction();
+  const activity = () => f.screen().filter(line => line.startsWith('· 活动 '));
+  const footer = f.screen().slice(-3);
+  assert.ok(f.screen().join('\n').includes('· 活动 199'));
+  assert.ok(!f.screen().join('\n').includes('行未显示'));
+  f.key('\x1b[5~');
+  assert.ok(f.screen().join('\n').includes('↑ 4 行未显示'));
+  const anchored = activity();
+  assert.equal(anchored.at(-1), '· 活动 195');
+  f.ui.log('活动 200');
+  assert.deepEqual(activity(), anchored, 'new activity must preserve the visible page while scrolled back');
+  assert.ok(f.screen().join('\n').includes('↑ 5 行未显示'));
+  assert.deepEqual(f.screen().slice(-3), footer, 'paging must leave the footer and controls fixed');
+  const p = f.point('最近活动');
+  f.key(`\x1b[<64;${p.x};${p.y}M`);
+  assert.ok(f.screen().join('\n').includes('↑ 6 行未显示'));
+  f.key(`\x1b[<65;${p.x};${p.y}M`);
+  assert.deepEqual(activity(), anchored);
+  f.key('\x1b[6~'); f.key('\x1b[6~');
+  assert.ok(!f.screen().join('\n').includes('行未显示'));
+  f.ui.log('活动 201');
+  assert.equal(activity().at(-1), '· 活动 201');
+  f.key('\x1b[1;5H');
+  assert.ok(f.screen().join('\n').includes('↑ 196 行未显示'));
+  assert.equal(activity()[0], '· 活动 2');
+  f.stream.columns = 60;
+  f.stream.rows = 20;
+  f.stream.emit('resize');
+  f.key('\x1b[1;5H');
+  assert.ok(f.screen().join('\n').includes('↑ 198 行未显示'));
+  f.stream.columns = 80;
+  f.stream.rows = 24;
+  f.stream.emit('resize');
+  assert.ok(f.screen().join('\n').includes('↑ 196 行未显示'));
+  assert.equal(activity()[0], '· 活动 2');
+  f.ui.log(Array.from({ length: 200 }, (_, index) => `活动 ${index + 202}`).join('\n'));
+  assert.ok(f.screen().join('\n').includes('↑ 196 行未显示'));
+  assert.equal(activity()[0], '· 活动 202', 'only the latest 200 activity lines are retained');
+  f.key('\x1b[1;5F');
+  assert.ok(!f.screen().join('\n').includes('行未显示'));
+  assert.equal(activity().at(-1), '· 活动 401');
+  f.ui.log('活动 402');
+  assert.equal(activity().at(-1), '· 活动 402');
+  f.key('r');
+  assert.equal(await action, 'refresh');
+});
+
+test('tiny menu viewports scroll to reachable choices without covering the footer', async t => {
+  const f = interactiveTerminal(); t.after(() => f.ui.stop());
+  f.ui.setState('connected');
+  for (const [columns, rows] of [[40, 12], [30, 8]] as const) {
+    f.stream.columns = columns;
+    f.stream.rows = rows;
+    f.stream.emit('resize');
+    const selection = f.ui.select('设置', Array.from({ length: 40 }, (_, index) => ({ value: String(index), label: `选项 ${index}` })), ['说明']);
+    f.key('\x1b[F');
+    assert.ok(f.screen().join('\n').includes('选项 39'));
+    assert.ok(f.screen().every(line => displayWidth(line) < columns));
+    assert.ok(f.screen()[rows - 2]?.includes('已连接'));
+    f.clickLabel('选项 39');
+    assert.equal(await selection, '39');
+  }
+});
+
+test('tiny input and progress dialogs keep validation and long descriptions reachable', async t => {
+  const f = interactiveTerminal(); t.after(() => f.ui.stop());
+  f.stream.columns = 30;
+  f.stream.rows = 8;
+  f.ui.setState('connected');
+  const answer = f.ui.ask('设备名称', '', [], value => value ? undefined : '请输入内容');
+  assert.ok(f.screen()[3]?.includes('▏'));
+  f.key('\r');
+  assert.ok(f.screen()[3]?.includes('请输入内容'));
+  assert.ok(f.screen()[6]?.includes('已连接'));
+  f.key('机器');
+  assert.ok(f.screen()[3]?.includes('机器▏'));
+  f.key('\r');
+  assert.equal(await answer, '机器');
+  const progress = f.ui.progress('等待操作', Array.from({ length: 20 }, (_, index) => `操作 ${index}`), signal => new Promise<void>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }));
+  assert.equal(f.screen()[3], '操作 0');
+  f.key('\x1b[6~');
+  assert.equal(f.screen()[3], '操作 1');
+  f.key('\x1b[F');
+  assert.equal(f.screen()[3], '操作 19');
+  f.key('\x1b[<64;3;4M');
+  assert.equal(f.screen()[3], '操作 18');
+  assert.ok(f.screen()[6]?.includes('已连接'));
+  f.clickLabel('[Esc 取消]');
+  await assert.rejects(progress, TuiCancelError);
+});
+
+test('updateInfo refreshes engine and scope details through the existing info object', t => {
+  const f = interactiveTerminal(); t.after(() => f.ui.stop());
+  f.ui.setState('connected');
+  assert.ok(!f.screen().join('\n').includes('引擎'));
+  f.ui.updateInfo({ harnesses: ['claude', 'codex', 'pi'], workspaces: 7 });
+  assert.deepEqual(f.ui.info.harnesses, ['claude', 'codex', 'pi']);
+  assert.equal(f.ui.info.workspaces, 7);
+  assert.ok(f.screen().join('\n').includes('引擎  claude · codex · pi  范围 7 个'));
+  f.ui.updateInfo({ harnesses: [], workspaces: 0 });
+  assert.ok(f.screen().join('\n').includes('引擎  —  范围 0 个'));
 });
