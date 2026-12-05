@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.0 — Local model reporting, enforced contracts and a calmer console
+
+- Report the model each local CLI actually ran with: the Claude, Codex and Pi adapters capture it, the session record persists it, and the dashboard timeline, session details and `inspect_runs` show it in the order engine, model, Runner session ID, worktree, branch, turns. Older peers keep working because the field rides the existing progress frame behind the `local_harness_model_v1` capability, and an unreported model renders as `尚未上报`.
+- Move the runtime limits and the harness kind list into shared modules, generate the API, protocol and limit contracts from the code with `npm run contracts:check`, and fail `npm run lint` on a layer or process-execution boundary violation, an oversized instruction file or a documentation set outside its byte budget.
+- Rebuild the console management views and the dashboard shell on one token, spacing, radius and focus scale: sticky table headers inside their own scrollers, aligned numeric columns, form busy and invalid states, dialogs that stay on the panel elevation, and single-column layouts down to 360px.
+- Raise small console and dashboard text to WCAG AA against the tinted surfaces it actually sits on, including the connection state label, the online Runner count and their disconnected states, instead of measuring them against white.
+- Give the Runner TUI a scrollable `?` help overlay, 200 lines of retained log scrollback with an unread indicator and Ctrl+Home / Ctrl+End, engine and workspace summaries, an empty idle state and a diagnostics screen; remove the unreachable help action that duplicated the overlay.
+- Cache local harness discovery per process without ever caching a rejection, so one failed probe no longer breaks later turns, and keep the Runner quiet when a reconnect-time hello fails after startup already reported it.
+
 ## 2.0.3 — Windows npm harness discovery
 
 - Discover Codex and Pi installed through Windows npm shims that rewrite `PATHEXT` inline before the Node invocation; preserve support for shims that perform the rewrite inside their Node-selection branch.
