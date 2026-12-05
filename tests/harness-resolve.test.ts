@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,16 +10,76 @@ import { resolveInstalledHarness, resolveNpmCmdScript, toSpawnSpec } from '../sr
 
 const fixture = fileURLToPath(new URL('./fixtures/harness-cli.mjs', import.meta.url));
 
-async function npmInstallation(body: (suffix: string) => string) {
+async function npmInstallation(body: (suffix: string) => string, kind: 'codex' | 'pi' = 'codex', suffix = 'node_modules\\harness fixture\\cli.mjs') {
   const directory = await mkdtemp(join(tmpdir(), 'ha-shim with spaces-'));
-  const suffix = 'node_modules\\harness fixture\\cli.mjs';
-  const script = join(directory, 'node_modules', 'harness fixture', 'cli.mjs');
-  const shim = join(directory, 'codex.cmd');
+  const script = join(directory, ...suffix.split('\\'));
+  const shim = join(directory, `${kind}.cmd`);
   await mkdir(dirname(script), { recursive: true });
   await copyFile(fixture, script);
   await writeFile(shim, body(suffix));
   return { directory, script, shim, dispose: () => rm(directory, { recursive: true, force: true }) };
 }
+
+function npmGlobalShim(suffix: string, pathext: 'inline' | 'branch' = 'inline') {
+  return [
+    '@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b', ':start', 'SETLOCAL', 'CALL :find_dp0', '',
+    'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ') ELSE (', '  SET "_prog=node"',
+    ...(pathext === 'branch' ? ['  SET PATHEXT=%PATHEXT:;.JS;=;%'] : []), ')', '',
+    `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & ${pathext === 'inline' ? 'set PATHEXT=%PATHEXT:;.JS;=;% & ' : ''}"%_prog%"  "%dp0%\\${suffix}" %*`, '',
+  ].join('\r\n');
+}
+
+for (const kind of ['codex', 'pi'] as const) {
+  for (const pathext of ['inline', 'branch'] as const) {
+    test(`Windows npm ${kind} ${pathext} PATHEXT shim is discovered on PATH and probed with Node`, async t => {
+      const suffix = kind === 'codex' ? 'node_modules\\@openai\\codex\\bin\\codex.js' : 'node_modules\\@earendil-works\\pi-coding-agent\\dist\\bundle\\cli.js';
+      const state = await npmInstallation(suffix => npmGlobalShim(suffix, pathext), kind, suffix);
+      const spawned = t.mock.method(childProcess, 'spawn');
+      syncBuiltinESMExports();
+      try {
+        assert.equal(await resolveNpmCmdScript(state.shim), state.script);
+        // Keep discovery inside the fixture; Windows also needs its owned-process supervisor.
+        const path = [`"${state.directory}"`, join(state.directory, 'absent')];
+        if (process.platform === 'win32') path.push(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0'));
+        const info = await resolveInstalledHarness(kind, { platform: 'win32', env: { ...process.env, PATH: path.join(';') } });
+        assert.ok(info);
+        assert.equal(info.kind, kind);
+        assert.equal(info.executablePath, state.shim);
+        assert.equal(info.nodeScriptPath, state.script);
+        assert.equal(info.version, 'harness-fixture 1.2.3');
+        assert.deepEqual(toSpawnSpec(info), { command: process.execPath, prefixArgs: [state.script] });
+        assert.equal(spawned.mock.callCount(), 1);
+        const [command, args, options] = spawned.mock.calls[0]!.arguments;
+        assert.equal(options?.shell, false);
+        if (process.platform === 'win32') {
+          assert.equal(command, 'powershell.exe');
+          assert.equal(args[args.indexOf('-Executable') + 1], process.execPath);
+          const encoded = args[args.indexOf('-ArgumentsBase64') + 1]!;
+          assert.deepEqual(JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')), [state.script, '--version']);
+        } else {
+          assert.equal(command, process.execPath);
+          assert.deepEqual(args, [state.script, '--version']);
+        }
+      } finally {
+        spawned.mock.restore();
+        syncBuiltinESMExports();
+        await state.dispose();
+      }
+    });
+  }
+}
+
+test('Windows npm inline PATHEXT shim accepts mixed case and horizontal whitespace', async () => {
+  for (const preamble of [
+    'EnDlOcAl\t&\tGoTo\t#_UnDeFiNeD_#\t2>NuL\t||\tTiTlE\t%CoMsPeC%\t&\tSeT\tPaThExT=%pAtHeXt:;.js;=;%\t&\t',
+    'endLocal&goto #_undefined_# 2>NUL||title %COMSPEC%&set PATHEXT=%PATHEXT:;.JS;=;%&',
+  ]) {
+    const state = await npmInstallation(suffix => `\t${preamble}"%_prog%"\t\t"%dp0%\\${suffix}"\t%*\t\r\n`);
+    try {
+      assert.equal(await resolveNpmCmdScript(state.shim), state.script);
+    } finally { await state.dispose(); }
+  }
+});
 
 for (const variant of ['dp0', 'tilde', 'direct', 'managed-node'] as const) {
   test(`Windows npm ${variant} shim is stripped safely and probed with Node`, async () => {
@@ -33,6 +95,27 @@ for (const variant of ['dp0', 'tilde', 'direct', 'managed-node'] as const) {
       assert.equal(info.nodeScriptPath, state.script);
       assert.equal(info.version, 'harness-fixture 1.2.3');
       assert.deepEqual(toSpawnSpec(info), { command: process.execPath, prefixArgs: [state.script] });
+    } finally { await state.dispose(); }
+  });
+}
+
+for (const [name, body, expected] of [
+  ['arbitrary SET', (suffix: string) => npmGlobalShim(suffix).replace('set PATHEXT=%PATHEXT:;.JS;=;%', 'set NODE_OPTIONS=--require injected.cjs'), /Unrecognized/],
+  ['altered PATHEXT rewrite', (suffix: string) => npmGlobalShim(suffix).replace('%PATHEXT:;.JS;=;%', '%PATHEXT%'), /Unrecognized/],
+  ['PATHEXT wildcard lookalike', (suffix: string) => npmGlobalShim(suffix).replace(';.JS;', ';XJS;'), /Unrecognized/],
+  ['extra prefix command', (suffix: string) => npmGlobalShim(suffix).replace('& "%_prog%"', '& echo injected & "%_prog%"'), /Unrecognized/],
+  ['extra trailing command', (suffix: string) => npmGlobalShim(suffix).replace('%*', '%* & echo injected'), /Unrecognized/],
+  ['percent expansion', () => npmGlobalShim('node_modules\\%SECRET%\\cli.mjs'), /Unsafe/],
+  ['delayed expansion', () => npmGlobalShim('node_modules\\!dynamic!\\cli.mjs'), /Unsafe/],
+  ['absolute target', () => npmGlobalShim('C:\\outside.mjs'), /Unsafe/],
+  ['directory traversal', () => npmGlobalShim('..\\outside.mjs'), /escapes its directory/],
+  ['ambiguous targets', (suffix: string) => npmGlobalShim(suffix) + npmGlobalShim('node_modules\\other.mjs'), /ambiguous/],
+] as const) {
+  test(`Windows npm PATHEXT shim rejects ${name}`, async () => {
+    const state = await npmInstallation(body);
+    try {
+      await assert.rejects(resolveNpmCmdScript(state.shim), expected);
+      assert.equal(await resolveInstalledHarness('codex', { executablePath: state.shim, platform: 'win32' }), null);
     } finally { await state.dispose(); }
   });
 }
