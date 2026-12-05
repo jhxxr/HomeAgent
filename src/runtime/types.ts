@@ -1,4 +1,6 @@
 /** Provider-neutral, persisted contracts for the event-driven runtime. */
+import type { HarnessKind } from '../shared/protocol-v2.js';
+export type { HarnessKind } from '../shared/protocol-v2.js';
 export interface ToolCall { id: string; name: string; args: Record<string, unknown> }
 export interface RuntimeMessage {
   role: 'user' | 'assistant' | 'tool';
@@ -22,7 +24,6 @@ export interface RuntimeEvent {
   payload: Record<string, unknown>; status: 'pending' | 'running' | 'done' | 'failed';
   createdAt: number; startedAt: number | null; finishedAt: number | null; error: string | null;
 }
-export type HarnessKind = 'claude' | 'codex' | 'pi';
 export interface RuntimeSessionHarnessMetadata {
   harness?: HarnessKind;
   vendorSessionId?: string;

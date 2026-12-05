@@ -11,7 +11,7 @@ const deleted = new Set(staged ? [] : git('ls-files', '-z', '--deleted').split('
 const files = [...new Set(git(...args).split('\0').filter(file => file && !deleted.has(file)))].sort();
 const roots = new Set([
   '.dockerignore', '.editorconfig', '.env.example', '.gitattributes', '.gitignore',
-  '.github', '.npmrc', '.nvmrc', 'CHANGELOG.md', 'CONTRIBUTING.md', 'Dockerfile',
+  '.github', '.npmrc', '.nvmrc', 'AGENTS.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'Dockerfile',
   'LICENSE', 'README.md', 'README.zh-CN.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md',
   'compose.yaml', 'deploy', 'docs', 'licenses', 'package-lock.json', 'package.json',
   'runner-package.json',

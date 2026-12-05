@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { normalizePrincipal, projectGranted, type Principal } from './protocol.js';
+import { harnessKindSchema } from './protocol-v2.js';
 
 const scopeKey = z.string().max(125).regex(/^[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.:-]{1,120}$/);
 const runId = z.string().uuid();
@@ -12,14 +13,14 @@ export const delegationToolSchemas = {
   delegate_run: z.object({
     scope_key: scopeKey,
     prompt: humanText(32768),
-    harness: z.enum(['claude', 'codex', 'pi']).optional(),
+    harness: harnessKindSchema.optional(),
     isolated_worktree: z.boolean().optional(),
     dedupe_key: dedupeKey.optional(),
   }).strict(),
   steer_or_reply: z.object({
     run_id: runId,
     message: humanText(32768),
-    harness: z.enum(['claude', 'codex', 'pi']).optional(),
+    harness: harnessKindSchema.optional(),
     dedupe_key: dedupeKey.optional(),
   }).strict(),
   resolve_approval: z.object({
@@ -37,7 +38,7 @@ export const delegationToolSchemas = {
 
 export type DelegationToolName = keyof typeof delegationToolSchemas;
 export type DelegationArguments = { [K in DelegationToolName]: z.infer<(typeof delegationToolSchemas)[K]> };
-export type Harness = 'claude' | 'codex' | 'pi';
+export type Harness = z.infer<typeof harnessKindSchema>;
 
 /** Queue receipts returned by the synchronous runtime facade; IDs are not inferred by MCP. */
 export interface DelegationQueueReceipt {
@@ -48,7 +49,7 @@ export interface DelegationQueueReceipt {
   inserted?: boolean;
 }
 
-export const delegationToolDefinitions = [
+export const delegationToolDefinitions = ([
   {
     name: 'delegate_run',
     description: 'Queue an autonomous run in one explicitly authorized runtime scope. Returns immediately with the run, event and any already-assigned session IDs; this does not wait for execution.',
@@ -74,7 +75,7 @@ export const delegationToolDefinitions = [
     description: 'List Runner status and project aliases visible to this client; unauthorized devices and projects are omitted.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
-].map(tool => ({ ...tool, inputSchema: z.toJSONSchema(delegationToolSchemas[tool.name as DelegationToolName], { target: 'draft-7' }) }));
+] satisfies Array<{ name: DelegationToolName; description: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean } }>).map(tool => ({ ...tool, inputSchema: z.toJSONSchema(delegationToolSchemas[tool.name], { target: 'draft-7' }) }));
 
 const writeTools = new Set<DelegationToolName>(['delegate_run', 'steer_or_reply', 'resolve_approval']);
 

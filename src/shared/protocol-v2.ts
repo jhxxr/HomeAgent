@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { principalSchema, MAX_FRAME } from './protocol.js';
+import { MEMORY_INDEX_MAX_BYTES, MEMORY_INDEX_MAX_LINES, memoryIndexLineCount } from './memory-limits.js';
 
 export const harnessKindSchema = z.enum(['claude', 'codex', 'pi']);
 export type HarnessKind = z.infer<typeof harnessKindSchema>;
 const identifier = z.string().uuid();
 const singleLine = z.string().min(1).max(4096).refine(value => !/[\0\r\n]/.test(value));
 const boundedText = (max: number) => z.string().max(max).refine(value => Buffer.byteLength(value) <= max);
+export const memoryIndexSchema = boundedText(MEMORY_INDEX_MAX_BYTES).refine(value => memoryIndexLineCount(value) <= MEMORY_INDEX_MAX_LINES);
 export const installedHarnessSchema = z.object({
   kind: harnessKindSchema, executablePath: singleLine, nodeScriptPath: singleLine.optional(), version: z.string().max(256),
 }).strict();
@@ -26,7 +28,7 @@ export const runnerHelloV2Schema = z.object({
 export const runInitAckSchema = z.object({
   type: z.literal('run.init_ack'), eventId: identifier, sessionId: identifier,
   vendorSessionId: z.string().min(1).max(4096).optional(), worktreePath: singleLine, branchName: z.string().max(256),
-  memoryIndex: boundedText(25600).optional(),
+  memoryIndex: memoryIndexSchema.optional(),
 }).strict();
 export const runProgressSchema = z.object({ type: z.literal('run.progress'), eventId: identifier, sessionId: identifier, summary: boundedText(2048) }).strict();
 export const runBridgeRequestSchema = z.object({
@@ -35,7 +37,7 @@ export const runBridgeRequestSchema = z.object({
 export type RunBridgeRequest = z.infer<typeof runBridgeRequestSchema>;
 export const runFinishedSchema = z.object({
   type: z.literal('run.finished'), eventId: identifier, sessionId: identifier, vendorSessionId: z.string().max(4096).optional(),
-  outcome: z.enum(['completed', 'deferred', 'failed', 'cancelled']), finalText: boundedText(65536), diffStat: boundedText(16384).optional(), error: boundedText(2048).optional(), memoryIndex: boundedText(25600).optional(),
+  outcome: z.enum(['completed', 'deferred', 'failed', 'cancelled']), finalText: boundedText(65536), diffStat: boundedText(16384).optional(), error: boundedText(2048).optional(), memoryIndex: memoryIndexSchema.optional(),
 }).strict();
 export type RunFinished = z.infer<typeof runFinishedSchema>;
 export const runExecuteSchema = z.object({
@@ -46,7 +48,7 @@ export const runExecuteSchema = z.object({
   useIsolatedWorktree: z.boolean(), prompt: z.string().min(1).max(131072),
   oneShotApprovedDigest: oneShotApprovalSchema.optional(), maxTurns: z.number().int().min(1).max(20),
   timeoutMs: z.number().int().min(1000).max(3600000).default(900000), readOnly: z.boolean().default(false),
-  memoryIndex: boundedText(25600).optional(),
+  memoryIndex: memoryIndexSchema.optional(),
   /** Only an explicit administrator draft may replace an existing local index. */
   replaceMemoryIndex: z.boolean().optional(),
   maintenance: z.boolean().default(false),

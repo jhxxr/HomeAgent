@@ -5,11 +5,11 @@ import path from 'node:path';
 import { z } from 'zod';
 import { spawnOwnedProcess, stopOwnedProcess } from '../process-tree.js';
 import { localGitArgs, localGitEnvironment } from './local-git.js';
+import { MEMORY_INDEX_MAX_LINES, MEMORY_INDEX_MAX_BYTES, memoryIndexLineCount } from '../../shared/memory-limits.js';
+export { MEMORY_INDEX_MAX_LINES, MEMORY_INDEX_MAX_BYTES } from '../../shared/memory-limits.js';
 
 export const SHARED_MEMORY_FILES = ['MEMORY.md', 'env-gotchas.md', 'recent-alerts.md'] as const;
 export type SharedMemoryFile = typeof SHARED_MEMORY_FILES[number];
-export const MEMORY_INDEX_MAX_LINES = 200;
-export const MEMORY_INDEX_MAX_BYTES = 25 * 1024;
 const MAX_NOTE_BYTES = 64 * 1024;
 const MAX_ALERTS = 200;
 const RECENT_ALERT_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -42,9 +42,7 @@ function validateContent(file: SharedMemoryFile, content: string) {
   const bytes = Buffer.byteLength(content, 'utf8');
   if (file === 'MEMORY.md') {
     if (bytes > MEMORY_INDEX_MAX_BYTES) throw new Error(`MEMORY.md exceeds ${MEMORY_INDEX_MAX_BYTES} UTF-8 bytes`);
-    const parts = content === '' ? [] : content.split(/\r\n|\n|\r/);
-    const lineCount = parts.length - (parts.length > 0 && /(?:\r\n|\n|\r)$/.test(content) ? 1 : 0);
-    if (lineCount > MEMORY_INDEX_MAX_LINES) throw new Error(`MEMORY.md exceeds ${MEMORY_INDEX_MAX_LINES} lines`);
+    if (memoryIndexLineCount(content) > MEMORY_INDEX_MAX_LINES) throw new Error(`MEMORY.md exceeds ${MEMORY_INDEX_MAX_LINES} lines`);
   } else if (bytes > MAX_NOTE_BYTES) throw new Error(`${file} exceeds ${MAX_NOTE_BYTES} UTF-8 bytes`);
   if (file === 'recent-alerts.md') {
     let parsed: unknown;

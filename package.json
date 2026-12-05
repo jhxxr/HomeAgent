@@ -48,6 +48,7 @@
   "scripts": {
     "build": "node scripts/clean-dist.mjs && tsc",
     "check": "tsc --noEmit",
+    "lint": "node scripts/check-architecture.mjs",
     "check:harnesses": "node scripts/check-harnesses.mjs",
     "test:harness-resume": "node scripts/test-harness-resume.mjs",
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
@@ -63,7 +64,7 @@
     "prepack": "npm run build",
     "release:npm": "npm run build && node scripts/package-npm.mjs",
     "test:package": "node scripts/test-package.mjs",
-    "verify": "npm run check && npm run build && npm test && npm run release:check"
+    "verify": "npm run lint && npm run check && npm run build && npm test && npm run release:check"
   },
   "dependencies": {
     "@modelcontextprotocol/node": "2.1.2",

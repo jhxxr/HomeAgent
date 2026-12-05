@@ -1,3 +1,4 @@
+import { MEMORY_INDEX_MAX_LINES, MEMORY_INDEX_MAX_BYTES } from '../shared/memory-limits.js';
 import { createHash } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import type { RuntimeStore } from './store.js';
@@ -125,7 +126,7 @@ export class ScopeWorker {
       maxFollowupsChain: options.limits.maxFollowupsChain === 0 ? 0 : bounded(options.limits.maxFollowupsChain, 5, 5),
       hourlyScopeTokenCap: bounded(options.limits.hourlyScopeTokenCap, 250_000, 250_000),
       deferredApprovalTtlMs: bounded(options.limits.deferredApprovalTtlMs, 4 * 3600_000, 12 * 3600_000),
-      memoryIndexLines: bounded(options.limits.memoryIndexLines, 200, 200), memoryIndexBytes: bounded(options.limits.memoryIndexBytes, 25 * 1024, 25 * 1024),
+      memoryIndexLines: bounded(options.limits.memoryIndexLines, MEMORY_INDEX_MAX_LINES, MEMORY_INDEX_MAX_LINES), memoryIndexBytes: bounded(options.limits.memoryIndexBytes, MEMORY_INDEX_MAX_BYTES, MEMORY_INDEX_MAX_BYTES),
       compactAtTokens: bounded(options.limits.compactAtTokens, 68_000, 1_000_000), runTimeoutMs: bounded(options.limits.runTimeoutMs, 120_000, 30 * 60_000),
     };
     const localTools = options.tools.filter(tool => !runtimeNames.has(tool.name));

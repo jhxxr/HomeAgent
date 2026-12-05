@@ -4,9 +4,10 @@ import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from 'nod
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { RuntimeLimits, RuntimeMessage, RuntimeSession } from './types.js';
+import { MEMORY_INDEX_MAX_BYTES, MEMORY_INDEX_MAX_LINES, memoryIndexLineCount } from '../shared/memory-limits.js';
 
-const MAX_INDEX_BYTES = 25 * 1024;
-const MAX_INDEX_LINES = 200;
+const MAX_INDEX_BYTES = MEMORY_INDEX_MAX_BYTES;
+const MAX_INDEX_LINES = MEMORY_INDEX_MAX_LINES;
 const MAX_TOPIC_BYTES = 256 * 1024;
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const TEMP_PREFIX = '.homeagent-tmp-';
@@ -130,9 +131,7 @@ export class MemoryStore {
     const maximum = archive ? MAX_ARCHIVE_BYTES : index ? this.indexBytes : MAX_TOPIC_BYTES;
     if (Buffer.byteLength(content, 'utf8') > maximum) throw new Error(`Memory file exceeds ${maximum} UTF-8 bytes; split it into topic files`);
     if (index) {
-      const lines = content ? content.split(/\r\n|\r|\n/) : [];
-      if (lines.at(-1) === '') lines.pop();
-      if (lines.length > this.indexLines) throw new Error(`MEMORY.md exceeds ${this.indexLines} lines; split it into topic files`);
+      if (memoryIndexLineCount(content) > this.indexLines) throw new Error(`MEMORY.md exceeds ${this.indexLines} lines; split it into topic files`);
     }
   }
 

@@ -1,13 +1,14 @@
 import path from 'node:path';
 import type { RuntimeConfig, RuntimeLimits } from './types.js';
+import { MEMORY_INDEX_MAX_LINES, MEMORY_INDEX_MAX_BYTES } from '../shared/memory-limits.js';
 
 export const defaultRuntimeLimits: RuntimeLimits = Object.freeze({
   maxTurnsPerRun: 20,
   maxFollowupsChain: 5,
   hourlyScopeTokenCap: 250000,
   deferredApprovalTtlMs: 4 * 60 * 60 * 1000,
-  memoryIndexLines: 200,
-  memoryIndexBytes: 25 * 1024,
+  memoryIndexLines: MEMORY_INDEX_MAX_LINES,
+  memoryIndexBytes: MEMORY_INDEX_MAX_BYTES,
   compactAtTokens: 68000,
   runTimeoutMs: 5 * 60 * 1000,
   maxRunsPerHour: 12,
@@ -67,8 +68,8 @@ export function loadRuntimeConfig(env: Env = process.env, dbPath = './data/serve
     maxFollowupsChain: ['MAX_FOLLOWUPS_CHAIN', 0, 5],
     hourlyScopeTokenCap: ['HOURLY_SCOPE_TOKEN_CAP', 1, 250000],
     deferredApprovalTtlMs: ['DEFERRED_APPROVAL_TTL_MS', 1000, 4 * 60 * 60 * 1000],
-    memoryIndexLines: ['MEMORY_INDEX_LINES', 1, 200],
-    memoryIndexBytes: ['MEMORY_INDEX_BYTES', 1, 25 * 1024],
+    memoryIndexLines: ['MEMORY_INDEX_LINES', 1, MEMORY_INDEX_MAX_LINES],
+    memoryIndexBytes: ['MEMORY_INDEX_BYTES', 1, MEMORY_INDEX_MAX_BYTES],
     compactAtTokens: ['COMPACT_AT_TOKENS', 1, 200000],
     runTimeoutMs: ['RUN_TIMEOUT_MS', 1000, 15 * 60 * 1000],
     maxRunsPerHour: ['MAX_RUNS_PER_HOUR', 1, 12],
