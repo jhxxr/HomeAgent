@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.3 — Windows npm harness discovery
+
+- Discover Codex and Pi installed through Windows npm shims that rewrite `PATHEXT` inline before the Node invocation; preserve support for shims that perform the rewrite inside their Node-selection branch.
+- Extract the JavaScript entry statically and probe it with Node without executing batch commands. Continue rejecting arbitrary commands, altered rewrites, environment expansion, path traversal, missing entries and ambiguous targets.
+- Add complete Codex and Pi npm shim fixtures and regression coverage for PATH discovery, Node-only probes, mixed case and horizontal whitespace, and unsafe or unsupported shim boundaries.
+
 ## 2.0.2 — Windows integration test reliability
 
 - Give Windows CLI integration tests more time to prepare isolated worktrees and synchronize project memory. Failed runs report their event, session and approval states.
