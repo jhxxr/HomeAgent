@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readdir, readFile, writeFile, rm, symlink, link, rename, stat } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, readdir, readFile, writeFile, rm, symlink, link, rename, stat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { MemoryStore } from '../src/runtime/memory-store.js';
@@ -10,12 +11,13 @@ import type { RuntimeMessage, RuntimeSession } from '../src/runtime/types.js';
 const scope = 'project:alpha/device:runner';
 const scopePath = (root: string, key = scope) => path.join(root, `scope-${createHash('sha256').update(key).digest('hex')}`);
 async function fixture() {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'homeagent-v2-memory-'));
+  // Windows CI TEMP can be an 8.3 alias, so keep the fixture on its canonical path.
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'homeagent-v2-memory-')));
   const root = path.join(directory, 'memory');
   const outside = path.join(directory, 'outside');
   await mkdir(outside);
   return { directory, root, outside, memory: new MemoryStore(root), cleanup: async () => {
-    assert.ok(path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep));
+    assert.ok(path.resolve(directory).startsWith(await realpath(os.tmpdir()) + path.sep));
     await rm(directory, { recursive: true, force: true });
   } };
 }
@@ -162,6 +164,20 @@ test('root, ancestor, scope, and nested directory junctions cannot redirect read
         level === 'ancestor' ? path.basename(scopePath(f.root)) : '', level === 'ancestor' ? 'topics' : '', 'note.md'), 'utf8')).includes('outside change'));
     } finally { await f.cleanup(); }
   });
+});
+
+test('a Windows 8.3 alias of the memory root names the same directory instead of a junction', async t => {
+  if (process.platform !== 'win32') return t.skip('8.3 aliases only exist on Windows');
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'homeagent-v2-memory-alias-')));
+  t.after(async () => { await rm(directory, { recursive: true, force: true }); });
+  const shortPath = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '$f = New-Object -ComObject Scripting.FileSystemObject; $f.GetFolder($env:HA_DIR).ShortPath'],
+  { encoding: 'utf8', windowsHide: true, env: { ...process.env, HA_DIR: directory } }).trim();
+  if (!shortPath || shortPath.toLowerCase() === directory.toLowerCase()) return t.skip('this volume does not generate 8.3 aliases');
+  const memory = new MemoryStore(path.join(shortPath, 'memory'));
+  await memory.write(scope, 'topics/note.md', 'alias body');
+  assert.equal(await memory.read(scope, 'topics/note.md'), 'alias body');
+  assert.deepEqual((await memory.list(scope)).map(item => item.path), ['topics/note.md']);
 });
 
 test('symlinks and hard links in the final file are refused, preserving external content', async t => {

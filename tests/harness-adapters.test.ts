@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,8 @@ const fixture = fileURLToPath(new URL('./fixtures/harness-cli.mjs', import.meta.
 const kinds: HarnessKind[] = ['claude', 'codex', 'pi'];
 
 async function setup(kind: HarnessKind, scenario = 'normal', overrides: Partial<HarnessTurnOptions> = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'ha-harness-'));
+  // Windows CI TEMP can be an 8.3 alias, so keep the fixture on its canonical path.
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'ha-harness-')));
   const logPath = join(directory, 'protocol.json');
   const initialized: string[] = [];
   const progress: string[] = [];

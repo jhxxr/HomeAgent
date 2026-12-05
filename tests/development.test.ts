@@ -270,23 +270,38 @@ test('persistent shell sessions enforce command policy and preserve working dire
   assert.ok(started.sessionId);
   assert.equal(started.state, 'ready');
 
+  // A cold Windows runner can need longer than one run_shell wait to boot PowerShell.
+  const settle = async (sessionId: string) => {
+    const session = await waitFor(async () => {
+      const current = value(await call('list_shells')).find((item: { sessionId: string }) => item.sessionId === sessionId);
+      assert.ok(current, 'Shell session disappeared before the command completed');
+      assert.equal(current.finished, false, `Shell terminated before the command completed: ${JSON.stringify(current)}`);
+      return current.state === 'ready' ? current : undefined;
+    }, 90_000);
+    const tail = value(await call('tail_process_output', { processId: sessionId }));
+    return { ...session, exitCode: session.lastExitCode, output: tail.output as string };
+  };
+
+  // Exercise polling even on a warm runner, including recovery of the completed command's exit code.
   const step1Cmd = process.platform === 'win32'
-    ? '$env:HA_PERSIST = "kept_value"; Set-Location sub; Write-Output "step1:$env:HA_PERSIST"'
-    : 'export HA_PERSIST="kept_value"; cd sub; echo "step1:$HA_PERSIST"';
-  const step1 = value(await call('run_shell', { sessionId: started.sessionId, command: step1Cmd }));
-  assert.equal(step1.state, 'ready');
-  assert.equal(step1.exitCode, 0);
-  assert.ok(step1.output.includes('step1:kept_value'), step1.output);
-  assert.equal(path.basename(step1.cwd), 'sub');
+    ? 'Start-Sleep -Milliseconds 500; $env:HA_PERSIST = "kept_value"; Set-Location sub; Write-Output "step1:$env:HA_PERSIST"'
+    : 'sleep 1; export HA_PERSIST="kept_value"; cd sub; echo "step1:$HA_PERSIST"';
+  const step1 = value(await call('run_shell', { sessionId: started.sessionId, command: step1Cmd, waitMs: 100 }));
+  assert.equal(step1.state, 'running');
+  assert.equal(step1.exitCode, null);
+  const step1Done = await settle(started.sessionId);
+  assert.equal(step1Done.exitCode, 0);
+  assert.ok(step1Done.output.includes('step1:kept_value'), step1Done.output);
+  assert.equal(path.basename(step1Done.cwd), 'sub');
 
   const step2Cmd = process.platform === 'win32'
     ? 'Write-Output "step2:$env:HA_PERSIST"; cmd /c "exit /b 7"'
     : 'echo "step2:$HA_PERSIST"; (exit 7)';
   const step2 = value(await call('run_shell', { sessionId: started.sessionId, command: step2Cmd }));
-  assert.equal(step2.state, 'ready');
-  assert.equal(step2.exitCode, 7);
-  assert.ok(step2.output.includes('step2:kept_value'), step2.output);
-  assert.equal(path.basename(step2.cwd), 'sub');
+  const step2Done = step2.state === 'ready' ? step2 : await settle(started.sessionId);
+  assert.equal(step2Done.exitCode, 7);
+  assert.ok(step2Done.output.includes('step2:kept_value'), step2Done.output);
+  assert.equal(path.basename(step2Done.cwd), 'sub');
 
   const shells = value(await call('list_shells'));
   assert.equal(shells.length, 1);

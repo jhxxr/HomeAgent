@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1 — Windows release verification repair
+
+- Accept legitimate Windows 8.3 directory aliases in runtime memory while checking canonical parents and filesystem identity and rejecting symbolic links, junctions and hard links.
+- Canonicalize temporary CLI and Git worktree test paths so approval snapshots and injected failure checks use the same paths as production.
+- Wait for persistent shell commands that outlast the initial observation window and validate their completed exit codes; cover asynchronous completion even on warm runners.
+- Include all v2 runtime and CLI orchestration changes in a new patch release after the v2.0.0 Windows verification failure blocked packaging and publication.
+
 ## 2.0.0 — Event-driven sleeping runtime
 
 - Drive local Claude Code and Codex through supervised JSON/RPC pipes; add read-only Pi maintenance, native session resume and cross-engine worktree handoffs.

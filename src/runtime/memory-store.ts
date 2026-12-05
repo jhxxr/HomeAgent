@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, realpath, rename, unlink } from 'node:fs/promises';
+import { constants, type Stats } from 'node:fs';
+import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { RuntimeLimits, RuntimeMessage, RuntimeSession } from './types.js';
@@ -17,6 +17,21 @@ function exists(error: unknown): boolean { return (error as NodeJS.ErrnoExceptio
 function samePath(left: string, right: string): boolean {
   const normalize = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
   return normalize(left) === normalize(right);
+}
+/**
+ * A Windows 8.3 alias (for example a short-name TEMP) resolves to a different spelling inside its
+ * own parent directory, while a link or junction resolves elsewhere. Compare the canonical parent so
+ * a legitimate alias is accepted and a redirect is still refused.
+ */
+async function sameParent(filename: string): Promise<boolean> {
+  const canonical = await realpath(filename);
+  return samePath(path.dirname(canonical), await realpath(path.dirname(filename)));
+}
+/** Compare file identity so an 8.3 alias of the same file is accepted; fall back to path text only where the filesystem reports no inode numbers. */
+async function sameEntry(filename: string, entry: Stats): Promise<boolean> {
+  if (!entry.ino) return samePath(await realpath(filename), filename);
+  const followed = await stat(filename);
+  return followed.dev === entry.dev && followed.ino === entry.ino;
 }
 function prefixBytes(value: string, bytes: number): string {
   if (Buffer.byteLength(value) <= bytes) return value;
@@ -84,15 +99,15 @@ export class MemoryStore {
     let current = volume;
     for (const part of ['', ...parts]) {
       if (part) current = path.join(current, part);
-      let stat;
+      let entry;
       let created = false;
-      try { stat = await lstat(current); }
+      try { entry = await lstat(current); }
       catch (error) {
         if (!missing(error) || !create) throw error;
         try { await mkdir(current, { mode: 0o700 }); created = true; } catch (error) { if (!exists(error)) throw error; }
-        stat = await lstat(current);
+        entry = await lstat(current);
       }
-      if (stat.isSymbolicLink() || !stat.isDirectory() || !samePath(await realpath(current), current)) {
+      if (entry.isSymbolicLink() || !entry.isDirectory() || !await sameParent(current) || !await sameEntry(current, entry)) {
         throw new Error('Unsafe memory directory: links and junctions are forbidden');
       }
       if (created) await this.syncDirectory(path.dirname(current));
@@ -101,11 +116,11 @@ export class MemoryStore {
 
   private async fileStat(filename: string, allowMissing: boolean) {
     try {
-      const stat = await lstat(filename);
-      if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1 || !samePath(await realpath(filename), filename)) {
+      const entry = await lstat(filename);
+      if (entry.isSymbolicLink() || !entry.isFile() || entry.nlink !== 1 || !await sameEntry(filename, entry)) {
         throw new Error('Unsafe memory file: links are forbidden');
       }
-      return stat;
+      return entry;
     } catch (error) { if (allowMissing && missing(error)) return undefined; throw error; }
   }
 
