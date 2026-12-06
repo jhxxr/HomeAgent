@@ -2859,6 +2859,33 @@
             "pi"
           ]
         },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "thinking": {
+          "type": "string",
+          "enum": [
+            "off",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "access": {
+          "default": "worktree",
+          "type": "string",
+          "enum": [
+            "readonly",
+            "worktree",
+            "full",
+            "native_full"
+          ]
+        },
         "principal": {
           "type": "object",
           "properties": {
@@ -3121,6 +3148,7 @@
         "scopeKey",
         "projectSlug",
         "harness",
+        "access",
         "principal",
         "useIsolatedWorktree",
         "prompt",

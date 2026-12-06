@@ -21,7 +21,7 @@ function svg(tag, attributes) {
 /** Presentation only: all operational actions still use the dashboard's existing APIs. */
 export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onError, onViewChange = () => {} }) {
   const $ = id => document.getElementById(id);
-  let snapshot, summary, lastSync = 0, syncOK = false, currentView = 'runtime';
+  let snapshot, summary, lastSync = 0, syncOK = false, currentView = 'overview';
   const signatures = new Map();
   const tickMarks = [];
   for (const tab of document.querySelectorAll('.console-nav [data-console-view]')) {
@@ -62,7 +62,7 @@ export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onE
   function readHash() {
     const hash = location.hash.slice(1);
     const requested = hash.replace('console-view-', '');
-    const next = hashViews[requested] ?? (views.has(requested) ? requested : 'runtime');
+    const next = hashViews[requested] ?? (views.has(requested) ? requested : 'overview');
     showView(next, location.hash !== `#${next}`);
   }
   for (const button of document.querySelectorAll('[data-console-view]')) button.addEventListener('click', () => showView(button.dataset.consoleView));

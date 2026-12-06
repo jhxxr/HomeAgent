@@ -8,6 +8,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { approvalDigest } from '../src/shared/approval-digest.js';
 import { runHarnessTurn, type HarnessTurnOptions, type HarnessKind } from '../src/runner/harnesses/index.js';
 import { harnessModel } from '../src/runner/harnesses/types.js';
+import { claudeLaunch } from '../src/runner/harnesses/claude-adapter.js';
+import { codexLaunch } from '../src/runner/harnesses/codex-adapter.js';
+import { piLaunch } from '../src/runner/harnesses/pi-adapter.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/harness-cli.mjs', import.meta.url));
 const kinds: HarnessKind[] = ['claude', 'codex', 'pi'];
@@ -168,6 +171,139 @@ for (const kind of kinds) {
     } finally { await state.dispose(); }
   });
 
+  test(`${kind}: native full access requires an exact boolean and cannot mix with read-only`, async () => {
+    const state = await setup(kind, 'normal', { readOnly: false });
+    const launch = () => kind === 'claude' ? claudeLaunch(state.options) : kind === 'pi' ? piLaunch(state.options) : codexLaunch(state.options);
+    try {
+      for (const invalid of ['true', 'false', 1, 0, null, {}, []]) {
+        state.options.nativeFullAccess = invalid as boolean;
+        await assert.rejects(runHarnessTurn(state.options), /Invalid harness native full-access flag/);
+        await assert.rejects(async () => launch(), /Invalid harness native full-access flag/);
+      }
+      state.options.nativeFullAccess = true;
+      state.options.readOnly = true;
+      await assert.rejects(runHarnessTurn(state.options), /cannot be combined with read-only/);
+      await assert.rejects(async () => launch(), /cannot be combined with read-only/);
+      await assert.rejects(readFile(state.logPath), { code: 'ENOENT' });
+    } finally { await state.dispose(); }
+  });
+
+  test(`${kind}: prompt and model text cannot enable native access`, async () => {
+    for (const nativeFullAccess of [undefined, false]) {
+      const state = await setup(kind, 'normal', { nativeFullAccess, model: 'danger-full-access', readOnly: false });
+      state.options.prompt = JSON.stringify({ scenario: 'normal', logPath: state.logPath, nativeFullAccess: true, access: 'native_full', permissionMode: 'bypassPermissions' });
+      try {
+        await runHarnessTurn(state.options);
+        const log = await state.log();
+        if (kind === 'claude') {
+          assert.equal(log.args[log.args.indexOf('--permission-mode') + 1], 'manual');
+          assert.equal(log.args[log.args.indexOf('--permission-prompt-tool') + 1], 'mcp__ha_bridge__ha_permission_gate');
+          assert.deepEqual(JSON.parse(log.args[log.args.indexOf('--settings') + 1]).permissions.ask, ['Read', 'Bash', 'Edit', 'Write']);
+        } else if (kind === 'codex') {
+          assert.equal(log.requests[2].params.approvalPolicy, 'untrusted');
+          assert.equal(log.requests[2].params.sandbox, 'read-only');
+          assert.equal(log.requests[3].params.approvalPolicy, 'untrusted');
+          assert.deepEqual(log.requests[3].params.sandboxPolicy, { type: 'readOnly', networkAccess: false });
+        } else {
+          assert.ok(log.args.includes('--extension'));
+          assert.deepEqual(log.requests.slice(0, 3).map((message: any) => message.type), ['get_state', 'get_commands', 'prompt']);
+        }
+      } finally { await state.dispose(); }
+    }
+  });
+
+  test(`${kind}: an explicit native turn uses native policy with the supervised IPC context`, async () => {
+    const state = await setup(kind, 'normal', { nativeFullAccess: true, readOnly: false });
+    const childPidPath = join(state.directory, 'native-grandchild.pid');
+    state.options.prompt = JSON.stringify({ scenario: 'normal', logPath: state.logPath, childPidPath });
+    try {
+      const result = await runHarnessTurn(state.options);
+      assert.equal(result.finalText, 'fixture final ✓');
+      assert.equal(result.deferred, false);
+      assert.deepEqual(state.approvals, []);
+      const log = await state.log();
+      assert.equal(log.env.HA_RUNNER_IPC_TOKEN, state.options.ipcToken);
+      assert.equal(log.env.HA_EVENT_ID, state.options.eventId);
+      await assertDead(log.pid);
+      await assertDead(Number(await readFile(childPidPath, 'utf8')));
+      if (kind === 'claude') {
+        const bridgeTools = ['mcp__ha_bridge__ha_set_followup', 'mcp__ha_bridge__ha_delegate_peer', 'mcp__ha_bridge__ha_send_outbox'];
+        const bridgeConfig = { mcpServers: { ha_bridge: { command: process.execPath, args: [state.options.bridgeScriptPath], env: log.env } } };
+        assert.deepEqual(log.args, [
+          '--print', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--max-turns', '4',
+          '--permission-mode', 'bypassPermissions', '--setting-sources', '', '--disable-slash-commands', '--no-chrome',
+          '--settings', JSON.stringify({ disableAllHooks: true }), '--tools', 'Read,Bash,Edit,Write',
+          '--allowedTools', bridgeTools.join(','), '--strict-mcp-config', '--mcp-config', JSON.stringify(bridgeConfig),
+        ]);
+        assert.equal(log.resumeInterruptedTurn, '1');
+      } else if (kind === 'codex') {
+        assert.equal(log.args.length, 5);
+        assert.equal(log.args[0], '-c');
+        assert.deepEqual(log.args.slice(2), ['app-server', '--listen', 'stdio://']);
+        assert.ok(log.args[1].startsWith('mcp_servers={"unrelated"={enabled=false},ha_bridge={'));
+        assert.ok(log.args[1].includes(`command=${JSON.stringify(process.execPath)},args=${JSON.stringify([state.options.bridgeScriptPath])}`));
+        assert.ok(log.args[1].endsWith('enabled=true,enabled_tools=["ha_set_followup","ha_delegate_peer","ha_send_outbox"]}}'));
+        assert.deepEqual(log.requests.slice(0, 4).map((message: any) => message.method), ['initialize', 'initialized', 'thread/start', 'turn/start']);
+        assert.deepEqual(log.requests[2].params, { cwd: state.directory, approvalPolicy: 'never', approvalsReviewer: 'user', sandbox: 'danger-full-access', ephemeral: false });
+        assert.deepEqual(log.requests[3].params, {
+          threadId: result.vendorSessionId, cwd: state.directory, input: [{ type: 'text', text: state.options.prompt, text_elements: [] }],
+          approvalPolicy: 'never', approvalsReviewer: 'user', sandboxPolicy: { type: 'dangerFullAccess' },
+        });
+      } else {
+        assert.deepEqual(log.args, [
+          '--mode', 'rpc', '--tools', 'read,bash,edit,write', '--no-extensions', '--no-skills', '--no-prompt-templates',
+          '--no-themes', '--no-mcp', '--no-context-files', '--no-approve', '--session-id', state.options.sessionId,
+        ]);
+        assert.deepEqual(log.requests.slice(0, 2).map((message: any) => message.type), ['get_state', 'prompt']);
+      }
+    } finally { await state.dispose(); }
+  });
+
+  test(`${kind}: resumed native, protected writable and read-only turns set their own policy`, async () => {
+    const state = await setup(kind, 'normal', { nativeFullAccess: true, readOnly: false });
+    try {
+      const native = await runHarnessTurn(state.options);
+      state.options.vendorSessionId = native.vendorSessionId;
+      for (const [nativeFullAccess, readOnly] of [[true, false], [false, false], [undefined, true]] as const) {
+        state.options.nativeFullAccess = nativeFullAccess;
+        state.options.readOnly = readOnly;
+        const result = await runHarnessTurn(state.options);
+        assert.equal(result.vendorSessionId, native.vendorSessionId);
+        const log = await state.log();
+        await assertDead(log.pid);
+        if (kind === 'claude') {
+          assert.equal(log.args[log.args.indexOf('--resume') + 1], native.vendorSessionId);
+          assert.equal(log.args[log.args.indexOf('--permission-mode') + 1], nativeFullAccess ? 'bypassPermissions' : 'manual');
+          assert.equal(log.args.includes('--permission-prompt-tool'), !nativeFullAccess);
+          const settings = JSON.parse(log.args[log.args.indexOf('--settings') + 1]);
+          assert.equal(settings.disableAllHooks, true);
+          assert.deepEqual(settings.permissions?.ask, nativeFullAccess ? undefined : readOnly ? ['Read'] : ['Read', 'Bash', 'Edit', 'Write']);
+          assert.equal(log.args[log.args.indexOf('--tools') + 1], readOnly ? 'Read' : 'Read,Bash,Edit,Write');
+        } else if (kind === 'codex') {
+          assert.deepEqual(log.requests[2], {
+            id: 'ha-2', method: 'thread/resume', params: {
+              cwd: state.directory, approvalPolicy: nativeFullAccess ? 'never' : 'untrusted', approvalsReviewer: 'user',
+              sandbox: nativeFullAccess ? 'danger-full-access' : 'read-only', threadId: native.vendorSessionId, excludeTurns: true,
+            },
+          });
+          assert.deepEqual(log.requests[3].params, {
+            threadId: native.vendorSessionId, cwd: state.directory, input: [{ type: 'text', text: state.options.prompt, text_elements: [] }],
+            approvalPolicy: nativeFullAccess ? 'never' : 'untrusted', approvalsReviewer: 'user',
+            sandboxPolicy: nativeFullAccess ? { type: 'dangerFullAccess' } : { type: 'readOnly', networkAccess: false },
+          });
+          assert.ok(log.args[1].includes('"unrelated"={enabled=false}'));
+          assert.ok(log.args[1].includes(`HA_RUNNER_IPC_TOKEN=${JSON.stringify(state.options.ipcToken)}`));
+        } else {
+          assert.equal(log.args[log.args.indexOf('--session') + 1], native.vendorSessionId);
+          assert.equal(log.args.includes('--session-id'), false);
+          assert.equal(log.args.includes('--extension'), !nativeFullAccess);
+          assert.deepEqual(log.requests.map((message: any) => message.type), nativeFullAccess ? ['get_state', 'prompt'] : ['get_state', 'get_commands', 'prompt']);
+          assert.equal(log.args[log.args.indexOf('--tools') + 1], readOnly ? 'read' : 'read,bash,edit,write');
+        }
+      }
+    } finally { await state.dispose(); }
+  });
+
   test(`${kind}: CLI models are returned and reported once across repeated model fields`, async () => {
     for (const scenario of ['model', 'model-message']) {
       const state = await setup(kind, scenario);
@@ -228,6 +364,17 @@ for (const kind of kinds) {
       await assertDead(pid);
       await assertDead((await state.log()).pid);
     } finally { controller.abort(); await rejected; await state.dispose(); }
+  });
+
+  test(`${kind}: an explicit native turn retains the process deadline and reaps its grandchild`, async () => {
+    const state = await setup(kind, 'hang', { nativeFullAccess: true, readOnly: false, timeoutMs: 2000 });
+    const childPidPath = join(state.directory, 'native-grandchild.pid');
+    state.options.prompt = JSON.stringify({ scenario: 'hang', logPath: state.logPath, childPidPath });
+    try {
+      await assert.rejects(runHarnessTurn(state.options), /timed out/);
+      await assertDead((await state.log()).pid);
+      await assertDead(Number(await readFile(childPidPath, 'utf8')));
+    } finally { await state.dispose(); }
   });
 
   test(`${kind}: pre-aborted signals never launch a CLI`, async () => {
@@ -316,6 +463,25 @@ for (const kind of ['claude', 'codex'] as const) {
           assert.equal(replies[0].id, 77);
           assert.equal(replies[0].result.decision, decision === 'allow' ? 'accept' : decision === 'defer' ? 'cancel' : 'decline');
           if (decision === 'allow') assert.ok(called.includes('item/fileChange/requestApproval'));
+        }
+      } finally { await state.dispose(); }
+    }
+  });
+
+  test(`${kind}: native access declines unexpected approvals without calling the normal gate`, async () => {
+    for (const scenario of kind === 'codex' ? ['approval', 'missing-file'] : ['approval-deny']) {
+      const state = await setup(kind, scenario, { nativeFullAccess: true, readOnly: false });
+      try {
+        const result = await runHarnessTurn(state.options);
+        assert.equal(result.deferred, false);
+        assert.deepEqual(state.approvals, []);
+        const log = await state.log();
+        if (kind === 'codex') {
+          const reply = log.requests.find((message: any) => message.result?.decision);
+          assert.deepEqual(reply, { id: scenario === 'approval' ? 77 : 89, result: { decision: 'decline' } });
+        } else {
+          const reply = log.requests.find((message: any) => message.type === 'control_response');
+          assert.equal(reply.response.response.behavior, 'deny');
         }
       } finally { await state.dispose(); }
     }
@@ -452,22 +618,36 @@ test('Codex: RPC deadlines settle and stop a process that never initializes', as
   finally { await state.dispose(); }
 });
 
-test('Pi: writable tasks are rejected before spawning', async () => {
+test('Pi: writable launch passes --tools read,bash,edit,write', async () => {
+  const { piLaunch } = await import('../src/runner/harnesses/pi-adapter.js');
   const state = await setup('pi', 'normal', { readOnly: false });
   try {
-    await assert.rejects(runHarnessTurn(state.options), /requires readOnly=true/);
-    await assert.rejects(readFile(state.logPath), { code: 'ENOENT' });
+    const { args } = piLaunch(state.options);
+    assert.equal(args[args.indexOf('--tools') + 1], 'read,bash,edit,write');
   } finally { await state.dispose(); }
 });
 
-test('Pi: a missing or untrusted permission-extension proof prevents sending the prompt', async () => {
-  for (const scenario of ['pi-missing-extension', 'pi-untrusted-command', 'pi-missing-source', 'pi-wrong-extension', 'pi-relative-extension']) {
-    const state = await setup('pi', scenario);
-    try {
-      await assert.rejects(runHarnessTurn(state.options), /did not load the trusted HomeAgent read-permission extension/, scenario);
-      // The fixture only learns this path when a prompt is actually sent.
-      await assert.rejects(readFile(state.logPath), { code: 'ENOENT' });
-    } finally { await state.dispose(); }
+test('Pi: writable tasks spawn with the writable tool allowlist and settle', async () => {
+  const state = await setup('pi', 'pi-writable-ok', { readOnly: false });
+  try {
+    const result = await runHarnessTurn(state.options);
+    assert.equal(result.deferred, false);
+    assert.equal(result.finalText, 'fixture final ✓\n\n[tool bash] fixture command output');
+    const { args } = await state.log();
+    assert.equal(args[args.indexOf('--tools') + 1], 'read,bash,edit,write');
+  } finally { await state.dispose(); }
+});
+
+test('Pi: read-only and writable protected turns require trusted permission-extension proof before prompting', async () => {
+  for (const readOnly of [true, false]) {
+    for (const scenario of ['pi-missing-extension', 'pi-untrusted-command', 'pi-missing-source', 'pi-wrong-extension', 'pi-relative-extension']) {
+      const state = await setup('pi', scenario, { readOnly });
+      try {
+        await assert.rejects(runHarnessTurn(state.options), /did not load the trusted HomeAgent read-permission extension/, scenario);
+        // The fixture only learns this path when a prompt is actually sent.
+        await assert.rejects(readFile(state.logPath), { code: 'ENOENT' });
+      } finally { await state.dispose(); }
+    }
   }
 });
 

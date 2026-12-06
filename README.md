@@ -19,6 +19,7 @@ Open the Dashboard, pair a Runner installed with `npm install -g homeagent-runne
 - [Deployment and recovery](docs/DEPLOYMENT.md)
 - [Connect an MCP client](docs/CLIENTS.md)
 - [Operate the runtime](docs/RUNTIME.md)
+  - In Agent, choose a model and an access mode for each turn: Read-only, Worktree or Full access.
 - [Security boundaries and private reports](SECURITY.md)
 - [Contributing and local checks](CONTRIBUTING.md)
 - [Generated tool, protocol and limit contracts](docs/contracts.json)

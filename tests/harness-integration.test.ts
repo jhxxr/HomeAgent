@@ -6,12 +6,17 @@ import { promisify } from 'node:util';
 import { writeFile, readFile, link } from 'node:fs/promises';
 import path from 'node:path';
 import { connect } from 'node:net';
+import { once } from 'node:events';
+import WebSocket from 'ws';
 import { Agent } from '../src/runner/agent.js';
 import { createHomeServer } from '../src/server/app.js';
 import { loadRuntimeConfig } from '../src/runtime/config.js';
 import { hash, secret, type Device } from '../src/server/store.js';
 import type { HarnessTurnOptions } from '../src/runner/harnesses/types.js';
 import { fixture, freePort, setDeviceProjects, waitFor } from './helpers.js';
+import { RUNNER_PROTOCOL } from '../src/shared/protocol.js';
+import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, runExecuteSchema, type HarnessKind, type RunExecute } from '../src/shared/protocol-v2.js';
+import type { RuntimeEvent, RuntimeSession, ScopeBinding } from '../src/runtime/types.js';
 
 const exec = promisify(execFile);
 const localRunTimeoutMs = process.platform === 'win32' ? 60_000 : 20_000;
@@ -79,6 +84,61 @@ async function setup(t: TestContext, runTurn: Turn, hotWaitMs = 40) {
   };
   return { f, relay, agent, key, post, deviceId, waitForRun };
 }
+
+// A protocol-only Runner proves Server admission without enabling the operator's
+// Runner or invoking any installed/vendor CLI.
+async function connectProtocolPeer(t: TestContext, f: Awaited<ReturnType<typeof setup>>, options: {
+  native?: boolean; turnSettings?: boolean; catalog?: boolean; autoFinish?: boolean; harnesses?: HarnessKind[];
+} = {}) {
+  await f.agent.close();
+  const socket = new WebSocket(new URL('/runner', f.agent.config.server).href.replace(/^http/, 'ws'), {
+    headers: { authorization: `Bearer ${f.agent.credential.token}`, 'X-Device-ID': f.deviceId },
+  });
+  t.after(() => socket.terminate());
+  const frames: Array<Record<string, any>> = [];
+  const send = (frame: unknown) => socket.send(JSON.stringify(frame));
+  socket.on('message', data => {
+    const frame = JSON.parse(data.toString()); frames.push(frame);
+    if (frame.type === 'welcome' || frame.type === 'permissions') {
+      send({ type: 'permissions_applied', revision: frame.permissions.revision,
+        projects: frame.permissions.projects.map(({ id, name, readOnly, commandMode, filesystemScope, allowGitWrite, allowGitNetwork, allowGitPush }: Record<string, unknown>) =>
+          ({ id, name, readOnly, commandMode, filesystemScope, allowGitWrite, allowGitNetwork, allowGitPush, commands: [] })) });
+    } else if (frame.type === 'run.execute' && options.autoFinish !== false) {
+      send({ type: 'run.init_ack', eventId: frame.eventId, sessionId: frame.sessionId,
+        worktreePath: frame.worktreePath ?? (frame.useIsolatedWorktree ? f.f.outside : f.f.root), branchName: frame.branchName ?? 'fixture' });
+      send({ type: 'run.finished', eventId: frame.eventId, sessionId: frame.sessionId, outcome: 'completed', finalText: 'Protocol fixture complete' });
+    }
+  });
+  await once(socket, 'open');
+  send({ type: 'hello', protocol: RUNNER_PROTOCOL, name: 'Protocol fixture', platform: process.platform, version: 'fixture', instanceId: randomUUID(), projects: [],
+    capabilities: [LOCAL_HARNESS_CAPABILITY, ...(options.turnSettings === false ? [] : [LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY]), ...(options.native === false ? [] : [LOCAL_HARNESS_NATIVE_FULL_CAPABILITY])] });
+  const welcome = await waitFor(() => frames.find(frame => frame.type === 'welcome'));
+  await waitFor(() => f.relay.store.get<Device>('devices', f.deviceId)?.permissionAppliedRevision === f.relay.store.get<Device>('devices', f.deviceId)?.permissions?.revision);
+  const catalog = async () => {
+    const marker = randomUUID();
+    send({ type: 'runner.hello', runnerId: f.deviceId, platform: process.platform,
+      harnesses: (options.harnesses ?? ['codex', 'pi']).map(kind => ({ kind, executablePath: process.execPath, version: marker })),
+      workspaces: { workspace: f.f.root }, ...(options.turnSettings === false ? {} : { models: [{ harness: 'pi', id: 'fixture/pi', thinking: ['low', 'high'] }] }) });
+    await waitFor(() => f.relay.store.get<{ harnesses: Array<{ version: string }> }>('runnerHarnesses', f.deviceId)?.harnesses[0]?.version === marker);
+  };
+  if (options.catalog !== false) await catalog();
+  return { socket, frames, send, welcome, catalog };
+}
+
+async function enableNativePolicy(f: Awaited<ReturnType<typeof setup>>) {
+  const device = f.relay.store.get<Device>('devices', f.deviceId)!;
+  const revision = device.permissions!.revision + 1;
+  const permissions = await f.post(`/api/devices/${f.deviceId}/permissions`, { expectedRevision: device.permissions!.revision, durationMinutes: null,
+    projects: device.permissions!.projects.map(project => ({ ...project, readOnly: false, filesystemScope: 'device', commandMode: 'unrestricted', allowGitWrite: true, allowGitNetwork: true, allowGitPush: true })) });
+  assert.equal(permissions.status, 200, await permissions.text());
+  await waitFor(() => f.relay.store.get<Device>('devices', f.deviceId)?.permissionAppliedRevision === revision);
+  const scope = await f.post('/api/runtime/scopes', { scopeKey: f.key, deviceId: f.deviceId, projectId: 'workspace', allowWrites: true, allowExecution: true, allowGit: true, worktreeOnly: false });
+  assert.equal(scope.status, 200, await scope.text());
+}
+
+const nativeDispatch = (f: Awaited<ReturnType<typeof setup>>, event: RuntimeEvent, session: RuntimeSession) =>
+  (f.relay.runtime as unknown as { executeLocal(scope: ScopeBinding, event: RuntimeEvent, session: RuntimeSession, signal: AbortSignal): Promise<unknown> })
+    .executeLocal(f.relay.runtime.store.getScope(f.key)!, event, session, new AbortController().signal);
 
 test('local CLI execution uses outbound WSS, isolated worktree, durable pointers and outcome outbox without an API driver', async t => {
   const calls: HarnessTurnOptions[] = [], vendorId = randomUUID();
@@ -370,4 +430,242 @@ test('new CLI sessions share local notes without replacing native memory with a 
     'waiting for the in-flight dashboard draft run to finish');
   assert.equal(await f.relay.runtime.memory.read(f.key, 'MEMORY.md'), '# Dashboard draft saved during the run\n');
   assert.equal(f.relay.store.get<{ content: string }>('runtimeMemoryDrafts', f.key)?.content, '# Dashboard draft saved during the run\n');
+});
+
+test('Pi runs writable by default and respects explicit read-only access in the same session', async t => {
+  const calls: HarnessTurnOptions[] = [], vendorSessionId = randomUUID();
+  const f = await setup(t, async options => {
+    calls.push(options); options.onInitSession(vendorSessionId);
+    return { vendorSessionId, finalText: 'Pi inspected the workspace', deferred: false };
+  });
+  const dispatch = t.mock.method(f.relay.hub, 'executeLocal', f.relay.hub.executeLocal.bind(f.relay.hub));
+  const model = 'provider/pi-model', thinking = 'high';
+  const first = await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Start a Pi session', harness: 'pi', model, thinking });
+  assert.equal(first.status, 202);
+  const session = await f.waitForRun(() => f.relay.runtime.store.listSessions(f.key).find(item => item.status === 'idle' && item.turnCount === 1),
+    'waiting for the writable Pi turn to finish');
+  assert.equal(calls[0]?.harnessInfo.kind, 'pi');
+  assert.equal(calls[0]?.readOnly, false);
+  const frame = dispatch.mock.calls[0]!.arguments[1];
+  assert.equal(frame.access, 'worktree');
+  assert.equal(frame.useIsolatedWorktree, true);
+  assert.equal(frame.model, model);
+  assert.equal(frame.thinking, thinking);
+
+  const reply = await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Read only this turn', sessionId: session.id, access: 'readonly' });
+  assert.equal(reply.status, 202);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 2,
+    'waiting for the read-only Pi turn to finish');
+  assert.equal(calls[1]?.harnessInfo.kind, 'pi');
+  assert.equal(calls[1]?.readOnly, true);
+  assert.equal(calls[1]?.worktreePath, calls[0]?.worktreePath);
+  assert.equal(dispatch.mock.calls[1]?.arguments[1].access, 'readonly');
+});
+
+test('full access starts a new session in the project root but still requests command approval', async t => {
+  const f = await setup(t, async options => {
+    assert.equal(options.readOnly, false);
+    assert.equal(path.resolve(options.worktreePath), path.resolve(f.f.root));
+    assert.equal(options.nativeFullAccess, undefined, 'legacy full never enables native CLI bypass');
+    const vendorSessionId = randomUUID(); options.onInitSession(vendorSessionId);
+    const decision = await options.onApprovalGate('Bash', { command: 'echo approval-fixture', cwd: options.worktreePath });
+    assert.equal(decision, 'defer');
+    return { vendorSessionId, finalText: '', deferred: true };
+  });
+  const scope = await f.post('/api/runtime/scopes', { scopeKey: f.key, deviceId: f.deviceId, projectId: 'workspace',
+    allowWrites: true, allowExecution: true, allowGit: true, worktreeOnly: false });
+  assert.equal(scope.status, 200, await scope.text());
+  const turn = await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Check command approval', harness: 'pi', access: 'full' });
+  assert.equal(turn.status, 202);
+  const approval = await f.waitForRun(() => f.relay.runtime.store.listSessions(f.key)[0]?.status === 'waiting_approval'
+    && f.relay.runtime.store.listDeferred(f.key).find(call => call.state === 'pending'), 'waiting for the full-access command approval');
+  assert.equal(approval.toolName, 'Bash');
+});
+
+test('native full requires browser admission, local opt-in, an explicit installed engine and both policies', async t => {
+  const f = await setup(t, async () => { throw new Error('No CLI should run in the protocol fixture'); });
+  const peer = await connectProtocolPeer(t, f);
+  assert.ok(peer.welcome.runtimeFeatures.includes(LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY));
+  assert.ok(peer.welcome.runtimeFeatures.includes(LOCAL_HARNESS_NATIVE_FULL_CAPABILITY));
+  await enableNativePolicy(f);
+  const event = { scopeKey: f.key, text: 'Explicit native turn', access: 'native_full', harness: 'codex' };
+  const currentScope = f.relay.runtime.store.getScope(f.key)!;
+  const device = f.relay.store.get<Device>('devices', f.deviceId)!;
+  const unavailable = async (body: unknown = event) => {
+    assert.deepEqual(f.relay.runtime.state().scopeEngines[0]!.nativeFull, []);
+    assert.ok(f.relay.runtime.state().scopeEngines[0]!.nativeFullReason);
+    const result = await f.post('/api/runtime/events', body);
+    assert.equal(result.status, 409);
+    assert.equal((await result.json() as { error: string }).error, 'native_full_unavailable');
+  };
+  for (const patch of [{ allowWrites: false }, { allowExecution: false }, { allowGit: false }, { worktreeOnly: true }, { enabled: false }]) {
+    f.relay.runtime.store.upsertScope({ ...currentScope, ...patch });
+    await unavailable();
+    f.relay.runtime.store.upsertScope(currentScope);
+  }
+  for (const patch of [{ readOnly: true }, { filesystemScope: 'project' }, { commandMode: 'allowlist' }, { allowGitWrite: false }, { allowGitNetwork: false }, { allowGitPush: false }]) {
+    const changed = structuredClone(device); Object.assign(changed.permissions!.projects[0]!, patch);
+    f.relay.store.put('devices', f.deviceId, changed); await unavailable();
+    f.relay.store.put('devices', f.deviceId, device);
+    const applied = structuredClone(device); Object.assign(applied.projects[0] as Record<string, unknown>, patch);
+    f.relay.store.put('devices', f.deviceId, applied); await unavailable();
+    f.relay.store.put('devices', f.deviceId, device);
+  }
+  for (const patch of [{ revoked: true }, { paused: true }, { permissionError: 'fixture failure' }, { permissionAppliedRevision: -1 }, { assistSessionId: randomUUID() }]) {
+    f.relay.store.put('devices', f.deviceId, { ...device, ...patch }); await unavailable();
+    f.relay.store.put('devices', f.deviceId, device);
+  }
+  const noHarness = await f.post('/api/runtime/events', { ...event, harness: undefined });
+  assert.equal(noHarness.status, 409);
+  assert.equal((await noHarness.json() as { error: string }).error, 'native_full_unavailable');
+  const wrongHarness = await f.post('/api/runtime/events', { ...event, harness: 'claude' });
+  assert.equal(wrongHarness.status, 409);
+  assert.equal((await wrongHarness.json() as { error: string }).error, 'native_full_unavailable');
+  assert.deepEqual(f.relay.runtime.state().scopeEngines[0]!.nativeFull, ['codex', 'pi']);
+  assert.ok(f.relay.runtime.state().scopeAccess[0]!.access.includes('native_full'));
+  for (const source of ['webhook', 'timer', 'approval', 'peer_handoff', 'mcp:test', 'user_native']) {
+    assert.throws(() => f.relay.runtime.submit(f.key, event.text, { source, payload: { access: 'native_full', harness: 'codex' } }), { code: 'native_full_operator_only' });
+  }
+  const bodySpoof = await f.post('/api/runtime/events', { ...event, source: 'user_native', nativeBindingRevision: currentScope.updatedAt });
+  assert.equal(bodySpoof.status, 400);
+  assert.equal(f.relay.runtime.store.listEvents(f.key).length, 0);
+  peer.socket.terminate(); await once(peer.socket, 'close');
+  const optedOut = await connectProtocolPeer(t, f, { native: false });
+  assert.equal(optedOut.socket.readyState, WebSocket.OPEN);
+  await unavailable();
+});
+
+test('native browser sends persist an exact revision, keep workspace choice independent and never elevate later events', async t => {
+  const f = await setup(t, async () => { throw new Error('No CLI should run in the protocol fixture'); });
+  const peer = await connectProtocolPeer(t, f); await enableNativePolicy(f);
+  const post = async (body: Record<string, unknown>, expected: number) => {
+    const response = await f.post('/api/runtime/events', { scopeKey: f.key, ...body });
+    assert.equal(response.status, 202, await response.clone().text());
+    await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === expected, 'waiting for the native protocol fixture');
+    return (await response.json() as RuntimeEvent);
+  };
+  const initial = await post({ text: 'Native new isolated session', harness: 'codex', access: 'native_full', dedupeKey: 'native-once' }, 1);
+  assert.equal(initial.source, 'user_native');
+  assert.equal(initial.payload.nativeBindingRevision, f.relay.runtime.store.getScope(f.key)!.updatedAt);
+  const nativeFrame = peer.frames.find(frame => frame.type === 'run.execute')!;
+  assert.equal(nativeFrame.access, 'native_full'); assert.equal(nativeFrame.useIsolatedWorktree, true);
+  assert.equal(nativeFrame.readOnly, false); assert.equal(nativeFrame.principal.machineAccess, false, 'ordinary MCP/file tool grants stay narrow');
+  assert.equal((await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Native new isolated session', harness: 'codex', access: 'native_full', dedupeKey: 'native-once' })).status, 200);
+  const sessionId = f.relay.runtime.store.getEvent(initial.id)!.sessionId!;
+  await post({ text: 'Native continuation with explicit workspace choice', sessionId, harness: 'codex', access: 'native_full', isolatedWorktree: false }, 2);
+  const nativeResume = peer.frames.filter(frame => frame.type === 'run.execute')[1]!;
+  assert.equal(nativeResume.useIsolatedWorktree, false);
+  assert.equal(nativeResume.worktreePath, f.f.outside, 'a native continuation retains the exact saved cwd');
+  await post({ text: 'Ordinary continuation', sessionId }, 3);
+  const regular = peer.frames.filter(frame => frame.type === 'run.execute')[2]!;
+  assert.equal(regular.access, 'worktree'); assert.equal(regular.worktreePath, f.f.outside);
+  const audit = f.relay.store.audits().find(row => row.tool === 'runtime.event.native_full.codex' && row.argsHash === hash(JSON.stringify({ scopeKey: f.key, eventId: initial.id, access: 'native_full', harness: 'codex' })));
+  assert.ok(audit, 'native mode and explicit engine are included in administrator audit hashing');
+  const inspected = JSON.stringify(f.relay.runtime.state().scopeEngines);
+  assert.ok(!inspected.includes(process.execPath)); assert.ok(!inspected.includes(f.f.root));
+});
+
+test('native dispatch rechecks current policies, exact binding and event provenance before sending a frame', async t => {
+  const f = await setup(t, async () => { throw new Error('No CLI should run in the protocol fixture'); });
+  const peer = await connectProtocolPeer(t, f); await enableNativePolicy(f);
+  t.mock.method(f.relay.runtime.worker, 'wake', async () => {});
+  const response = await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Queued native request', access: 'native_full', harness: 'codex' });
+  assert.equal(response.status, 202);
+  const event = await response.json() as RuntimeEvent;
+  const session = f.relay.runtime.store.createSession(f.key), scope = f.relay.runtime.store.getScope(f.key)!;
+  const device = f.relay.store.get<Device>('devices', f.deviceId)!;
+  for (const source of ['user', 'webhook', 'runner', 'timer', 'approval', 'peer_handoff', 'mcp:test']) {
+    await assert.rejects(nativeDispatch(f, { ...event, source }, session), { code: 'native_full_operator_only' });
+  }
+  for (const payload of [{ nativeBindingRevision: undefined }, { nativeBindingRevision: scope.updatedAt - 1 }, { kind: 'dreaming' }, { deferredId: randomUUID() }, { maintenance: true }, { readOnly: true }, { oneShotApprovedDigest: {} }, { harness: 'claude' }]) {
+    await assert.rejects(nativeDispatch(f, { ...event, payload: { ...event.payload, ...payload } }, session), { code: 'native_full_unavailable' });
+  }
+  for (const patch of [{ allowGit: false }, { worktreeOnly: true }, { updatedAt: scope.updatedAt + 1 }, { rootHash: hash('changed') }, { permissionRevision: scope.permissionRevision! + 1 }]) {
+    f.relay.runtime.store.upsertScope({ ...scope, ...patch });
+    await assert.rejects(nativeDispatch(f, event, session), { code: 'native_full_unavailable' });
+    f.relay.runtime.store.upsertScope(scope);
+  }
+  for (const patch of [{ revoked: true }, { permissionAppliedRevision: -1 }, { permissions: { ...device.permissions!, revision: device.permissions!.revision + 1 } }, { permissions: { ...device.permissions!, expiresAt: Date.now() - 1, fallbackProjects: [] } }]) {
+    f.relay.store.put('devices', f.deviceId, { ...device, ...patch });
+    await assert.rejects(nativeDispatch(f, event, session), { code: 'native_full_unavailable' });
+    f.relay.store.put('devices', f.deviceId, device);
+  }
+  const narrowed = structuredClone(device); narrowed.permissions!.projects[0]!.commandMode = 'allowlist';
+  f.relay.store.put('devices', f.deviceId, narrowed);
+  await assert.rejects(nativeDispatch(f, event, session), { code: 'native_full_unavailable' });
+  f.relay.store.put('devices', f.deviceId, device);
+  const frame = runExecuteSchema.parse({ type: 'run.execute', eventId: randomUUID(), sessionId: session.id, scopeKey: f.key, projectSlug: 'workspace', harness: 'codex', access: 'native_full', principal: f.relay.runtime.principal(scope), useIsolatedWorktree: true, prompt: 'Hub defense', maxTurns: 1 });
+  for (const patch of [{ readOnly: true }, { maintenance: true }, { oneShotApprovedDigest: { cmdDigest: 'a'.repeat(64), expiresAt: Date.now() + 10000 } }, { principal: { ...frame.principal, unrestrictedExecution: false } }, { principal: { ...frame.principal, scopes: ['read', 'write', 'execute'] } }]) {
+    assert.throws(() => f.relay.hub.executeLocal(scope, { ...frame, ...patch } as RunExecute, () => {}), { code: 'native_full_unavailable' });
+  }
+  assert.equal(peer.frames.filter(frame => frame.type === 'run.execute').length, 0);
+  peer.send({ type: 'runner.hello', runnerId: f.deviceId, platform: process.platform,
+    harnesses: [{ kind: 'codex', executablePath: process.execPath, version: 'missing-project' }], workspaces: {} });
+  await waitFor(() => f.relay.store.get<{ harnesses: Array<{ version: string }> }>('runnerHarnesses', f.deviceId)?.harnesses[0]?.version === 'missing-project');
+  await assert.rejects(nativeDispatch(f, event, session), { code: 'native_full_unavailable' });
+  peer.socket.terminate(); await once(peer.socket, 'close');
+  const replacement = await connectProtocolPeer(t, f, { catalog: false });
+  assert.deepEqual(f.relay.runtime.state().scopeEngines[0]!.nativeFull, [], 'retained hello cannot authorize a new connection');
+  await assert.rejects(nativeDispatch(f, event, session), { code: 'native_full_unavailable' });
+  await replacement.catalog();
+  await nativeDispatch(f, event, session);
+  assert.equal(replacement.frames.filter(frame => frame.type === 'run.execute').length, 1);
+});
+
+test('native bridge follow-ups and peer handoffs retain normal permissions and never create approval replay', async t => {
+  const f = await setup(t, async () => { throw new Error('No CLI should run in the protocol fixture'); });
+  const peer = await connectProtocolPeer(t, f, { autoFinish: false }); await enableNativePolicy(f);
+  const response = await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Native bridge fixture', access: 'native_full', harness: 'codex' });
+  assert.equal(response.status, 202);
+  const native = await waitFor(() => peer.frames.find(frame => frame.type === 'run.execute'));
+  peer.send({ type: 'run.init_ack', eventId: native.eventId, sessionId: native.sessionId, worktreePath: f.f.outside, branchName: 'fixture' });
+  await waitFor(() => f.relay.runtime.store.getSession(native.sessionId)?.worktreePath);
+  const bridge = async (action: Record<string, unknown>) => {
+    const requestId = randomUUID();
+    peer.send({ type: 'run.bridge_request', requestId, eventId: native.eventId, sessionId: native.sessionId, scopeKey: f.key, action });
+    return waitFor(() => peer.frames.find(frame => frame.type === 'run.bridge_response' && frame.requestId === requestId));
+  };
+  assert.equal((await bridge({ kind: 'ask_permission', toolName: 'Bash', toolArgs: { command: 'fixture' }, riskReason: 'Unexpected native callback' })).decision, 'deny');
+  assert.equal(f.relay.runtime.store.listDeferred(f.key).length, 0);
+  assert.equal((await bridge({ kind: 'set_followup', delaySec: 60, prompt: 'Ordinary follow-up' })).ok, true);
+  assert.equal((await bridge({ kind: 'delegate_peer', targetHarness: 'pi', prompt: 'Ordinary peer review' })).ok, true);
+  const finish = (frame: Record<string, any>) => peer.send({ type: 'run.finished', eventId: frame.eventId, sessionId: frame.sessionId, outcome: 'completed', finalText: 'Fixture complete' });
+  finish(native);
+  const handoff = await waitFor(() => peer.frames.filter(frame => frame.type === 'run.execute')[1]);
+  assert.equal(handoff.access, 'worktree'); assert.equal(handoff.harness, 'pi');
+  assert.equal(handoff.worktreePath, f.f.outside); assert.equal(handoff.principal.machineAccess, false);
+  finish(handoff);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 2, 'waiting for the ordinary peer fixture');
+  const followup = f.relay.runtime.store.listTimers(f.key).find(timer => timer.kind === 'follow_up')!;
+  f.relay.runtime.store.putTimer({ ...followup, nextRunAt: Date.now() - 1 }); await f.relay.runtime.timers.tick();
+  const timer = await waitFor(() => peer.frames.filter(frame => frame.type === 'run.execute')[2]);
+  assert.equal(timer.access, 'worktree'); assert.equal(timer.worktreePath, f.f.outside);
+  finish(timer);
+  await f.waitForRun(() => f.relay.runtime.store.listEvents(f.key).filter(event => event.status === 'done').length === 3, 'waiting for the ordinary follow-up fixture');
+  const inherited = f.relay.runtime.store.listEvents(f.key).filter(event => event.id !== native.eventId);
+  assert.ok(inherited.every(event => event.source !== 'user_native' && event.payload.access !== 'native_full' && event.payload.nativeBindingRevision === undefined));
+});
+
+test('strict legacy Runner frames omit new settings and cannot silently accept explicit model, thinking or native', async t => {
+  const f = await setup(t, async () => { throw new Error('No CLI should run in the protocol fixture'); });
+  const peer = await connectProtocolPeer(t, f, { turnSettings: false, native: false }); await enableNativePolicy(f);
+  t.mock.method(f.relay.runtime.worker, 'wake', async () => {});
+  const scope = f.relay.runtime.store.getScope(f.key)!, session = f.relay.runtime.store.createSession(f.key);
+  const frame = runExecuteSchema.parse({ type: 'run.execute', eventId: randomUUID(), sessionId: session.id, scopeKey: f.key, projectSlug: 'workspace', harness: 'codex', principal: f.relay.runtime.principal(scope), useIsolatedWorktree: true, prompt: 'Old peer fixture', maxTurns: 1 });
+  const oldSchema = runExecuteSchema.omit({ access: true, model: true, thinking: true });
+  await f.relay.hub.executeLocal(scope, frame, () => {});
+  const first = peer.frames.find(frame => frame.type === 'run.execute')!;
+  assert.equal(oldSchema.safeParse(first).success, true);
+  assert.equal(Object.hasOwn(first, 'access'), false);
+  for (const settings of [{ model: 'fixture' }, { thinking: 'high' as const }]) {
+    assert.throws(() => f.relay.hub.executeLocal(scope, { ...frame, eventId: randomUUID(), ...settings }, () => {}), { code: 'turn_settings_unavailable' });
+  }
+  assert.throws(() => f.relay.hub.executeLocal(scope, { ...frame, access: 'native_full', eventId: randomUUID() }, () => {}), { code: 'native_full_unavailable' });
+  await f.relay.hub.executeLocal(scope, { ...frame, eventId: randomUUID(), access: 'full', useIsolatedWorktree: false }, () => {});
+  const legacyFull = peer.frames.filter(frame => frame.type === 'run.execute')[1]!;
+  assert.equal(oldSchema.safeParse(legacyFull).success, true);
+  assert.equal(legacyFull.useIsolatedWorktree, false); assert.equal(legacyFull.readOnly, false);
+  await f.relay.hub.executeLocal(scope, { ...frame, eventId: randomUUID(), harness: 'pi' }, () => {});
+  const legacyPi = peer.frames.filter(frame => frame.type === 'run.execute')[2]!;
+  assert.equal(legacyPi.readOnly, true); assert.equal(oldSchema.safeParse(legacyPi).success, true);
 });

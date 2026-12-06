@@ -7,13 +7,17 @@ import { Limiter } from './security.js';
 import type { ServerRuntime } from './runtime.js';
 import type { Hub } from './hub.js';
 import { hash, type Device, type Store } from './store.js';
-import { harnessKindSchema } from '../shared/protocol-v2.js';
+import { accessModeSchema, harnessKindSchema, thinkingLevelSchema } from '../shared/protocol-v2.js';
 
 export const runtimeRawBodies = new WeakMap<object, Buffer>();
 const scopeKey = z.string().regex(/^[A-Za-z0-9_.-]+:[A-Za-z0-9_.:-]{1,160}$/);
 const id = z.string().min(1).max(160);
 const precheck = z.object({ executable: z.string().min(1).max(4096), args: z.array(z.string().max(8192)).max(64).default([]), cwd: z.string().max(4096).default('.'), timeoutMs: z.number().int().min(100).max(10000).default(5000) }).strict();
-const eventInput = z.object({ scopeKey, text: z.string().trim().min(1).max(32768), dedupeKey: z.string().min(1).max(200).optional(), sessionId: z.string().uuid().optional(), harness: harnessKindSchema.optional(), isolatedWorktree: z.boolean().optional() }).strict();
+const eventInput = z.object({
+  scopeKey, text: z.string().trim().min(1).max(32768), dedupeKey: z.string().min(1).max(200).optional(), sessionId: z.string().uuid().optional(),
+  harness: harnessKindSchema.optional(), isolatedWorktree: z.boolean().optional(), model: z.string().regex(/^[\w./:@-]{1,128}$/).optional(),
+  thinking: thinkingLevelSchema.optional(), access: accessModeSchema.optional(),
+}).strict();
 const scopeInput = z.object({ scopeKey, deviceId: z.string().uuid(), projectId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), enabled: z.boolean().default(true),
   allowWrites: z.boolean().default(false), allowExecution: z.boolean().default(false), allowGit: z.boolean().default(false), worktreeOnly: z.boolean().default(true) }).strict();
 const queryScope = (req: Request) => req.query.scopeKey === undefined ? undefined : scopeKey.parse(req.query.scopeKey);
@@ -55,8 +59,10 @@ export function installRuntimeRoutes(app: Express, runtime: ServerRuntime, store
     res.json({ event });
   });
   app.post('/api/runtime/events', (req, res) => {
-    const body = eventInput.parse(req.body), receipt = runtime.submit(body.scopeKey, body.text, { ...body, payload: { ...(body.harness ? { harness: body.harness } : {}), ...(body.isolatedWorktree === undefined ? {} : { isolatedWorktree: body.isolatedWorktree }) } });
-    audited('event', { scopeKey: body.scopeKey, eventId: receipt.event.id });
+    const { scopeKey, text, dedupeKey, sessionId, ...payload } = eventInput.parse(req.body);
+    if (payload.access === 'full') payload.isolatedWorktree = false;
+    const receipt = runtime.submitFromBrowser(scopeKey, text, { dedupeKey, sessionId, payload });
+    audited(payload.access === 'native_full' ? `event.native_full.${payload.harness}` : 'event', { scopeKey, eventId: receipt.event.id, ...(payload.access === 'native_full' ? { access: payload.access, harness: payload.harness } : {}) });
     res.status(receipt.inserted ? 202 : 200).json({ ...receipt.event, event: receipt.event, inserted: receipt.inserted });
   });
   app.get('/api/runtime/sessions/:id', (req, res) => {

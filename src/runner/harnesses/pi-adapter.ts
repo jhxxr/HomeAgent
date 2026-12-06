@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const PI_PERMISSION_COMMAND = 'ha-read-permission-gate-v1';
+const PI_WRITABLE_TOOLS = ['bash', 'edit', 'write'];
 
 function piPermissionExtensionPath(): string {
-  // Keep the extension beside the installed Runner, never under the project being read.
+  // Keep the extension beside the installed Runner, never under the project being worked on.
   const extensionFile = import.meta.url.endsWith('.ts') ? './pi-permission-extension.ts' : './pi-permission-extension.js';
   return fileURLToPath(new URL(extensionFile, import.meta.url));
 }
@@ -29,27 +30,32 @@ function hasTrustedPermissionExtension(commands: unknown, extensionPath: string)
 }
 
 export function piLaunch(options: HarnessTurnOptions) {
-  const extensionPath = piPermissionExtensionPath();
+  validateTurn(options, 'pi');
   const args = [
-    '--mode', 'rpc', '--tools', 'read',
+    '--mode', 'rpc', '--tools', options.readOnly ? 'read' : ['read', ...PI_WRITABLE_TOOLS].join(','),
     '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-mcp',
-    '--no-context-files', '--no-approve', '--extension', extensionPath,
+    '--no-context-files', '--no-approve',
+    ...(options.nativeFullAccess === true ? [] : ['--extension', piPermissionExtensionPath()]),
+    ...(options.model ? ['--model', options.model] : []),
+    ...(options.thinking ? ['--thinking', options.thinking] : []),
     ...(options.vendorSessionId ? ['--session', options.vendorSessionId] : []),
     ...(!options.vendorSessionId ? ['--session-id', options.sessionId] : []),
   ];
   return { args, env: harnessEnvironment(options) };
 }
 
-/** Pi RPC has no built-in command/file approval callback. Fail closed for writes. */
+/** Protected turns prove the trusted gate; native turns use Pi's built-in tools directly. */
 export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTurnResult> {
-  validateTurn(options, 'pi');
-  if (options.readOnly !== true) throw new Error('Pi requires readOnly=true: its RPC protocol cannot enforce HomeAgent write/command approvals');
+  const isAllowedTool = (name: unknown): name is string => typeof name === 'string'
+    && (name === 'read' || (!options.readOnly && PI_WRITABLE_TOOLS.includes(name)));
+  const allowlistError = options.readOnly ? 'Pi attempted a tool outside its read-only allowlist' : 'Pi attempted a tool outside its allowlist';
   const { args, env } = piLaunch(options);
   const processHandle = new HarnessProcess(toSpawnSpec(options.harnessInfo), args, options, env);
   const done = deferred<void>();
   let vendorId = options.vendorSessionId ?? '';
   let initialized = false;
   let finalText = '';
+  let toolOutputs = '';
   let modelId: string | undefined;
   let success = false;
   let turns = 0;
@@ -68,7 +74,7 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
   const assistantMessage = (value: unknown) => {
     const message = record(value);
     if (message.role !== 'assistant') return;
-    reportModel(message.model);
+    reportModel(typeof message.model === 'string' ? { id: message.model, provider: message.provider } : message.model);
     if (message.stopReason === 'error' || message.stopReason === 'aborted') modelError = true;
     else modelError = false;
     if (!Array.isArray(message.content)) throw new Error('Invalid Pi assistant content');
@@ -79,26 +85,44 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
         if (typeof content.text !== 'string') throw new Error('Invalid Pi text block');
         text.push(content.text);
       }
-      if (content.type === 'toolCall' && content.name !== 'read') throw new Error('Pi attempted a tool outside its read-only allowlist');
+      if (content.type === 'toolCall' && !isAllowedTool(content.name)) throw new Error(allowlistError);
     }
     finalText = boundedText(text.join('\n'));
+  };
+  const collectToolOutput = (message: Record<string, unknown>) => {
+    if (!isAllowedTool(message.toolName) || !Array.isArray(message.content)) return;
+    for (const value of message.content) {
+      const content = record(value);
+      if (content.type !== 'text') continue;
+      if (typeof content.text === 'string') {
+        const preview = Array.from(content.text.slice(0, 4000)).slice(0, 2000).join('');
+        toolOutputs = boundedText(`${toolOutputs}\n\n[tool ${message.toolName}] ${preview}`);
+      }
+      break;
+    }
   };
   processHandle.onMessage(message => {
     if (message.type === 'turn_start' && ++turns > options.maxTurns) throw new Error('Pi exceeded the turn limit');
     if (message.type === 'tool_execution_start') {
-      if (typeof message.toolName !== 'string' || message.toolName !== 'read') throw new Error('Pi attempted a tool outside its read-only allowlist');
+      if (!isAllowedTool(message.toolName)) throw new Error(allowlistError);
       options.onProgress(boundedText(`调用工具: ${message.toolName}`, 2048));
+    } else if (message.type === 'tool_execution_end') {
+      if (message.isError === true && isAllowedTool(message.toolName)) options.onProgress(`工具失败: ${message.toolName}`);
     } else if (message.type === 'message_update') {
       const event = record(message.assistantMessageEvent);
       if (event.type === 'text_delta') {
         if (typeof event.delta !== 'string') throw new Error('Invalid Pi text delta');
         finalText = boundedText(finalText + event.delta);
       }
-    } else if (message.type === 'message_end' || message.type === 'turn_end') assistantMessage(message.message);
+    } else if (message.type === 'message_end') {
+      const ended = record(message.message);
+      if (ended.role === 'toolResult') collectToolOutput(ended);
+      else assistantMessage(ended);
+    } else if (message.type === 'turn_end') assistantMessage(message.message);
     else if (message.type === 'agent_settled') {
       if (message.aborted === true || modelError) throw new Error('Pi turn failed or was aborted');
       processHandle.markComplete(); done.resolve();
-    } else if (message.type === 'extension_ui_request') throw new Error('Pi loaded an extension despite the read-only configuration');
+    } else if (message.type === 'extension_ui_request') throw new Error('Pi requested extension UI despite the gated configuration');
     else if (message.type === 'error' || message.type === 'extension_error') throw new Error('Pi reported a turn error');
   });
   try {
@@ -106,9 +130,11 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
     const state = await processHandle.request('pi', 'get_state');
     init(state.sessionFile);
     reportModel(state.model);
-    const commands = await processHandle.request('pi', 'get_commands');
-    if (!hasTrustedPermissionExtension(commands.commands, piPermissionExtensionPath())) {
-      throw new Error('Pi did not load the trusted HomeAgent read-permission extension');
+    if (options.nativeFullAccess !== true) {
+      const commands = await processHandle.request('pi', 'get_commands');
+      if (!hasTrustedPermissionExtension(commands.commands, piPermissionExtensionPath())) {
+        throw new Error('Pi did not load the trusted HomeAgent read-permission extension');
+      }
     }
     const accepted = await processHandle.request('pi', 'prompt', { message: options.prompt });
     if (accepted.disposition === 'handled') { processHandle.markComplete(); done.resolve(); }
@@ -116,7 +142,7 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
     // The prompt response and agent_end are acknowledgments, not completion.
     await processHandle.race(Promise.race([done.promise, processHandle.deferredSignal.promise]));
     success = true;
-    return { vendorSessionId: vendorId, finalText, deferred: options.wasDeferredRef.deferred, ...(modelId ? { model: modelId } : {}) };
+    return { vendorSessionId: vendorId, finalText: boundedText(finalText + toolOutputs), deferred: options.wasDeferredRef.deferred, ...(modelId ? { model: modelId } : {}) };
   } finally {
     await processHandle.close(success, options.wasDeferredRef.deferred, !success || options.wasDeferredRef.deferred ? { id: 'ha-abort', type: 'abort' } : undefined);
   }

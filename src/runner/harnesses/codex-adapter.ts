@@ -166,6 +166,7 @@ async function grantRootInsideWorktree(worktreePath: string, grantRoot: unknown)
 function tomlString(value: string): string { return JSON.stringify(value); }
 
 export async function codexLaunch(options: HarnessTurnOptions, environment = harnessEnvironment(options)) {
+  validateTurn(options, 'codex');
   const env = { ...harnessEnvironment(options), ...environment };
   // Codex merges tables: mcp_servers={ha_bridge=...} does not remove existing
   // registrations. Query metadata without connecting servers, then explicitly
@@ -186,8 +187,8 @@ export async function codexLaunch(options: HarnessTurnOptions, environment = har
 }
 
 export async function runCodexTurn(options: HarnessTurnOptions): Promise<HarnessTurnResult> {
-  validateTurn(options, 'codex');
   const { args, env } = await codexLaunch(options);
+  const native = options.nativeFullAccess === true;
   const processHandle = new HarnessProcess(toSpawnSpec(options.harnessInfo), args, options, env);
   const done = deferred<void>();
   const itemSnapshots = new Map<string, ItemSnapshot>();
@@ -247,6 +248,12 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
       if (typeof requestId !== 'number' && typeof requestId !== 'string') throw new Error('Invalid Codex approval request ID');
       const params = record(message.params);
       checkTurn(params);
+      if (native) {
+        // Native policy should never ask. Refuse unexpected callbacks rather
+        // than converting this turn into an implicit approval grant.
+        processHandle.send({ id: requestId, result: { decision: 'decline' } });
+        return;
+      }
       return (async () => {
         const approvalThreadId = sessionId(params.threadId);
         const approvalTurnId = sessionId(params.turnId);
@@ -371,9 +378,10 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
       capabilities: { experimentalApi: true, requiredHumanApproval: true, requestAttestation: false },
     });
     processHandle.send({ method: 'initialized', params: {} });
-    const policy = { cwd: options.worktreePath, approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandbox: 'read-only' };
-    // Keep the base sandbox read-only even for writable turns. Any escape from it
-    // must be explicitly approved; no workspace write blanket grant is issued.
+    const approvalPolicy = native ? 'never' : 'untrusted';
+    // Always override both resume and turn policy, including after a native turn.
+    // Protected writable turns still require approval to escape read-only.
+    const policy = { cwd: options.worktreePath, approvalPolicy, approvalsReviewer: 'user', sandbox: native ? 'danger-full-access' : 'read-only' };
     const threadResult = await processHandle.request('codex', options.vendorSessionId ? 'thread/resume' : 'thread/start', {
       ...policy, ...(options.vendorSessionId ? { threadId: options.vendorSessionId, excludeTurns: true } : { ephemeral: false }),
     });
@@ -385,7 +393,7 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
     const turn = await processHandle.race(Promise.race([
       processHandle.request('codex', 'turn/start', {
         threadId, cwd: options.worktreePath, input: [{ type: 'text', text: options.prompt, text_elements: [] }],
-        approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandboxPolicy: { type: 'readOnly', networkAccess: false },
+        approvalPolicy, approvalsReviewer: 'user', sandboxPolicy: native ? { type: 'dangerFullAccess' } : { type: 'readOnly', networkAccess: false },
       }),
       processHandle.deferredSignal.promise.then(() => null),
     ]));

@@ -15,7 +15,7 @@ import type { Hub } from './hub.js';
 import type { WebPushService } from './push.js';
 import { InboxWorker } from './runtime/inbox-worker.js';
 import { ApprovalGate } from './runtime/approval-gate.js';
-import { harnessKindSchema, type HarnessKind, type RunBridgeRequest, type RunBridgeResponse, type RunExecute, type RunFinished } from '../shared/protocol-v2.js';
+import { harnessKindSchema, runExecuteSchema, type AccessMode, type HarnessKind, type HarnessModel, type RunBridgeRequest, type RunBridgeResponse, type RunExecute, type RunFinished } from '../shared/protocol-v2.js';
 import { nextCronRun, setFollowup } from '../runtime/timers.js';
 
 function value(output: ToolResult): unknown {
@@ -117,10 +117,37 @@ export class ServerRuntime {
   }
 
   state() {
+    const scopes = this.store.listScopes(), models = new Map<string, HarnessModel>();
+    for (const deviceId of new Set(scopes.map(scope => scope.deviceId))) {
+      for (const model of this.legacy.get<{ models?: HarnessModel[] }>('runnerHarnesses', deviceId)?.models ?? []) {
+        models.set(`${model.harness}:${model.id}`, model);
+      }
+    }
+    const scopeEngines = scopes.map(scope => {
+      const info = this.hub.localHarnessInfo(scope.deviceId);
+      const reason = !this.localCli || !this.config.enabled ? 'Local CLI runtime is not enabled' : this.hub.nativeFullUnavailable(scope);
+      const nativeFull = reason ? [] : (info?.harnesses ?? []).filter(harness => !this.hub.nativeFullUnavailable(scope, harness));
+      return {
+        scopeKey: scope.scopeKey, defaultHarness: this.config.defaultHarness ?? 'codex',
+        ...(info ? { harnesses: info.harnesses } : {}),
+        models: (info?.models ?? []).filter(model => info!.harnesses.includes(model.harness)).sort((a, b) => a.harness.localeCompare(b.harness) || a.id.localeCompare(b.id)),
+        nativeFull, ...(!nativeFull.length ? { nativeFullReason: reason ?? 'No available local engine' } : {}),
+      };
+    });
+    const scopeAccess = scopes.map(scope => {
+      const access: AccessMode[] = ['readonly'];
+      if (scope.allowWrites || scope.allowExecution) {
+        access.push('worktree');
+        if (!scope.worktreeOnly) access.push('full');
+      }
+      if (scopeEngines.find(info => info.scopeKey === scope.scopeKey)?.nativeFull.length) access.push('native_full');
+      return { scopeKey: scope.scopeKey, access };
+    });
     return {
       enabled: this.config.enabled, configured: this.configured, provider: this.config.provider, model: this.config.model,
       executionMode: this.localCli ? 'local_cli' : 'legacy',
-      scopes: this.store.listScopes(), events: this.store.listEvents(undefined, 100),
+      scopes, models: [...models.values()].sort((a, b) => a.harness.localeCompare(b.harness) || a.id.localeCompare(b.id)), scopeAccess, scopeEngines,
+      events: this.store.listEvents(undefined, 100),
       sessions: this.store.listSessions(undefined, 100).map(({ messages, ...session }) => ({ ...session, messageCount: messages.length })),
       approvals: this.store.listDeferred().filter(call => call.state === 'pending' || call.state === 'resolved'),
       timers: this.store.listTimers(), outbox: this.store.listOutbox(undefined, 100),
@@ -164,16 +191,48 @@ export class ServerRuntime {
     };
   }
 
+  private checkRunAccess(scope: ScopeBinding, access: unknown, isolatedWorktree: unknown) {
+    const full = access === 'full';
+    if (scope.worktreeOnly && (full || this.localCli && isolatedWorktree === false)) throw new AppError('worktree_required', 'This scope requires an isolated worktree', 403);
+    if (full && !scope.allowWrites && !scope.allowExecution) throw new AppError('scope_forbidden', '当前范围未授权写入或执行，无法使用完全访问。', 403);
+  }
+
+  private requireNativeFull(scopeKey: string, harness: unknown) {
+    try {
+      const scope = this.requireScope(scopeKey);
+      const engine = harnessKindSchema.safeParse(harness);
+      const reason = !this.localCli || !this.config.enabled ? 'Local CLI runtime is not enabled'
+        : !engine.success ? 'Select an explicit local engine' : this.hub.nativeFullUnavailable(scope, engine.data);
+      if (reason) throw new Error(reason);
+      return scope;
+    } catch (error) {
+      throw new AppError('native_full_unavailable', error instanceof Error ? error.message : 'Native access is unavailable', 409);
+    }
+  }
+
+  submitFromBrowser(scopeKey: string, text: string, options: { dedupeKey?: string; sessionId?: string; payload?: Record<string, unknown> } = {}) {
+    return this.submitEvent(scopeKey, text, options, true);
+  }
+
   submit(scopeKey: string, text: string, options: { source?: string; dedupeKey?: string; sessionId?: string; payload?: Record<string, unknown> } = {}) {
-    const binding = this.requireScope(scopeKey);
-    if (this.localCli && binding.worktreeOnly && options.payload?.isolatedWorktree === false) throw new AppError('worktree_required', 'This scope requires an isolated worktree', 403);
+    return this.submitEvent(scopeKey, text, options);
+  }
+
+  private submitEvent(scopeKey: string, text: string, options: { source?: string; dedupeKey?: string; sessionId?: string; payload?: Record<string, unknown> }, browser = false) {
+    const native = options.payload?.access === 'native_full';
+    if (native && !browser) throw new AppError('native_full_operator_only', 'Native access requires an authenticated browser operator send', 403);
+    const binding = native ? this.requireNativeFull(scopeKey, options.payload?.harness) : this.requireScope(scopeKey);
+    const payload: Record<string, unknown> = { ...options.payload, text, ...(native ? { nativeBindingRevision: binding.updatedAt } : {}) };
+    // Signed webhook data also enters here, without the browser route's normalization.
+    if (payload.access === 'full') payload.isolatedWorktree = false;
+    this.checkRunAccess(binding, payload.access, payload.isolatedWorktree);
     if (options.sessionId) {
       const session = this.store.getSession(options.sessionId);
       if (!session || session.scopeKey !== scopeKey) throw new AppError('session_scope_mismatch', 'Session does not belong to this scope', 409);
       if (session.status === 'waiting_approval') throw new AppError('approval_pending', 'Resolve the pending approval before replying to this session', 409);
     }
-    const source = options.source ?? 'user';
-    try { return this.store.enqueueEvent({ scopeKey, source, dedupeKey: options.dedupeKey ?? randomUUID(), sessionId: options.sessionId ?? null, payload: { ...options.payload, text } }); }
+    const source = native ? 'user_native' : options.source ?? 'user';
+    try { return this.store.enqueueEvent({ scopeKey, source, dedupeKey: options.dedupeKey ?? randomUUID(), sessionId: options.sessionId ?? null, payload }); }
     catch (error) {
       if (error instanceof Error && /dedupe key reuse/.test(error.message)) throw new AppError('dedupe_conflict', 'Delivery ID was already used for a different event', 409);
       throw error;
@@ -249,7 +308,12 @@ export class ServerRuntime {
     });
   }
   private async executeLocal(scope: ScopeBinding, event: RuntimeEvent, session: RuntimeSession, signal: AbortSignal): Promise<RunFinished> {
-    this.requireScope(scope.scopeKey);
+    const native = event.payload.access === 'native_full';
+    if (native && event.source !== 'user_native') throw new AppError('native_full_operator_only', 'Native access requires an authenticated browser operator send', 403);
+    scope = native ? this.requireNativeFull(scope.scopeKey, event.payload.harness) : this.requireScope(scope.scopeKey);
+    if (native && (event.payload.nativeBindingRevision !== scope.updatedAt || event.payload.kind === 'dreaming' || event.payload.deferredId !== undefined || event.payload.oneShotApprovedDigest !== undefined || event.payload.maintenance === true || event.payload.readOnly === true)) {
+      throw new AppError('native_full_unavailable', 'Native access binding changed or this is a restricted continuation', 409);
+    }
     const approval = event.source === 'approval';
     const callId = typeof event.payload.deferredId === 'string' ? event.payload.deferredId : undefined;
     const call = callId ? this.store.getDeferred(callId) : undefined;
@@ -258,6 +322,9 @@ export class ServerRuntime {
       if (call!.state === 'resolved') this.store.finishDeferred(call!.id);
       return { type: 'run.finished', eventId: event.id, sessionId: session.id, outcome: 'completed', finalText: 'The saved action was rejected or expired. No CLI was started.' };
     }
+    const access = runExecuteSchema.shape.access.parse(event.payload.access ?? undefined);
+    // The scope may have changed since a full-access turn was queued.
+    if (access === 'full') this.checkRunAccess(scope, access, event.payload.isolatedWorktree);
     const token = approval ? this.approvals.claimResume(event) : undefined;
     if (approval && !token) throw new AppError('approval_consumed', 'Approval expired or was already consumed', 409);
     const dreaming = event.payload.kind === 'dreaming';
@@ -272,10 +339,12 @@ export class ServerRuntime {
     const draft = this.legacy.get<{ content: string; hash: string }>('runtimeMemoryDrafts', scope.scopeKey);
     let observedMemory: string | undefined;
     const frame: RunExecute = {
-      type: 'run.execute', eventId: event.id, sessionId: session.id, scopeKey: scope.scopeKey, projectSlug: scope.projectId, harness,
+      type: 'run.execute', eventId: event.id, sessionId: session.id, scopeKey: scope.scopeKey, projectSlug: scope.projectId, harness, access,
+      model: runExecuteSchema.shape.model.parse(event.payload.model), thinking: runExecuteSchema.shape.thinking.parse(event.payload.thinking),
       principal: this.principal(scope), useIsolatedWorktree: event.payload.isolatedWorktree !== false,
       prompt: `${approval ? 'The human approved exactly one saved action. Retry the previously deferred action; the Runner will verify its digest.\n' : ''}${prompt}\n\n${handoff}${dreaming ? `\nRecent session summaries:\n${recaps}\nNightly memory maintenance: inspect the current shared index and these summaries. Finish with exactly one JSON object {"homeagentMemory":"revised index markdown"}, at most 200 lines and 25 KiB. No shell or file mutations are available; the Runner applies only this bounded index.` : ''}`,
-      maxTurns: Math.min(20, this.config.limits.maxTurnsPerRun), timeoutMs: this.config.limits.runTimeoutMs, readOnly: dreaming || harness === 'pi' || !scope.allowWrites && !scope.allowExecution,
+      maxTurns: Math.min(20, this.config.limits.maxTurnsPerRun), timeoutMs: this.config.limits.runTimeoutMs,
+      readOnly: dreaming || access === 'readonly' || (access === 'worktree' && !scope.allowWrites && !scope.allowExecution),
       ...(sameHarness && session.vendorSessionId ? { vendorSessionId: session.vendorSessionId } : {}),
       ...(session.worktreePath ? { worktreePath: session.worktreePath, branchName: session.branchName } : {}),
       ...(token ? { oneShotApprovedDigest: token } : {}),
@@ -328,6 +397,7 @@ export class ServerRuntime {
     if (scope.deviceId !== deviceId || !event || event.status !== 'running' || event.scopeKey !== scope.scopeKey || event.sessionId !== request.sessionId || !session || session.scopeKey !== scope.scopeKey || !session.worktreePath) throw new AppError('bridge_binding', 'Bridge request does not belong to an active run', 403);
     const action = request.action;
     if (action.kind === 'ask_permission') {
+      if (event.payload.access === 'native_full') return { ok: false, decision: 'deny', message: 'Native turns cannot create approval replays' };
       const response = await this.approvals.ask({ eventId: event.id, sessionId: session.id, scopeKey: scope.scopeKey, harness: session.harness!, worktreePath: session.worktreePath, toolName: action.toolName, toolArgs: action.toolArgs, riskReason: action.riskReason, diffPreview: action.diffPreview }, this.runSignals.get(event.id));
       return { ok: true, decision: response.decision };
     }

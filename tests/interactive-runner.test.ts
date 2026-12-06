@@ -10,7 +10,7 @@ import { WebSocket } from 'ws';
 import { Agent, countAuthorizedWorkspaces, type AgentInfo } from '../src/runner/agent.js';
 import { HarnessRuntime } from '../src/runner/harness-runtime.js';
 import { RUNNER_PROTOCOL, VERSION } from '../src/shared/protocol.js';
-import { LOCAL_HARNESS_CAPABILITY, type InstalledHarnessInfo } from '../src/shared/protocol-v2.js';
+import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, type InstalledHarnessInfo } from '../src/shared/protocol-v2.js';
 import { runInteractiveApplication, type InteractiveDependencies } from '../src/runner/interactive.js';
 import { saveRunnerSettings } from '../src/runner/config.js';
 import { rememberRunnerConfigPath, runnerConfigLocationPath } from '../src/runner/config-location.js';
@@ -496,14 +496,15 @@ test('Agent discovery shares one promise and retries after a failed attempt', as
   assert.equal(discovery.mock.callCount(), 2);
 });
 
-test('welcome, permission updates and expiration publish numeric workspace counts and share hello discovery', async t => {
+for (const turnSettings of [false, true]) test(`welcome, permission updates and expiration share hello discovery ${turnSettings ? 'with' : 'without'} negotiated turn settings`, async t => {
   const f = await fixture(), deviceId = randomUUID();
   const projects = structuredClone(f.config.projects);
-  const installed: InstalledHarnessInfo[] = [{ kind: 'pi', executablePath: process.execPath, version: 'test' }];
+  const installed: InstalledHarnessInfo[] = [{ kind: 'codex', executablePath: process.execPath, version: 'test' }];
   const info: AgentInfo[] = [];
   const agent = new Agent(f.config, { server: f.config.server, deviceId, token: 'test' }, () => {}, undefined, undefined, { harnesses: installed }, update => info.push(update));
   t.after(async () => { await agent.close(); await f.cleanup(); });
   const discovered = t.mock.method(agent['harness'], 'installed');
+  const catalog = t.mock.method(agent['harness'], 'listModels');
   assert.deepEqual(await agent.installedHarnesses(), installed);
   // Keep the frame handler and permission application real, without opening a network connection.
   const request = Object.assign(new EventEmitter(), { end() {} });
@@ -523,7 +524,7 @@ test('welcome, permission updates and expiration publish numeric workspace count
   const pending = Promise.withResolvers<void>();
   const reconcile = t.mock.method(agent.tools.editor, 'reconcileProjects', () => pending.promise);
   assert.deepEqual(info, [], 'no policy means no advertised count');
-  receive({ type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId, permissions: permissions(1), authorizations: [], runtimeFeatures: [LOCAL_HARNESS_CAPABILITY] });
+  receive({ type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId, permissions: permissions(1), authorizations: [], runtimeFeatures: [LOCAL_HARNESS_CAPABILITY, ...(turnSettings ? [LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY] : [])] });
   await waitFor(() => reconcile.mock.callCount() === 1);
   assert.deepEqual(info, [], 'no workspace count is published before permissions finish applying');
   pending.resolve();
@@ -531,6 +532,13 @@ test('welcome, permission updates and expiration publish numeric workspace count
   reconcile.mock.restore();
   assert.deepEqual(hello.harnesses, installed);
   assert.deepEqual(hello.workspaces, { workspace: f.root });
+  if (turnSettings) {
+    assert.deepEqual(hello.models, [{ harness: 'codex', id: 'default', label: 'CLI 默认' }]);
+    assert.equal(catalog.mock.calls[0]?.arguments[1], installed, 'the catalog reuses the discovered engine objects');
+  } else {
+    assert.ok(!Object.hasOwn(hello, 'models'), 'strict older Servers receive no optional catalog fields');
+    assert.equal(catalog.mock.callCount(), 0, 'older Servers never trigger model discovery');
+  }
   assert.deepEqual(info, [{ workspaces: 1 }]);
   assert.equal(discovered.mock.callCount(), 1);
   receive({ type: 'permissions', permissions: permissions(2) });
@@ -554,6 +562,7 @@ test('welcome, permission updates and expiration publish numeric workspace count
   const rejected = await waitFor(() => frames.find(frame => frame.type === 'permissions_applied' && frame.revision === 7));
   assert.ok(rejected.error);
   assert.deepEqual(info, expected, 'rejected permissions cannot advertise an unusable workspace');
-  assert.equal(discovered.mock.callCount(), 1);
+  assert.equal(discovered.mock.callCount(), 1, 'negotiated catalog queries never re-enter installed()');
+  if (!turnSettings) assert.equal(catalog.mock.callCount(), 0);
   assert.equal(closed.mock.callCount(), 0, 'all test frames are accepted');
 });

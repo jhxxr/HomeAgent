@@ -20,7 +20,7 @@ Coverage includes three-engine JSON/RPC mock processes, safe Windows shim resolu
 
 `npm run release:npm` generated local Server and Runner 2.0.0 archives. `npm run test:package` installed both into isolated prefixes and verified their CLI shims, new runtime/adapter modules, live Server, Dashboard assets, pairing, remembered configuration and Runner project application. Dependency notices match all 112 locked production packages. Publication is driven by the `v2.0.0` tag: the release workflow reruns the same checks on Linux and Windows at that exact commit before publishing the source archive, the two npm packages and the GitHub Release.
 
-Pi is read-only because its RPC interface does not provide a reliable per-write approval gate. Real authenticated CLI sessions, phone delivery, Linux/macOS machines, Docker builds, browser rendering and public CI were not exercised in this round. See the [execution record](ALWAYS_ON_V2_EXECUTION.md) and [runtime guide](RUNTIME.md).
+Pi now routes writes and commands through the Runner permission gate and Server approvals; acceptance with real CLI accounts is still pending. Phone delivery, Linux/macOS machines, Docker builds, browser rendering and public CI were not exercised in the v2.0.0 checks. See the [execution record](ALWAYS_ON_V2_EXECUTION.md) and [runtime guide](RUNTIME.md).
 
 ## Early Dual-Package Verification (Unpublished at the Time)
 

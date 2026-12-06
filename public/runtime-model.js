@@ -7,6 +7,11 @@ const validScopeKey = value => value.length <= 125 && /^[A-Za-z0-9_.-]{1,64}:[A-
 const harnessNames = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi' };
 const uuid = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 export const harnessLabel = value => Object.hasOwn(harnessNames, value) ? harnessNames[value] : textValue(value) || '尚未上报';
+const modelIdPattern = /^[\w./:@-]{1,128}$/;
+const thinkingNames = { off: '关', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最大' };
+const accessNames = { readonly: '只读', worktree: '审批模式', full: '项目目录（审批）', native_full: '完全访问' };
+export const thinkingLabel = value => typeof value === 'string' && Object.hasOwn(thinkingNames, value) ? thinkingNames[value] : '';
+export const accessLabel = value => typeof value === 'string' && Object.hasOwn(accessNames, value) ? accessNames[value] : '';
 
 export function runtimeErrorMessage(error) {
   const messages = {
@@ -17,6 +22,9 @@ export function runtimeErrorMessage(error) {
     scope_reconfirmation: '设备目录或权限已变化，请在“管理范围”中核对并重新保存绑定。',
     device_unavailable: '绑定设备当前不可用，请检查设备连接与权限。',
     scope_unavailable: '绑定项目已不再授权，请核对设备项目设置。',
+    scope_forbidden: '当前范围未授权写入或执行，无法使用完全访问。',
+    native_full_unavailable: '当前引擎或范围不支持完全访问，请检查 Runner 在线状态、本地启用与项目授权后重新选择。',
+    native_full_operator_only: '完全访问仅限浏览器操作员逐次确认后提交。',
     session_scope_mismatch: '会话不属于当前项目，请重新选择会话。',
     worktree_required: '当前范围要求隔离 worktree，请勾选后提交新会话。',
     precheck_required: '每小时内重复执行的计划需要配置变化探测，或将间隔调至至少 3600 秒。',
@@ -117,6 +125,114 @@ export function runtimeTimelineGroups(state, scopeKey = '') {
   return [...groups.values()];
 }
 
+const agentTime = value => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 8640000000000000 ? value : 0;
+const agentLine = value => Array.from(textValue(value).trim().split(/\r\n|\r|\n/)[0].trim()).slice(0, 60).join('');
+
+/** Titles and search results are plain text; the controller owns DOM creation. */
+export function agentSessionTitle(session, events = []) {
+  const summary = agentLine(session?.lastSummary);
+  if (summary) return summary;
+  const first = session?.id ? agentScopeEvents(events, session.scopeKey).find(event => event.sessionId === session.id) : undefined;
+  const prompt = first ? agentLine(eventText(first)) : '';
+  if (prompt) return prompt;
+  if (typeof session?.updatedAt === 'number' && Number.isFinite(session.updatedAt) && Math.abs(session.updatedAt) <= 8640000000000000) {
+    return `${harnessLabel(session.harness)} · ${new Date(session.updatedAt).toLocaleDateString('zh-CN')}`;
+  }
+  return `会话 ${textValue(session?.id).slice(0, 8)}`.trim();
+}
+
+/** Stable ties retain the Server's order. Scope labels can be supplied by the controller. */
+export function agentSessionGroups(sessions = [], events = [], query = '', now = Date.now()) {
+  const midnight = new Date(agentTime(now)); midnight.setHours(0, 0, 0, 0);
+  const search = textValue(query).trim().toLocaleLowerCase('zh-CN');
+  const groups = ['运行中', '今天', '更早'].map(label => ({ label, sessions: [] }));
+  for (const session of [...sessions].sort((a, b) => agentTime(b.updatedAt) - agentTime(a.updatedAt))) {
+    if (search && ![agentSessionTitle(session, events), session.id, session.scopeKey, session.scopeLabel, session.lastSummary].map(textValue).join('\n').toLocaleLowerCase('zh-CN').includes(search)) continue;
+    const index = ['running', 'waiting_approval'].includes(session.status) ? 0 : agentTime(session.updatedAt) >= midnight.getTime() ? 1 : 2;
+    groups[index].sessions.push(session);
+  }
+  return groups.filter(group => group.sessions.length);
+}
+
+/** Select an exact scope, never a similarly named project on another device. */
+export function agentScopeEvents(events = [], scopeKey = '') {
+  return events.filter(event => !scopeKey || event.scopeKey === scopeKey).slice().sort((a, b) => agentTime(a.createdAt) - agentTime(b.createdAt));
+}
+
+function eventTurnSettings(payload, draft = {}) {
+  const harness = textValue(draft.harness) || textValue(payload?.harness);
+  const model = textValue(draft.model) || textValue(payload?.model);
+  const thinking = draft.thinking ?? payload?.thinking, access = draft.access ?? payload?.access;
+  return { harness, ...(model ? { model } : {}), ...(thinkingLabel(thinking) ? { thinking } : {}), ...(accessLabel(access) ? { access } : {}) };
+}
+
+/**
+ * Receipts without a session and local submissions remain visible until claimed/observed.
+ * `events` and `optimistic` should already be scoped. Identity, not prompt text, dedupes retries.
+ */
+export function agentOptimisticTurns(events = [], optimistic = []) {
+  const turns = [], seen = new Set();
+  for (const event of agentScopeEvents(events)) {
+    if (event.sessionId != null || !['pending', 'running'].includes(event.status) || seen.has(event.id)) continue;
+    seen.add(event.id);
+    turns.push({ id: `event:${event.id}`, role: 'user', text: eventText(event), eventId: event.id, scopeKey: event.scopeKey, createdAt: agentTime(event.createdAt), status: 'pending', pending: true, queued: true, statusLabel: '排队中 · 等待 Runner 接单', ...eventTurnSettings(event.payload) });
+  }
+  for (const draft of Array.isArray(optimistic) ? optimistic : optimistic ? [optimistic] : []) {
+    const keys = [textValue(draft.eventId), textValue(draft.dedupeKey), textValue(draft.id)].filter(Boolean), identity = keys[0];
+    if (!identity || keys.some(key => seen.has(key)) || events.some(event => event.scopeKey === draft.scopeKey && (event.id === draft.eventId || event.id === draft.id || draft.dedupeKey && event.dedupeKey === draft.dedupeKey))) continue;
+    for (const key of keys) seen.add(key);
+    turns.push({ id: `optimistic:${identity}`, role: 'user', text: textValue(draft.text) || eventText(draft), scopeKey: draft.scopeKey, createdAt: agentTime(draft.createdAt), status: 'pending', pending: true, optimistic: true, statusLabel: draft.eventId ? '排队中 · 等待同步' : '正在提交…', ...eventTurnSettings(draft.payload, draft) });
+  }
+  return turns;
+}
+
+/** Reconstruct only persisted facts; never invent an assistant response or a tool execution. */
+export function agentThreadTurns({ session, events = [], outbox = [], approvals = [], messages = session?.messages, scopeKey = session?.scopeKey ?? '', optimistic = [] } = {}) {
+  const legacy = [], activity = [], pendingApprovals = [], scopedEvents = scopeKey ? agentScopeEvents(events, scopeKey) : [];
+  if (session?.id) {
+    for (const [index, message] of (Array.isArray(messages) ? messages : []).entries()) {
+      if (!['user', 'assistant', 'tool'].includes(message.role)) continue;
+      legacy.push({ id: `legacy:${session.id}:${index}`, role: message.role, text: textValue(message.content),
+        ...(Array.isArray(message.toolCalls) ? { toolCalls: message.toolCalls.map(call => ({ id: textValue(call.id), name: textValue(call.name), args: record(call.args) })) } : {}),
+        ...(textValue(message.toolCallId) ? { toolCallId: message.toolCallId } : {}) });
+    }
+    for (const event of scopedEvents.filter(item => item.sessionId === session.id)) {
+      const createdAt = agentTime(event.createdAt);
+      activity.push({ id: `event:${event.id}`, role: 'user', text: eventText(event), eventId: event.id, createdAt, status: textValue(event.status), ...eventTurnSettings(event.payload) });
+      const outcomes = outbox.filter(item => item.scopeKey === session.scopeKey && item.dedupeKey === `outcome:${event.id}` && textValue(item.payload?.text).trim()).slice().sort((a, b) => agentTime(a.createdAt) - agentTime(b.createdAt));
+      const seen = new Set();
+      for (const item of outcomes) {
+        const text = item.payload.text;
+        if (seen.has(text.trim())) continue;
+        seen.add(text.trim());
+        activity.push({ id: `outcome:${item.id}`, role: 'assistant', text, eventId: event.id, createdAt: Math.max(createdAt, agentTime(item.createdAt)), diffStat: textValue(item.payload.diffStat), harness: textValue(item.payload.harness) });
+      }
+      if (event.status === 'failed' && textValue(event.error)) activity.push({ id: `error:${event.id}`, role: 'error', text: event.error, eventId: event.id, createdAt: Math.max(createdAt, agentTime(event.finishedAt)) });
+    }
+    for (const approval of approvals.filter(item => item.sessionId === session.id && item.scopeKey === session.scopeKey && ['pending', 'expired', 'resolved', 'executing', 'executed'].includes(item.state))) {
+      pendingApprovals.push({ id: `approval:${approval.id}`, role: 'approval', approval, createdAt: agentTime(approval.createdAt) });
+    }
+  }
+  // Keep each outcome with its triggering event even if another prompt was queued earlier.
+  // Approval cards are the only interleaved items; legacy messages always remain first.
+  pendingApprovals.sort((a, b) => a.createdAt - b.createdAt);
+  const ordered = [...legacy]; let approvalIndex = 0;
+  for (const turn of activity) {
+    while (approvalIndex < pendingApprovals.length && pendingApprovals[approvalIndex].createdAt <= turn.createdAt) ordered.push(pendingApprovals[approvalIndex++]);
+    ordered.push(turn);
+  }
+  ordered.push(...pendingApprovals.slice(approvalIndex));
+  const turns = [];
+  for (const turn of ordered) {
+    const previous = turns.at(-1);
+    if (turn.role === 'assistant' && turn.text.trim() && previous?.role === 'assistant' && previous.text.trim() === turn.text.trim()) continue;
+    turns.push(turn);
+  }
+  if (!turns.length && textValue(session?.lastSummary).trim()) turns.push({ id: `summary:${session.id}`, role: 'assistant', text: session.lastSummary, diffStat: textValue(session.lastDiffStat), harness: textValue(session.harness) });
+  const drafts = (Array.isArray(optimistic) ? optimistic : optimistic ? [optimistic] : []).filter(item => item.scopeKey === scopeKey && (item.sessionId == null || item.sessionId === session?.id));
+  return [...turns, ...agentOptimisticTurns(scopedEvents, drafts)];
+}
+
 /** The Server stores a session pointer; CLI message history is not required. */
 export function sessionPointer(response) {
   const session = record(record(response).session ?? response);
@@ -124,7 +240,9 @@ export function sessionPointer(response) {
   return session;
 }
 
-export function sessionFacts(session) {
+export function sessionFacts(session, events = []) {
+  const latest = session.id && session.scopeKey ? agentScopeEvents(events, session.scopeKey).findLast(event => event.sessionId === session.id) : undefined;
+  const access = accessLabel(latest?.payload?.access);
   return [
     { label: '本地引擎', text: harnessLabel(session.harness) },
     ...(textValue(session.model) ? [{ label: '模型', text: textValue(session.model) }] : []),
@@ -132,6 +250,7 @@ export function sessionFacts(session) {
     { label: '工作树 / 目录', text: textValue(session.worktreePath) || '尚未上报' },
     { label: '分支', text: textValue(session.branchName) || '尚未上报' },
     { label: '累计轮数', text: Number.isSafeInteger(session.turnCount) && session.turnCount >= 0 ? String(session.turnCount) : '尚未上报' },
+    ...(access ? [{ label: '访问模式', text: access }] : []),
   ];
 }
 
@@ -149,14 +268,100 @@ export function eventReceipt(response, scopeKey) {
   return { eventId: event.id, scopeKey, sessionId: event.sessionId ?? null, status: event.status, inserted: response.inserted !== false };
 }
 
+/** Storage never carries a native grant, including values left by another tab or older UI. */
+export function safeComposerPreference(value) {
+  const saved = record(value);
+  return {
+    harness: Object.hasOwn(harnessNames, textValue(saved.harness)) ? saved.harness : '',
+    model: textValue(saved.model),
+    thinking: thinkingLabel(saved.thinking) ? saved.thinking : '',
+    access: saved.access === 'readonly' ? 'readonly' : 'worktree',
+  };
+}
+
+export function filterComposerModels(models = [], query = '') {
+  const search = textValue(query).trim().toLocaleLowerCase('zh-CN');
+  return models.filter(model => !search || [model.id, model.label, model.provider, harnessLabel(model.harness), `${harnessLabel(model.harness)} · ${model.provider}`].map(textValue).join('\n').toLocaleLowerCase('zh-CN').includes(search));
+}
+
+/** Scoped calls never borrow a catalog or native entitlement from another Runner. */
+export function composerChoices({ models = [], scopeKey = '', scopeEngines, scopeAccess, harness, sessionId, sessions = [], preference } = {}) {
+  const saved = record(preference);
+  const scoped = textValue(scopeKey) !== '' || scopeEngines !== undefined;
+  const advertised = scoped && Array.isArray(scopeEngines) ? scopeEngines.find(item => item?.scopeKey === scopeKey) : undefined;
+  const installed = Array.isArray(advertised?.harnesses) ? Object.keys(harnessNames).filter(kind => advertised.harnesses.includes(kind)) : null;
+  const requestedHarness = textValue(harness ?? saved.harness);
+  const explicit = Object.hasOwn(harnessNames, requestedHarness) ? requestedHarness : '';
+  const session = sessionId ? sessions.find(item => item.id === sessionId && (!scopeKey || item.scopeKey === scopeKey)) : undefined;
+  const sessionHarness = textValue(session?.harness);
+  const continued = Object.hasOwn(harnessNames, sessionHarness) ? sessionHarness : '';
+  const engine = explicit || continued;
+  const source = scoped ? advertised?.models : models, seen = new Set();
+  const catalog = (Array.isArray(source) ? source : []).filter(model => {
+    if (typeof model?.harness !== 'string' || !Object.hasOwn(harnessNames, model.harness) || typeof model.id !== 'string' || !modelIdPattern.test(model.id)
+      || installed && !installed.includes(model.harness) || model.harness === 'codex' && model.id !== 'default') return false;
+    const key = `${model.harness}|${model.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key); return true;
+  });
+  const visible = catalog.filter(model => model.id !== 'default' && (!engine || model.harness === engine));
+  const counts = new Map();
+  for (const model of visible) counts.set(model.id, (counts.get(model.id) ?? 0) + 1);
+  const qualified = model => `${model.harness}|${model.id}`;
+  const entries = visible.map(model => ({
+    id: model.id, harness: model.harness, label: textValue(model.label) || model.id,
+    provider: textValue(model.provider) || (model.id.includes('/') ? model.id.split('/')[0] : harnessLabel(model.harness)),
+    value: counts.get(model.id) > 1 ? qualified(model) : model.id,
+  }));
+  const selected = entries.find(model => model.value === saved.model || qualified(model) === saved.model)
+    ?? entries.find(model => model.id === saved.model && model.harness === saved.harness) ?? null;
+  const defaultHarness = textValue(advertised?.defaultHarness);
+  const defaultEngine = Object.hasOwn(harnessNames, defaultHarness) ? defaultHarness : '';
+  const turnEngine = explicit || selected?.harness || continued || (!sessionHarness ? defaultEngine : '');
+  const available = !!turnEngine && (!installed || installed.includes(turnEngine));
+  const model = catalog.find(item => item.harness === turnEngine && item.id === (selected?.id ?? 'default'));
+  // Only Pi currently applies selectable thinking. Missing metadata means CLI default.
+  const levels = turnEngine === 'pi' && Array.isArray(model?.thinking) ? Object.entries(thinkingNames).filter(([level]) => model.thinking.includes(level)) : [];
+  const currentModel = !selected && turnEngine === continued ? textValue(session?.model) : '';
+  const defaultLabel = currentModel ? `沿用会话 · ${currentModel}` : session && turnEngine === continued ? '沿用会话模型' : 'CLI 默认';
+  const grants = Array.isArray(scopeAccess) ? scopeAccess : ['readonly', 'worktree'];
+  const allowed = ['readonly', 'worktree'].filter(mode => grants.includes(mode));
+  if (!allowed.length) allowed.push('readonly');
+  const native = available && grants.includes('native_full') && Array.isArray(advertised?.nativeFull) && advertised.nativeFull.includes(turnEngine);
+  if (native) allowed.push('native_full');
+  const requestedAccess = accessLabel(saved.access) ? saved.access : 'worktree';
+  const access = allowed.includes(requestedAccess) ? requestedAccess : allowed.includes('worktree') ? 'worktree' : 'readonly';
+  const nativeReason = native ? '本次使用引擎原生完全访问，没有逐工具审批或沙箱限制；进程可访问系统账户可访问的资源。工作目录保持当前选择，每次发送都需确认。'
+    : textValue(advertised?.nativeFullReason) || (!advertised ? 'Runner 尚未上报完全访问能力。' : !available ? '请先选择当前 Runner 可用的引擎。' : `${harnessLabel(turnEngine)} 当前未获完全访问授权。`);
+  const fallbackNotice = access !== requestedAccess ? `当前范围不支持${accessLabel(requestedAccess)}，已切换为${accessLabel(access)}模式。` : '';
+  return {
+    engine: { value: explicit, effective: turnEngine, harnesses: installed, available },
+    models: { options: entries, grouped: !engine, selected, defaultLabel, currentLabel: selected?.label ?? defaultLabel },
+    thinking: { options: levels, value: levels.some(([level]) => level === saved.thinking) ? saved.thinking : '', disabled: !levels.length },
+    access: { allowed, value: access, nativeReason },
+    ...(fallbackNotice ? { fallbackNotice } : {}),
+  };
+}
+
 export function eventInput(values) {
   const scopeKey = String(values.scopeKey ?? '').trim(), text = String(values.text ?? '').trim();
   if (!validScopeKey(scopeKey)) throw new Error('请选择已绑定的设备项目范围。');
   if (!text || text.length > 8000 || text.includes('\0')) throw new Error('请填写不超过 8000 字且不含空字符的指令。');
   const harness = String(values.harness ?? '').trim(), sessionId = String(values.sessionId ?? '').trim();
-  if (harness && !['claude', 'codex', 'pi'].includes(harness)) throw new Error('请选择 Claude Code、Codex、Pi 或默认引擎。');
+  if (harness && !Object.hasOwn(harnessNames, harness)) throw new Error('请选择 Claude Code、Codex、Pi 或默认引擎。');
   if (sessionId && !uuid(sessionId)) throw new Error('请选择有效的会话 ID。');
-  return { scopeKey, text, ...(harness ? { harness } : {}), ...(sessionId ? { sessionId } : { isolatedWorktree: values.isolatedWorktree !== false }) };
+  const { model = '', thinking = '', access = 'worktree' } = values;
+  if (typeof model !== 'string' || model && !modelIdPattern.test(model)) throw new Error('请选择有效的模型 ID。');
+  if (thinking !== '' && !thinkingLabel(thinking)) throw new Error('请选择有效的思考等级。');
+  if (!accessLabel(access)) throw new Error('请选择有效的访问模式。');
+  if (access === 'native_full' && !harness) throw new Error('完全访问需要明确的执行引擎。');
+  // Workspace selection is independent of permission. A continuation keeps its cwd;
+  // only the legacy project-directory mode retains its v2 isolation override.
+  const isolation = access === 'full' ? { isolatedWorktree: false } : sessionId ? {} : { isolatedWorktree: values.isolatedWorktree !== false };
+  return {
+    scopeKey, text, ...(harness ? { harness } : {}), ...(sessionId ? { sessionId } : {}), ...isolation,
+    ...(model && model !== 'default' ? { model } : {}), ...(thinking ? { thinking } : {}), ...(access !== 'worktree' ? { access } : {}),
+  };
 }
 
 export function memoryPath(value) {

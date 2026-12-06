@@ -19,6 +19,7 @@ homeagent-server
 - [部署与恢复](docs/DEPLOYMENT.zh-CN.md)
 - [连接 MCP 客户端](docs/CLIENTS.zh-CN.md)
 - [运行时操作](docs/RUNTIME.zh-CN.md)
+  - 在 Agent 中为每轮选择模型和访问模式：只读、工作树或完全访问。
 - [安全边界与私密报告](SECURITY.md)
 - [参与开发和本地检查](CONTRIBUTING.md)
 - [由代码生成的工具、协议和限制](docs/contracts.json)

@@ -31,7 +31,7 @@ function editor(id: string, titleId: string, title: string, formId: string, cont
   </dialog>`;
 }
 
-const consoleNav = (name: string, label: string, count = '') => `<button type="button" class="console-nav-button${name === 'runtime' ? ' is-selected' : ''}" data-console-view="${name}" aria-controls="console-view-${name}"${name === 'runtime' ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span>${count ? `<span id="${count}" class="console-nav-count nav-count">—</span>` : ''}</button>`;
+const consoleNav = (name: string, label: string, count = '') => `<button type="button" class="console-nav-button${name === 'overview' ? ' is-selected' : ''}" data-console-view="${name}" aria-controls="console-view-${name}"${name === 'overview' ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span>${count ? `<span id="${count}" class="console-nav-count nav-count">—</span>` : ''}</button>`;
 
 export const dashboard = `
 <div class="ha-console">
@@ -50,14 +50,14 @@ export const dashboard = `
     </div>
   </div>
   <nav class="console-nav" aria-label="控制台视图">
-    <div class="console-view-links" role="tablist" aria-label="控制台视图">${consoleNav('runtime', '事件运行时')}${consoleNav('overview', '设备总览')}${consoleNav('devices', '设备与项目', 'deviceCount')}${consoleNav('jobs', '执行与输出', 'jobCount')}${consoleNav('access', '客户端访问', 'authorizationCount')}${consoleNav('activity', '审计日志')}${consoleNav('settings', '令牌与会话')}</div>
+    <div class="console-view-links" role="tablist" aria-label="控制台视图">${consoleNav('overview', '设备总览')}${consoleNav('runtime', 'Agent')}${consoleNav('devices', '设备与项目', 'deviceCount')}${consoleNav('jobs', '执行与输出', 'jobCount')}${consoleNav('access', '客户端访问', 'authorizationCount')}${consoleNav('activity', '审计日志')}${consoleNav('settings', '令牌与会话')}</div>
     <div class="console-tools"><button id="consoleRefresh" type="button" class="secondary" aria-label="立即刷新状态">↻ <span>刷新</span></button><button id="consoleFullscreen" type="button" class="secondary" aria-label="进入全屏">⛶ <span>全屏</span></button><button id="logout" type="button" class="secondary">退出</button></div>
   </nav>
-  <div class="console-view-heading"><div><p class="eyebrow">WORKSPACE</p><h2 id="viewTitle" tabindex="-1">事件运行时</h2><p id="viewDescription">提交一句话，查看会话与待批准操作，管理每个范围的记忆和定时器。</p></div></div>
+  <div class="console-view-heading"><div><p class="eyebrow">WORKSPACE</p><h2 id="viewTitle" tabindex="-1">设备总览</h2><p id="viewDescription">连接你的开发环境，掌握设备、授权和任务的运行状态。</p></div></div>
   <p id="notice" role="status" aria-live="polite" aria-atomic="true"></p>
   <noscript><p class="error card">请启用 JavaScript，以查看设备并管理工作空间。</p></noscript>
   ${runtimeView}
-  <section id="console-view-overview" class="console-overview" data-console-panel="overview" aria-labelledby="consoleOverviewTitle" hidden>
+  <section id="console-view-overview" class="console-overview" data-console-panel="overview" aria-labelledby="consoleOverviewTitle">
     <div class="console-network-panel">
       <div class="console-panel-head"><div><h2 id="consoleOverviewTitle">开发网络<span class="console-heading-note">一个入口，连接你的开发环境</span></h2></div><span class="console-route-label">CLIENT → MCP → RUNNER</span></div>
       <div class="console-network-grid">

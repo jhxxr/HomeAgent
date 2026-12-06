@@ -7,10 +7,12 @@ import path from 'node:path';
 import { AppError } from '../shared/protocol.js';
 import type { BridgeAction, InstalledHarnessInfo, RunBridgeResponse, RunExecute, RunFinished, RunnerToServerMsg } from '../shared/protocol-v2.js';
 import { approvalDigest } from '../shared/approval-digest.js';
+import type { FilesystemPolicy } from '../shared/effective-permissions.js';
 import { inside, type ProjectConfig, type RunnerConfig } from './config.js';
 import { runHarnessTurn, resolveInstalledHarnesses } from './harnesses/index.js';
+import { listHarnessModels } from './harnesses/resolve-cli.js';
 import type { HarnessTurnOptions } from './harnesses/types.js';
-import { harnessModel } from './harnesses/types.js';
+import { harnessModel, leadingJsonObject } from './harnesses/types.js';
 import { createLocalIpc } from './harnesses/local-ipc.js';
 import { prepareWorktree } from './harnesses/worktree-manager.js';
 import { ensureSharedMemory, readSharedMemory, writeSharedMemory, recordRecentAlert, SHARED_MEMORY_FILES } from './harnesses/shared-memory.js';
@@ -21,6 +23,9 @@ const exec = promisify(execFile);
 type DiscoverHarnesses = () => Promise<InstalledHarnessInfo[]>;
 // The default discovery is process-cached; injected functions have isolated entries.
 const discovered = new WeakMap<DiscoverHarnesses, Promise<InstalledHarnessInfo[]>>();
+// Discovery reuses these metadata objects across Runner connections. Cache the
+// in-flight query too, so concurrent hellos never probe the same CLI twice.
+const modelLists = new WeakMap<InstalledHarnessInfo, ReturnType<typeof listHarnessModels>>();
 export interface HarnessRuntimeOptions {
   harnesses?: InstalledHarnessInfo[];
   discover?: DiscoverHarnesses;
@@ -36,10 +41,27 @@ export function localBridgeLaunch(): { bridgeScriptPath: string; bridgeArgs: str
   return { bridgeScriptPath, bridgeArgs: source ? ['--import', import.meta.resolve('tsx'), bridgeScriptPath] : [bridgeScriptPath] };
 }
 
+type AuthorizedHarnessProject = ProjectConfig & { filesystemPolicy?: FilesystemPolicy };
+
+/** Native mode bypasses the CLI gate, so admission must cover every write grant. */
+export function assertNativeFullAccessPolicy(frame: RunExecute, project: AuthorizedHarnessProject) {
+  // Policy.project() intersects path access with machineAccess. Native trust is
+  // separately local; eligibility still requires device-wide configured scope.
+  const configuredScope = project.filesystemPolicy?.configuredScope ?? project.filesystemScope;
+  if (frame.access !== 'native_full' || frame.readOnly || frame.maintenance || frame.oneShotApprovedDigest
+    || frame.principal.assist || frame.principal.runtimeWorktreeOnly || project.requireLinkedWorktree
+    || project.id !== frame.projectSlug || project.readOnly || configuredScope !== 'device'
+    || project.commandMode !== 'unrestricted' || frame.principal.unrestrictedExecution !== true
+    || !(['read', 'write', 'execute', 'git'] as const).every(scope => frame.principal.scopes.includes(scope))
+    || !project.allowGitWrite || !project.allowGitNetwork || !project.allowGitPush) {
+    throw new AppError('native_full_unavailable', 'Native full access is unavailable for the current project and turn permissions', 403);
+  }
+}
+
 /** Owns local bridge lifetimes. No CLI process, socket or pending call survives a run. */
 export class HarnessRuntime {
   private replies = new Map<string, Reply>();
-  constructor(private config: RunnerConfig, private authorize: (frame: RunExecute) => ProjectConfig, private options: HarnessRuntimeOptions = {}) {}
+  constructor(private config: RunnerConfig, private authorize: (frame: RunExecute) => AuthorizedHarnessProject, private options: HarnessRuntimeOptions = {}) {}
   async installed() {
     if (this.options.harnesses != null) return this.options.harnesses;
     const discover = this.options.discover ?? resolveInstalledHarnesses;
@@ -53,6 +75,18 @@ export class HarnessRuntime {
       throw error;
     }
   }
+  async listModels(kind: InstalledHarnessInfo['kind'], installed?: InstalledHarnessInfo[]) {
+    try {
+      const info = (installed ?? await this.installed()).find(item => item.kind === kind);
+      if (!info) return [];
+      let pending = modelLists.get(info);
+      if (!pending) {
+        pending = listHarnessModels(info, kind);
+        modelLists.set(info, pending);
+      }
+      return await pending;
+    } catch { return []; }
+  }
   respond(message: RunBridgeResponse) {
     const pending = this.replies.get(message.requestId);
     if (pending) { clearTimeout(pending.timer); this.replies.delete(message.requestId); pending.resolve({ ok: message.ok, ...(message.decision ? { decision: message.decision } : {}), ...(message.message ? { message: message.message } : {}) }); }
@@ -65,7 +99,16 @@ export class HarnessRuntime {
       send({ type: 'run.bridge_request', requestId, eventId: frame.eventId, sessionId: frame.sessionId, scopeKey: frame.scopeKey, action });
     });
   }
-  async execute(frame: RunExecute, send: (message: RunnerToServerMsg) => void, signal: AbortSignal, reportModel = false): Promise<RunFinished> {
+  async execute(frame: RunExecute, send: (message: RunnerToServerMsg) => void, signal: AbortSignal, reportModel = false, nativeFullAccessAdmitted = false): Promise<RunFinished> {
+    const nativeFullAccess = frame.access === 'native_full';
+    const authorize = () => {
+      const project = this.authorize(frame);
+      if (nativeFullAccess) {
+        if (!nativeFullAccessAdmitted) throw new AppError('native_full_unavailable', 'Native full access requires Runner admission', 403);
+        assertNativeFullAccessPolicy(frame, project);
+      }
+      return project;
+    };
     let vendorId = frame.vendorSessionId, finalText = '', deferred = false, currentModel: string | undefined;
     const base = { type: 'run.finished' as const, eventId: frame.eventId, sessionId: frame.sessionId };
     const controller = new AbortController();
@@ -76,13 +119,13 @@ export class HarnessRuntime {
     let bridge: Awaited<ReturnType<typeof createLocalIpc>> | undefined;
     try {
       controller.signal.throwIfAborted();
-      const project = this.authorize(frame);
+      const project = authorize();
       const info = (await this.installed()).find(item => item.kind === frame.harness);
       if (!info) throw new AppError('harness_unavailable', `The Runner does not have ${frame.harness} installed`, 409);
       controller.signal.throwIfAborted();
       const worktree = await prepareWorktree({ projectRoot: project.root, stateDir: this.config.stateDir, sessionId: frame.sessionId, isolated: frame.worktreePath ? path.resolve(frame.worktreePath) !== path.resolve(project.root) : frame.useIsolatedWorktree, resumePath: frame.worktreePath, branchName: frame.branchName, signal: controller.signal });
       controller.signal.throwIfAborted();
-      this.authorize(frame);
+      authorize();
       if (frame.principal.runtimeWorktreeOnly && path.resolve(worktree.worktreePath) === path.resolve(project.root)) throw new AppError('worktree_required', 'This scope requires an isolated worktree', 403);
       let memory = await ensureSharedMemory(worktree.worktreePath, { initialIndex: frame.memoryIndex });
       if (frame.replaceMemoryIndex) {
@@ -115,7 +158,7 @@ export class HarnessRuntime {
       const wasDeferredRef = { deferred: false };
       const permission = async (toolName: string, args: Record<string, unknown>): Promise<'allow' | 'deny' | 'defer'> => {
         if (controller.signal.aborted) return 'deny';
-        this.authorize(frame);
+        authorize();
         const lower = toolName.toLowerCase();
         const read = /^(?:read|glob|grep|ls|read_file|list_files)$/.test(lower);
         const file = /write|edit|filechange|apply.?patch|notebook/i.test(toolName);
@@ -183,14 +226,16 @@ export class HarnessRuntime {
         if (!model || model === currentModel) return;
         currentModel = model;
         if (reportModel) {
-          this.authorize(frame);
+          authorize();
           send({ type: 'run.progress', eventId: frame.eventId, sessionId: frame.sessionId, summary: '', model });
         }
       };
       const init = (id: string) => {
-        this.authorize(frame); vendorId = id;
+        authorize(); vendorId = id;
         send({ type: 'run.init_ack', eventId: frame.eventId, sessionId: frame.sessionId, vendorSessionId: id, ...worktree });
       };
+      controller.signal.throwIfAborted();
+      authorize();
       // Establish the local directory pointer before a CLI can issue bridge calls.
       send({ type: 'run.init_ack', eventId: frame.eventId, sessionId: frame.sessionId, ...(vendorId ? { vendorSessionId: vendorId } : {}), memoryIndex: initialMemoryIndex, ...worktree });
       const bridgeHint = `Use the HomeAgent bridge to set a follow-up or hand work to another engine. Routine checks should finish silently. Read only permitted paths inside this worktree. A bounded entry index (not a complete tree) follows:\n${truncate(entries.join('\n'), 12000)}`;
@@ -200,8 +245,11 @@ export class HarnessRuntime {
         ...localBridgeLaunch(),
         ipcPath: bridge.ipcPath, ipcToken: bridge.token, eventId: frame.eventId, sessionId: frame.sessionId, scopeKey: frame.scopeKey,
         vendorSessionId: vendorId, prompt: `${truncate(frame.prompt, promptBudget)}\n\n${memory.index}\n\n${bridgeHint}`,
-        maxTurns: frame.maxTurns, timeoutMs: frame.timeoutMs, readOnly: frame.readOnly, deniedNames: project.deniedNames, signal: controller.signal, wasDeferredRef,
-        onInitSession: init, onProgress: summary => { this.authorize(frame); send({ type: 'run.progress', eventId: frame.eventId, sessionId: frame.sessionId, summary: truncate(summary, 2048) }); },
+        maxTurns: frame.maxTurns, timeoutMs: frame.timeoutMs, readOnly: frame.readOnly,
+        ...(nativeFullAccess ? { nativeFullAccess: true } : {}),
+        ...(frame.model ? { model: frame.model } : {}), ...(frame.thinking ? { thinking: frame.thinking } : {}),
+        deniedNames: project.deniedNames, signal: controller.signal, wasDeferredRef,
+        onInitSession: init, onProgress: summary => { authorize(); send({ type: 'run.progress', eventId: frame.eventId, sessionId: frame.sessionId, summary: truncate(summary, 2048) }); },
         onModel: reportDetectedModel,
         onApprovalGate: permission,
       });
@@ -209,11 +257,14 @@ export class HarnessRuntime {
       if (result.model) reportDetectedModel(result.model);
       // A CLI may settle just as cancellation or revocation arrives. Recheck
       // before applying its proposal; a deliberate approval defer may abort.
-      if (!deferred) { controller.signal.throwIfAborted(); this.authorize(frame); }
+      if (!deferred) { controller.signal.throwIfAborted(); authorize(); }
       if (!deferred && frame.maintenance && result.finalText.trim().startsWith('{')) {
         // Maintenance proposes a bounded index; the model itself receives no write tools.
         let proposal: unknown;
-        try { proposal = JSON.parse(result.finalText); } catch { /* Ordinary read-only answers need not be JSON. */ }
+        try { proposal = JSON.parse(result.finalText); } catch {
+          // Pi can append tool excerpts after the proposal.
+          proposal = leadingJsonObject(result.finalText);
+        }
         if (proposal && typeof proposal === 'object' && typeof (proposal as { homeagentMemory?: unknown }).homeagentMemory === 'string') {
           await writeSharedMemory(worktree.worktreePath, 'MEMORY.md', (proposal as { homeagentMemory: string }).homeagentMemory);
         }
@@ -221,7 +272,7 @@ export class HarnessRuntime {
       const memoryIndex = await readSharedMemory(worktree.worktreePath, 'MEMORY.md');
       let diffStat: string | undefined;
       try { diffStat = truncate((await exec('git', localGitArgs(['--no-optional-locks', 'diff', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD']), { cwd: worktree.worktreePath, env: localGitEnvironment(), windowsHide: true, timeout: 5000, maxBuffer: 32768, signal: controller.signal })).stdout, 16384); } catch { /* Non-Git projects have no diff stat. */ }
-      if (!deferred) { controller.signal.throwIfAborted(); this.authorize(frame); }
+      if (!deferred) { controller.signal.throwIfAborted(); authorize(); }
       finalText = result.finalText;
       return { ...base, vendorSessionId: vendorId, outcome: deferred ? 'deferred' : 'completed', finalText: truncate(finalText, 65536), diffStat, memoryIndex };
     } catch (error) {

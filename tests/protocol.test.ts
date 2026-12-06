@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createHomeServer } from '../src/server/app.js';
-import { runProgressSchema } from '../src/shared/protocol-v2.js';
+import { accessModeSchema, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, runExecuteSchema, runnerHelloV2Schema, runProgressSchema } from '../src/shared/protocol-v2.js';
 import { fixture, freePort } from './helpers.js';
 
 test('official v2 client negotiates 2026 discovery/envelopes while legacy 2025 remains usable', async t => {
@@ -94,6 +94,20 @@ for (const [description, model] of [
 ] as const) test(`run progress rejects a model that is ${description}`, () => {
   const progress = { type: 'run.progress', eventId: randomUUID(), sessionId: randomUUID(), summary: 'Inspecting', model };
   assert.equal(runProgressSchema.safeParse(progress).success, false);
+});
+
+test('native full is additive, has no default elevation and retains strict legacy protocol validation', () => {
+  assert.equal(LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, 'local_harness_turn_settings_v1');
+  assert.equal(LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, 'local_harness_native_full_v1');
+  assert.deepEqual(accessModeSchema.options, ['readonly', 'worktree', 'full', 'native_full']);
+  assert.equal(runExecuteSchema.shape.access.parse(undefined), 'worktree');
+  assert.equal(runExecuteSchema.shape.access.parse('full'), 'full');
+  assert.equal(runExecuteSchema.shape.access.parse('native_full'), 'native_full');
+  const hello = { type: 'runner.hello', runnerId: randomUUID(), platform: process.platform, harnesses: [], workspaces: {} };
+  assert.deepEqual(runnerHelloV2Schema.parse(hello), hello);
+  assert.deepEqual(runnerHelloV2Schema.parse({ ...hello, models: [{ harness: 'pi', id: 'provider/model', thinking: ['off', 'high'] }] }).models,
+    [{ harness: 'pi', id: 'provider/model', thinking: ['off', 'high'] }]);
+  assert.equal(runnerHelloV2Schema.safeParse({ ...hello, nativeFull: true }).success, false, 'native opt-in belongs to initial device capabilities');
 });
 
 test('run progress rejects unknown extra keys with and without a model', () => {

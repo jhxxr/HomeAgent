@@ -1,4 +1,5 @@
 import { connect, type Socket } from 'node:net';
+import { isAbsolute, relative } from 'node:path';
 
 const IPC_TIMEOUT_MS = 70_000;
 const MAX_IPC_RESPONSE_BYTES = 8 * 1024;
@@ -19,12 +20,12 @@ interface PermissionResponse {
   message?: string;
 }
 
-interface AskPermissionAction {
-  kind: 'ask_permission';
-  toolName: 'Read';
-  toolArgs: { file_path: string };
-  riskReason: string;
-}
+type AskPermissionAction = { kind: 'ask_permission'; riskReason: string } & (
+  | { toolName: 'Read'; toolArgs: { file_path: string } }
+  | { toolName: 'Write'; toolArgs: { file_path: string; content: string } }
+  | { toolName: 'Edit'; toolArgs: { file_path: string; old_string: string; new_string: string; edit_count?: number } }
+  | { toolName: 'Bash'; toolArgs: { command: string } }
+);
 
 interface PiToolCallEvent {
   toolName?: unknown;
@@ -114,41 +115,83 @@ function isAllowDecision(value: unknown): boolean {
   return value.ok === true && value.decision === 'allow' && (value.message === undefined || (typeof value.message === 'string' && value.message.length <= 4096));
 }
 
-export function createPiReadPermissionHandler(
+const UNKNOWN_TOOL = 'HomeAgent does not permit this Pi tool.';
+
+function editStrings(input: Record<string, unknown>) {
+  // Pi 1.8 supplies a prepared edits array; older versions supply one pair.
+  if (input.edits === undefined) {
+    return typeof input.oldText === 'string' && typeof input.newText === 'string'
+      ? { old_string: input.oldText, new_string: input.newText } : undefined;
+  }
+  if (!Array.isArray(input.edits) || !input.edits.length || input.oldText !== undefined || input.newText !== undefined) return undefined;
+  const before: string[] = [], after: string[] = [];
+  for (const edit of input.edits) {
+    if (!isRecord(edit) || typeof edit.oldText !== 'string' || typeof edit.newText !== 'string') return undefined;
+    before.push(edit.oldText);
+    after.push(edit.newText);
+  }
+  if (before.length === 1) return { old_string: before[0]!, new_string: after[0]! };
+  // Include every replacement in the preview and digest. The count separates
+  // multiple replacements from one literal replacement containing JSON text.
+  return { old_string: JSON.stringify(before), new_string: JSON.stringify(after), edit_count: before.length };
+}
+
+export function createPiPermissionHandler(
   env: NodeJS.ProcessEnv = process.env,
   requestPermission: PermissionRequester = callPiPermissionIpc,
 ): (event: PiToolCallEvent) => Promise<PiToolCallResult> {
   return async event => {
-    if (event?.toolName !== 'read') return { block: true, reason: 'HomeAgent only permits the native read tool.' };
-    if (!isRecord(event.input) || typeof event.input.path !== 'string' || !event.input.path || event.input.path.length > 4096 || /[\0\r\n]/.test(event.input.path)) {
-      return { block: true, reason: 'HomeAgent could not verify this file read.' };
-    }
-    // Pi expands these spellings before reading, while Runner policy resolves
-    // literal filesystem paths. Never approve a different path from the one the
-    // native tool would open (including @, home, URL and Windows shell aliases).
-    const filePath = event.input.path;
-    if (filePath.startsWith('@') || /^~(?:[\\/]|$)/.test(filePath) || filePath.startsWith('file://')
-      || /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/.test(filePath)
-      || process.platform === 'win32' && /^\/(?:mnt\/|cygdrive\/)?[a-z](?:\/|$)/i.test(filePath)) {
-      return { block: true, reason: 'HomeAgent requires a literal file path for this read.' };
+    const tool = event?.toolName;
+    if (tool !== 'read' && tool !== 'write' && tool !== 'edit' && tool !== 'bash') return { block: true, reason: UNKNOWN_TOOL };
+    const operation = tool === 'read' ? 'file read' : tool === 'bash' ? 'shell command' : 'file write';
+    const invalid = { block: true, reason: `HomeAgent could not verify this ${operation}.` } as const;
+    const input = event.input;
+    if (!isRecord(input)) return invalid;
+    let action: AskPermissionAction;
+    if (tool === 'bash') {
+      if (typeof input.command !== 'string' || !input.command || input.command.length > 8192 || input.command.includes('\0')) return invalid;
+      action = { kind: 'ask_permission', toolName: 'Bash', toolArgs: { command: input.command }, riskReason: 'Pi requested a shell command.' };
+    } else {
+      const filePath = input.path;
+      if (typeof filePath !== 'string' || !filePath || filePath.length > 4096 || /[\0\r\n]/.test(filePath)) return invalid;
+      // Pi expands these spellings, while Runner policy resolves literal paths.
+      // Never approve a different path from the one the native tool would open.
+      if (filePath.startsWith('@') || /^~(?:[\\/]|$)/.test(filePath) || filePath.startsWith('file://')
+        || /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/.test(filePath)
+        || process.platform === 'win32' && /^\/(?:mnt\/|cygdrive\/)?[a-z](?:\/|$)/i.test(filePath)) {
+        return { block: true, reason: `HomeAgent requires a literal file path for this ${tool === 'read' ? 'read' : 'write'}.` };
+      }
+      const pathArg = { file_path: filePath };
+      if (tool === 'read') action = { kind: 'ask_permission', toolName: 'Read', toolArgs: pathArg, riskReason: 'Pi requested a file read.' };
+      else if (tool === 'write') {
+        if (typeof input.content !== 'string') return invalid;
+        action = { kind: 'ask_permission', toolName: 'Write', toolArgs: { ...pathArg, content: input.content }, riskReason: 'Pi requested a file write.' };
+      } else {
+        const edit = editStrings(input);
+        if (!edit) return invalid;
+        action = { kind: 'ask_permission', toolName: 'Edit', toolArgs: { ...pathArg, ...edit }, riskReason: 'Pi requested a file write.' };
+      }
     }
     try {
-      const response = await requestPermission(env, {
-        kind: 'ask_permission',
-        toolName: 'Read',
-        toolArgs: { file_path: event.input.path },
-        riskReason: 'Pi requested a file read.',
-      });
-      if (isAllowDecision(response)) return undefined;
+      if (isAllowDecision(await requestPermission(env, action))) return undefined;
     } catch {
       // IPC and malformed responses are denials, never implicit permission.
     }
-    return { block: true, reason: 'HomeAgent denied or could not verify this file read.' };
+    return { block: true, reason: `HomeAgent denied or could not verify this ${operation}.` };
+  };
+}
+
+/** Compatibility export retains the original unknown-tool diagnostic. */
+export function createPiReadPermissionHandler(env?: NodeJS.ProcessEnv, requestPermission?: PermissionRequester) {
+  const handler = createPiPermissionHandler(env, requestPermission);
+  return async (event: PiToolCallEvent): Promise<PiToolCallResult> => {
+    const result = await handler(event);
+    return result?.reason === UNKNOWN_TOOL ? { block: true, reason: 'HomeAgent only permits the native read tool.' } : result;
   };
 }
 
 export interface PiPermissionExtensionApi {
-  on(event: 'tool_call', handler: (event: PiToolCallEvent) => Promise<PiToolCallResult>): void;
+  on(event: 'tool_call', handler: (event: PiToolCallEvent, context?: { cwd: string }) => Promise<PiToolCallResult>): void;
   registerCommand(name: string, options: { description: string; handler: () => void }): void;
 }
 
@@ -161,7 +204,16 @@ export function registerPiPermissionExtension(
     description: 'HomeAgent read-permission gate readiness check.',
     handler: () => {},
   });
-  pi.on('tool_call', createPiReadPermissionHandler(env, requestPermission));
+  const workingDirectory = process.cwd();
+  const handleToolCall = createPiPermissionHandler(env, requestPermission);
+  pi.on('tool_call', async (event, context) => {
+    // Pi can resume a session in the directory from its saved header, not
+    // the subprocess cwd used by Runner to resolve paths and approve Bash.
+    if (context && (typeof context.cwd !== 'string' || !isAbsolute(context.cwd) || relative(workingDirectory, context.cwd))) {
+      return { block: true, reason: 'HomeAgent cannot approve a Pi tool outside the bound working directory.' };
+    }
+    return handleToolCall(event);
+  });
 }
 
 export default function piPermissionExtension(pi: PiPermissionExtensionApi): void {

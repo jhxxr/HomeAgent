@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
 if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
@@ -27,8 +28,11 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
   const turnId = 'codex-turn-1';
   const sessionFile = args.includes('--session') ? args[args.indexOf('--session') + 1] : join(process.cwd(), 'pi-fixture-session.jsonl');
   const selectedEnv = Object.fromEntries(['HA_RUNNER_IPC_PATH', 'HA_RUNNER_IPC_TOKEN', 'HA_EVENT_ID', 'HA_SESSION_ID', 'HA_SCOPE_KEY'].map(key => [key, process.env[key]]));
+  function flagValue(flag) { return args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined; }
   function log() {
-    if (settings.logPath) writeFileSync(settings.logPath, JSON.stringify({ args, env: selectedEnv, requests, pid: process.pid, resumeInterruptedTurn: process.env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN }));
+    if (settings.logPath) writeFileSync(settings.logPath, JSON.stringify({ args, env: selectedEnv, requests, pid: process.pid, resumeInterruptedTurn: process.env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN,
+      ...(settings.scenario === 'pi-model-flag' ? { model: flagValue('--model'), thinking: flagValue('--thinking') } : {}),
+    }));
   }
   function send(message) { process.stdout.write(JSON.stringify(message) + '\n'); }
   function notify(method, params) { send({ method, params: { threadId, ...(method.startsWith('turn/') ? {} : { turnId }), ...params } }); }
@@ -53,6 +57,14 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
   }
   function text() { return settings.scenario === 'large-final' ? '文'.repeat(25000) : 'fixture final ✓'; }
   function modelFields(stage) {
+    if (settings.scenario === 'pi-model-flag') {
+      const model = flagValue('--model');
+      if (!model) return {};
+      const slash = model.indexOf('/');
+      const provider = slash < 0 ? undefined : model.slice(0, slash);
+      const id = model.slice(slash + 1);
+      return stage === 'init' ? { model: { provider, id } } : { provider, model: id };
+    }
     if (settings.scenario !== 'model' && !(settings.scenario === 'model-message' && stage === 'message')) return {};
     return { model: engine === 'pi' && stage === 'init' ? { id: 'fixture-model', provider: 'pi' } : `${engine}/fixture-model` };
   }
@@ -118,6 +130,36 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
     if (settings.scenario === 'model' || settings.scenario === 'model-message') send({ type: 'turn_end', message });
     send({ type: 'agent_end', messages: [], willRetry: false });
     if (settings.scenario !== 'pi-no-settle') setTimeout(() => send({ type: 'agent_settled', aborted: settings.scenario === 'pi-settled-aborted' }), 50);
+  }
+  async function piWritable() {
+    const toolName = settings.toolName ?? 'bash', toolCallId = 'writable-1';
+    const args = { command: 'echo hello' };
+    const assistant = { role: 'assistant', content: [{ type: 'toolCall', id: toolCallId, name: toolName, arguments: args }], stopReason: 'toolUse' };
+    send({ type: 'turn_start' });
+    send({ type: 'message_end', message: assistant });
+    send({ type: 'tool_execution_start', toolName, toolCallId, args });
+    let blocked;
+    const extensionPath = flagValue('--extension');
+    if (extensionPath && (settings.scenario === 'pi-writable-denied' || settings.checkPermission)) {
+      const { default: loadExtension } = await import(pathToFileURL(extensionPath).href);
+      let onToolCall;
+      loadExtension({ registerCommand() {}, on(_event, handler) { onToolCall = handler; } });
+      blocked = await onToolCall({ toolName, input: args }, { cwd: process.cwd() });
+    }
+    const isError = blocked?.block === true;
+    const result = { role: 'toolResult', toolName, toolCallId, isError, content: [
+      { type: 'text', text: blocked?.reason ?? settings.toolOutput ?? 'fixture command output' },
+      { type: 'text', text: 'extra block' },
+    ] };
+    send({ type: 'tool_execution_end', toolName, toolCallId, isError, result });
+    send({ type: 'message_end', message: result });
+    send({ type: 'turn_end', message: assistant, toolResults: [result] });
+    send({ type: 'turn_start' });
+    const answer = { role: 'assistant', content: [{ type: 'text', text: text() }], stopReason: 'stop' };
+    send({ type: 'message_end', message: answer });
+    send({ type: 'turn_end', message: answer, toolResults: [] });
+    send({ type: 'agent_end', messages: [], willRetry: false });
+    send({ type: 'agent_settled', aborted: false });
   }
   input.on('line', raw => {
     const message = JSON.parse(raw);
@@ -188,8 +230,8 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
         sessionId: 'pi-session-1', ...modelFields('init'),
       } });
       else if (message.type === 'get_commands') {
-        const extensionPath = args[args.indexOf('--extension') + 1];
-        const commands = settings.scenario === 'pi-missing-extension' ? [] : [{
+        const extensionPath = flagValue('--extension');
+        const commands = !extensionPath || settings.scenario === 'pi-missing-extension' ? [] : [{
           name: 'ha-read-permission-gate-v1',
           source: settings.scenario === 'pi-untrusted-command' ? 'prompt' : 'extension',
           sourceInfo: settings.scenario === 'pi-missing-source' ? undefined : {
@@ -206,6 +248,10 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
         if (fault() || settings.scenario === 'pi-handled') return;
         if (settings.scenario === 'pi-extension-error') { send({ type: 'extension_error', event: 'tool_call', error: 'fixture permission extension failure' }); piDone(); return; }
         if (settings.scenario === 'pi-unsafe') { send({ type: 'tool_execution_start', toolName: 'bash', toolCallId: 'unsafe' }); return; }
+        if (settings.scenario === 'pi-writable-ok' || settings.scenario === 'pi-writable-denied') {
+          void piWritable().catch(() => send({ type: 'extension_error', event: 'tool_call', error: 'fixture permission hook failed' }));
+          return;
+        }
         if (settings.scenario === 'pi-retry') {
           send({ type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'error' } });
           send({ type: 'agent_end', messages: [], willRetry: true });

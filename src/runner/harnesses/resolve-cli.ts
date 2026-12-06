@@ -1,8 +1,10 @@
 import { constants } from 'node:fs';
 import { access, readFile, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { probeHarnessVersion } from './harness-process.js';
-import type { HarnessKind, InstalledHarnessInfo, SpawnSpec } from './types.js';
+import type { HarnessModel } from '../../shared/protocol-v2.js';
+import { probeHarnessVersion, queryHarness } from './harness-process.js';
+import { thinkingLevels, type HarnessKind, type InstalledHarnessInfo, type SpawnSpec } from './types.js';
 
 export type { HarnessKind, InstalledHarnessInfo, SpawnSpec } from './types.js';
 
@@ -93,4 +95,39 @@ export async function resolveInstalledHarness(kind: HarnessKind, options: Resolv
 export async function resolveInstalledHarnesses(): Promise<InstalledHarnessInfo[]> {
   const installed = await Promise.all((['claude', 'codex', 'pi'] as const).map(kind => resolveInstalledHarness(kind)));
   return installed.filter((info): info is InstalledHarnessInfo => info !== null);
+}
+
+function parsePiModels(output: string): HarnessModel[] {
+  const models: HarnessModel[] = [];
+  let inTable = false;
+  for (const line of output.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/)) {
+    const columns = line.trim().split(/[ \t]+/);
+    if (!inTable) {
+      inTable = columns.join(' ') === 'provider model context max-out thinking images';
+      continue;
+    }
+    const [provider, model, , , thinking, images] = columns;
+    if (columns.length !== 6 || !provider || !model || (thinking !== 'yes' && thinking !== 'no') || (images !== 'yes' && images !== 'no')) continue;
+    const id = `${provider}/${model}`;
+    if (!/^[\w./:@-]{1,128}$/.test(id)) continue;
+    models.push({ harness: 'pi', id, label: model, ...(thinking === 'yes' ? { thinking: [...thinkingLevels] } : {}) });
+    if (models.length === 200) break;
+  }
+  return models;
+}
+
+/** Query only local CLI metadata, never start a model turn. */
+export async function listHarnessModels(info: InstalledHarnessInfo, kind: HarnessKind): Promise<HarnessModel[]> {
+  try {
+    if (info.kind !== kind) return [];
+    if (kind === 'codex') return [{ harness: kind, id: 'default', label: 'CLI 默认' }];
+    const probe = { cwd: tmpdir(), timeoutMs: 10000 };
+    if (kind === 'pi') return parsePiModels(await queryHarness(toSpawnSpec(info), ['--list-models'], probe));
+    const help = await queryHarness(toSpawnSpec(info), ['--help'], probe);
+    const models: HarnessModel[] = [{ harness: kind, id: 'default', label: 'CLI 默认' }];
+    if (/(?:^|\s)--model(?:\s|=|$)/m.test(help)) {
+      models.push({ harness: kind, id: 'sonnet', label: 'Claude Sonnet' }, { harness: kind, id: 'opus', label: 'Claude Opus' });
+    }
+    return models;
+  } catch { return []; }
 }

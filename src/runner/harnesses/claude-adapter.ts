@@ -4,21 +4,27 @@ import { BRIDGE_TOOL_NAMES, boundedText, harnessEnvironment, harnessModel, recor
 
 /** Also used by the installed-CLI handshake check, which never sends a prompt. */
 export function claudeLaunch(options: HarnessTurnOptions) {
+  validateTurn(options, 'claude');
+  const native = options.nativeFullAccess === true;
   const env = { ...harnessEnvironment(options), CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' };
   const bridgeEnv = Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('HA_')));
   const allowed = BRIDGE_TOOL_NAMES.map(name => `mcp__ha_bridge__${name}`);
   const args = [
     '--print', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-    '--max-turns', String(options.maxTurns), '--permission-mode', 'manual',
-    '--setting-sources', '', '--disable-slash-commands', '--no-chrome', '--settings', JSON.stringify({ disableAllHooks: true, permissions: {
-      allow: allowed, ask: options.readOnly ? ['Read'] : ['Read', 'Bash', 'Edit', 'Write'],
-      blockReadsOutsideWorkingDirectories: true,
-      deny: ['Glob', 'Grep', ...(options.readOnly ? ['Bash', 'Edit', 'Write'] : [])],
-    } }),
+    '--max-turns', String(options.maxTurns),
+    ...(options.model ? ['--model', options.model] : []),
+    '--permission-mode', native ? 'bypassPermissions' : 'manual',
+    '--setting-sources', '', '--disable-slash-commands', '--no-chrome', '--settings', JSON.stringify({ disableAllHooks: true,
+      ...(!native ? { permissions: {
+        allow: allowed, ask: options.readOnly ? ['Read'] : ['Read', 'Bash', 'Edit', 'Write'],
+        blockReadsOutsideWorkingDirectories: true,
+        deny: ['Glob', 'Grep', ...(options.readOnly ? ['Bash', 'Edit', 'Write'] : [])],
+      } } : {}),
+    }),
     '--tools', options.readOnly ? 'Read' : 'Read,Bash,Edit,Write',
     '--allowedTools', allowed.join(','), '--strict-mcp-config',
     '--mcp-config', JSON.stringify({ mcpServers: { ha_bridge: { command: process.execPath, args: options.bridgeArgs ?? [options.bridgeScriptPath], env: bridgeEnv } } }),
-    '--permission-prompt-tool', 'mcp__ha_bridge__ha_permission_gate',
+    ...(!native ? ['--permission-prompt-tool', 'mcp__ha_bridge__ha_permission_gate'] : []),
     ...(options.vendorSessionId ? ['--resume', options.vendorSessionId] : []),
   ];
   return { args, env };
@@ -26,7 +32,6 @@ export function claudeLaunch(options: HarnessTurnOptions) {
 
 /** Claude's MCP permission-prompt-tool is independent of its stream control protocol. */
 export async function runClaudeTurn(options: HarnessTurnOptions): Promise<HarnessTurnResult> {
-  validateTurn(options, 'claude');
   const { args, env } = claudeLaunch(options);
   const processHandle = new HarnessProcess(toSpawnSpec(options.harnessInfo), args, options, env);
   const done = deferred<void>();
@@ -82,7 +87,7 @@ export async function runClaudeTurn(options: HarnessTurnOptions): Promise<Harnes
       return (async () => {
         const tool = sessionId(request.tool_name);
         const input = record(request.input);
-        const decision = options.readOnly && !['Read', ...BRIDGE_TOOL_NAMES.map(name => `mcp__ha_bridge__${name}`)].includes(tool)
+        const decision = options.nativeFullAccess === true || (options.readOnly && !['Read', ...BRIDGE_TOOL_NAMES.map(name => `mcp__ha_bridge__${name}`)].includes(tool))
           ? 'deny' : await processHandle.race(options.onApprovalGate(tool, input));
         if (!['allow', 'deny', 'defer'].includes(decision)) throw new Error('Invalid Claude approval decision');
         processHandle.send({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response: decision === 'allow'

@@ -319,3 +319,109 @@ test('disabled runtime persists events without calling a model', async t => {
   const response = await f.request('/api/runtime/state'), state = await response.json() as Record<string, unknown>;
   assert.equal(state.enabled, false); assert.ok(!JSON.stringify(state).includes(f.config.webhookSecret!));
 });
+
+test('full access requires an unrestricted worktree policy and either a write or execution grant', async t => {
+  const f = await setup(t, async () => answer(), false);
+  const event = { scopeKey: f.key, text: 'Inspect the bound project', access: 'full', isolatedWorktree: true };
+  const saveScope = async (allowWrites: boolean, allowExecution: boolean, worktreeOnly: boolean, access: string[]) => {
+    const saved = await f.request('/api/runtime/scopes', { scopeKey: f.key, deviceId: f.deviceId, projectId: 'workspace', allowWrites, allowExecution, worktreeOnly });
+    assert.equal(saved.status, 200, await saved.text());
+    const state = await f.request('/api/runtime/state');
+    assert.equal(state.status, 200);
+    assert.deepEqual((await state.json() as ReturnType<typeof f.relay.runtime.state>).scopeAccess, [{ scopeKey: f.key, access }]);
+  };
+
+  await saveScope(true, false, true, ['readonly', 'worktree']);
+  const worktreeOnly = await f.request('/api/runtime/events', event);
+  assert.equal(worktreeOnly.status, 403);
+  assert.equal((await worktreeOnly.json() as { error: string }).error, 'worktree_required');
+
+  await saveScope(false, false, false, ['readonly']);
+  const noGrants = await f.request('/api/runtime/events', event);
+  assert.equal(noGrants.status, 403);
+  assert.deepEqual(await noGrants.json(), { error: 'scope_forbidden', message: '当前范围未授权写入或执行，无法使用完全访问。' });
+  assert.equal(f.relay.runtime.store.listEvents(f.key).length, 0);
+
+  await saveScope(false, true, false, ['readonly', 'worktree', 'full']);
+  const accepted = await f.request('/api/runtime/events', event);
+  assert.equal(accepted.status, 202);
+  assert.deepEqual((await accepted.json() as { payload: unknown }).payload, { text: event.text, access: 'full', isolatedWorktree: false });
+});
+
+test('composer fields are strictly validated and persisted in the event payload', async t => {
+  const f = await setup(t, async () => answer(), false);
+  const event = { scopeKey: f.key, text: 'Inspect with the selected settings', harness: 'codex',
+    model: 'provider/model:v1@dev-2.0', thinking: 'xhigh', access: 'readonly', isolatedWorktree: true };
+  for (const override of [{ model: '' }, { model: 'model name' }, { model: 'model\n' }, { model: 'x'.repeat(129) },
+    { thinking: 'maximum' }, { access: 'all' }, { unsupported: true }]) {
+    const rejected = await f.request('/api/runtime/events', { ...event, ...override });
+    assert.equal(rejected.status, 400, JSON.stringify(override));
+    assert.equal((await rejected.json() as { error: string }).error, 'invalid_input');
+  }
+  assert.equal((await f.request('/api/runtime/events', event)).status, 202);
+  const listed = await f.request(`/api/runtime/events?${new URLSearchParams({ scopeKey: f.key })}`);
+  assert.equal(listed.status, 200);
+  const { events } = await listed.json() as { events: ReturnType<typeof f.relay.runtime.store.listEvents> };
+  assert.equal(events.length, 1);
+  const { scopeKey: _, ...payload } = event;
+  assert.deepEqual(events[0]?.payload, payload);
+});
+
+test('runtime state merges only scoped Runner model catalogs and sorts by harness then id', async t => {
+  const f = await setup(t, async () => answer(), false);
+  await f.agent.close(); // Supply only fixture reports, independent of locally installed CLIs.
+  const { runnerHelloV2Schema } = await import('../src/shared/protocol-v2.js');
+  const hello = (runnerId: string) => ({ type: 'runner.hello', runnerId, platform: process.platform, harnesses: [], workspaces: {} });
+  const reportedModels = async () => {
+    const state = await f.request('/api/runtime/state');
+    assert.equal(state.status, 200);
+    return (await state.json() as ReturnType<typeof f.relay.runtime.state>).models;
+  };
+  f.relay.store.put('runnerHarnesses', f.deviceId, runnerHelloV2Schema.parse(hello(f.deviceId)));
+  assert.deepEqual(await reportedModels(), []);
+
+  const otherDeviceId = randomUUID(), unscopedDeviceId = randomUUID();
+  const device = f.relay.store.get<Device>('devices', f.deviceId)!;
+  f.relay.store.put('devices', otherDeviceId, { ...device, id: otherDeviceId, tokenHash: hash(secret()) });
+  const saved = await f.request('/api/runtime/scopes', { scopeKey: `proj:${otherDeviceId}:workspace`, deviceId: otherDeviceId, projectId: 'workspace' });
+  assert.equal(saved.status, 201, await saved.text());
+
+  const pi = { harness: 'pi', id: 'provider/sample', label: 'Sample', thinking: ['low', 'high'] };
+  const claudeDefault = { harness: 'claude', id: 'default' }, claudeSonnet = { harness: 'claude', id: 'sonnet' };
+  const codex = { harness: 'codex', id: 'default' };
+  for (const [deviceId, models] of [[f.deviceId, [pi, claudeSonnet]], [otherDeviceId, [pi, codex, claudeDefault]],
+    [unscopedDeviceId, [{ harness: 'pi', id: 'unscoped' }]]] as const) {
+    f.relay.store.put('runnerHarnesses', deviceId, runnerHelloV2Schema.parse({ ...hello(deviceId), models }));
+  }
+  assert.deepEqual(await reportedModels(), [claudeDefault, claudeSonnet, codex, pi]);
+  f.relay.store.put('runnerHarnesses', f.deviceId, runnerHelloV2Schema.parse({ ...hello(f.deviceId),
+    harnesses: [{ kind: 'pi', executablePath: process.execPath, version: 'fixture' }], models: [pi, claudeSonnet] }));
+  f.relay.store.put('runnerHarnesses', otherDeviceId, runnerHelloV2Schema.parse({ ...hello(otherDeviceId),
+    harnesses: [{ kind: 'claude', executablePath: process.execPath, version: 'fixture' }], models: [claudeDefault] }));
+  const scoped = f.relay.runtime.state().scopeEngines;
+  assert.deepEqual(scoped.find(info => info.scopeKey === f.key)?.models, [pi]);
+  assert.deepEqual(scoped.find(info => info.scopeKey === f.key)?.harnesses, ['pi']);
+  assert.deepEqual(scoped.find(info => info.scopeKey === `proj:${otherDeviceId}:workspace`)?.models, [claudeDefault]);
+  assert.ok(scoped.every(info => info.nativeFull.length === 0 && info.nativeFullReason));
+  assert.ok(!JSON.stringify(scoped).includes(process.execPath));
+});
+
+test('native source cannot enter through signed webhook data, request-body spoofing, MCP or unauthenticated browser requests', async t => {
+  const f = await setup(t, async () => answer(), false);
+  const native = { scopeKey: f.key, text: 'Explicit native request', access: 'native_full', harness: 'codex' };
+  assert.equal((await fetch(f.base + '/api/runtime/events', { method: 'POST', headers: { origin: f.base, 'content-type': 'application/json' }, body: JSON.stringify(native) })).status, 401);
+  assert.equal((await fetch(f.base + '/api/runtime/events', { method: 'POST', headers: { cookie: f.headers.cookie, origin: f.base, 'content-type': 'application/json' }, body: JSON.stringify(native) })).status, 403);
+  assert.equal((await f.request('/api/runtime/events', { ...native, source: 'user_native' })).status, 400);
+  const raw = JSON.stringify({ text: native.text, data: { access: 'native_full', harness: 'codex', source: 'user_native', nativeBindingRevision: f.relay.runtime.store.getScope(f.key)!.updatedAt } });
+  const timestamp = String(Math.floor(Date.now() / 1000)), delivery = 'native-webhook-denied';
+  const signature = createHmac('sha256', f.config.webhookSecret!).update(`v1\n${timestamp}\n${f.key}\n${delivery}\n${raw}`).digest('hex');
+  const response = await fetch(`${f.base}/hooks/runtime/${encodeURIComponent(f.key)}`, { method: 'POST', headers: {
+    'content-type': 'application/json', 'x-homeagent-timestamp': timestamp, 'x-homeagent-delivery': delivery, 'x-homeagent-signature': `sha256=${signature}`,
+  }, body: raw });
+  assert.equal(response.status, 403);
+  assert.equal((await response.json() as { error: string }).error, 'native_full_operator_only');
+  const client = await f.mcp(['read', 'write']);
+  const rejected = await client.callTool({ name: 'delegate_run', arguments: { scope_key: f.key, prompt: 'Do not elevate', access: 'native_full' } });
+  assert.equal(rejected.isError, true);
+  assert.equal(f.relay.runtime.store.listEvents(f.key).length, 0);
+});

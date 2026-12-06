@@ -163,3 +163,41 @@ test('Pi permission IPC rejects empty and unterminated responses when the bridge
     } finally { clearTimeout(timer); }
   }
 });
+
+test('Pi extension sends the complete prepared edit batch through the bound IPC gate', async t => {
+  const { eventId, sessionId, scopeKey } = options();
+  const actions: unknown[] = [];
+  const ipc = await createLocalIpc({ eventId, sessionId, scopeKey,
+    onAction: async action => { actions.push(action); return { ok: true, decision: 'allow' }; },
+  });
+  t.after(() => ipc.close());
+  const extension = captureExtension();
+  registerPiPermissionExtension(extension.api, {
+    HA_RUNNER_IPC_PATH: ipc.ipcPath, HA_RUNNER_IPC_TOKEN: ipc.token,
+    HA_EVENT_ID: eventId, HA_SESSION_ID: sessionId, HA_SCOPE_KEY: scopeKey,
+  });
+  const filePath = path.join(tmpdir(), 'edit-target.txt');
+  assert.equal(await extension.toolCall()({ toolName: 'edit', input: { path: filePath, edits: [
+    { oldText: 'first\nline', newText: 'new first' }, { oldText: 'second', newText: '' },
+  ] } }), undefined);
+  assert.deepEqual(actions, [{ kind: 'ask_permission', toolName: 'Edit', riskReason: 'Pi requested a file write.',
+    toolArgs: { file_path: filePath, old_string: JSON.stringify(['first\nline', 'second']), new_string: JSON.stringify(['new first', '']), edit_count: 2 },
+  }]);
+});
+
+test('Pi blocks a resumed session with a different tool working directory before asking IPC', async () => {
+  let gate: Parameters<PiPermissionExtensionApi['on']>[1] | undefined;
+  let requests = 0;
+  registerPiPermissionExtension({
+    registerCommand() {},
+    on(_event, handler) { gate = handler; },
+  }, {}, async () => { requests++; return { ok: true, decision: 'allow' }; });
+  assert.ok(gate);
+  const event = { toolName: 'bash', input: { command: 'echo hello' } };
+  assert.deepEqual(await gate(event, { cwd: path.join(process.cwd(), 'other-worktree') }), {
+    block: true, reason: 'HomeAgent cannot approve a Pi tool outside the bound working directory.',
+  });
+  assert.equal(requests, 0);
+  assert.equal(await gate(event, { cwd: process.cwd() }), undefined);
+  assert.equal(requests, 1);
+});

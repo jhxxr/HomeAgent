@@ -4,22 +4,32 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { Agent } from '../src/runner/agent.js';
 import { HarnessRuntime, localBridgeLaunch, type HarnessRuntimeOptions } from '../src/runner/harness-runtime.js';
+import type { ProjectConfig } from '../src/runner/config.js';
+import type { HarnessTurnOptions } from '../src/runner/harnesses/types.js';
 import { createLocalIpc } from '../src/runner/harnesses/local-ipc.js';
 import { RUNNER_PROTOCOL } from '../src/shared/protocol.js';
-import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, type InstalledHarnessInfo, type RunExecute, type RunFinished, type RunnerToServerMsg } from '../src/shared/protocol-v2.js';
+import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, type InstalledHarnessInfo, type RunExecute, type RunFinished, type RunnerToServerMsg } from '../src/shared/protocol-v2.js';
 import { createHomeServer } from '../src/server/app.js';
 import { loadRuntimeConfig } from '../src/runtime/config.js';
 import { hash, secret, type Device } from '../src/server/store.js';
 import { fixture, freePort, setDeviceProjects, waitFor } from './helpers.js';
 
-async function setup(t: TestContext, options: { runtimeFeatures?: string[]; harness?: HarnessRuntimeOptions } = {}) {
+const nativeFeatures = [LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY];
+const nativeProject = { filesystemScope: 'device', commandMode: 'unrestricted', allowGitWrite: true, allowGitNetwork: true, allowGitPush: true } as const;
+
+function nativeFrame(frame: RunExecute): RunExecute {
+  return { ...frame, access: 'native_full', readOnly: false,
+    principal: { ...frame.principal, scopes: ['read', 'write', 'execute', 'git'], unrestrictedExecution: true } };
+}
+
+async function setup(t: TestContext, options: { runtimeFeatures?: string[]; harness?: HarnessRuntimeOptions; project?: Partial<ProjectConfig>; nativeStartupOptIn?: boolean } = {}) {
   const f = await fixture(), deviceId = randomUUID();
-  const projects = structuredClone(f.config.projects);
+  const projects = structuredClone(f.config.projects).map(project => ({ ...project, ...options.project }));
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0, path: '/runner' });
   await once(server, 'listening');
   const port = (server.address() as { port: number }).port;
@@ -27,22 +37,31 @@ async function setup(t: TestContext, options: { runtimeFeatures?: string[]; harn
   const scopes = [`${deviceId}:primary`, `${deviceId}:independent`];
   const authorizations = scopes.map(scope => ({ id: `runtime:${scope}`, revision: 1 }));
   const finished: RunFinished[] = [], progress: Array<Extract<RunnerToServerMsg, { type: 'run.progress' }>> = [];
+  const hellos: Array<{ capabilities: string[] }> = [];
+  const initializations: Array<Extract<RunnerToServerMsg, { type: 'run.init_ack' }>> = [];
   let connection: WebSocket | undefined, ready = false;
   server.on('connection', socket => {
     connection = socket;
     socket.on('message', raw => {
       const message = JSON.parse(raw.toString());
-      if (message.type === 'hello') socket.send(JSON.stringify({
-        type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId,
-        permissions: { revision: 1, projects, fallbackProjects: projects, expiresAt: null },
-        authorizations, runtimeFeatures: options.runtimeFeatures ?? [LOCAL_HARNESS_CAPABILITY],
-      }));
+      if (message.type === 'hello') {
+        hellos.push(message);
+        socket.send(JSON.stringify({
+          type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId,
+          permissions: { revision: 1, projects, fallbackProjects: projects, expiresAt: null },
+          authorizations, runtimeFeatures: options.runtimeFeatures ?? [LOCAL_HARNESS_CAPABILITY],
+        }));
+      }
       if (message.type === 'permissions_applied') ready = !message.error;
+      if (message.type === 'run.init_ack') initializations.push(message);
       if (message.type === 'run.finished') finished.push(message);
       if (message.type === 'run.progress') progress.push(message);
     });
   });
   const agent = new Agent(f.config, { server: f.config.server, deviceId, token: 'test-only' }, () => {}, () => {}, undefined, options.harness ?? { harnesses: [] });
+  // Simulate startup trust only on this mocked Agent. Never set the machine's
+  // opt-in environment variable or invoke a native vendor adapter in these tests.
+  Object.defineProperty(agent, 'nativeFullAccessOptedIn', { value: options.nativeStartupOptIn ?? false });
   const cleanup = Promise.withResolvers<void>();
   t.after(async () => {
     cleanup.resolve();
@@ -60,8 +79,203 @@ async function setup(t: TestContext, options: { runtimeFeatures?: string[]; harn
   const send = (message: unknown) => connection!.send(JSON.stringify(message));
   agent.start();
   await waitFor(() => ready);
-  return { agent, frame, send, scopes, finished, progress, cleanup, authorizations, f };
+  return { agent, frame, send, scopes, finished, progress, hellos, initializations, cleanup, authorizations, f };
 }
+
+for (const optedIn of [false, true]) test(`the initial hello ${optedIn ? 'advertises' : 'withholds'} native capability with simulated local startup opt-in`, async t => {
+  const h = await setup(t, { nativeStartupOptIn: optedIn });
+  assert.ok(h.hellos[0]?.capabilities.includes(LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY));
+  assert.equal(h.hellos[0]?.capabilities.includes(LOCAL_HARNESS_NATIVE_FULL_CAPABILITY), optedIn);
+});
+
+for (const admission of [
+  { name: 'local startup opt-in', optedIn: false, features: nativeFeatures },
+  { name: 'native capability negotiation', optedIn: true, features: [LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY] },
+  { name: 'turn settings negotiation', optedIn: true, features: [LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY] },
+  { name: 'new Server support', optedIn: true, features: [LOCAL_HARNESS_CAPABILITY] },
+]) test(`a remote native request cannot bypass missing ${admission.name}`, async t => {
+  const h = await setup(t, { nativeStartupOptIn: admission.optedIn, runtimeFeatures: admission.features, project: nativeProject });
+  const execute = t.mock.method(h.agent['harness'], 'execute', async () => { throw new Error('Native admission must happen before execution'); });
+  const frame = nativeFrame(h.frame());
+  h.send(frame);
+  const receipt = await waitFor(() => h.finished.find(message => message.eventId === frame.eventId));
+  assert.equal(receipt.outcome, 'failed');
+  assert.match(receipt.error ?? '', /local startup opt-in and negotiated Server support/);
+  assert.equal(execute.mock.callCount(), 0);
+});
+
+test('native Agent admission checks the current exact binding and configured project policy', async t => {
+  const h = await setup(t, { nativeStartupOptIn: true, runtimeFeatures: nativeFeatures, project: nativeProject });
+  const frame = nativeFrame(h.frame());
+  const effective = h.agent['assertHarness'](frame);
+  assert.equal(effective.filesystemScope, 'project', 'ordinary runtime principals retain their normal path intersection');
+  assert.equal(effective.filesystemPolicy.configuredScope, 'device', 'native admission uses the actual configured scope');
+  const unavailable = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'native_full_unavailable';
+  const frameCases: Array<[string, (candidate: RunExecute) => void]> = [
+    ['readonly', candidate => { candidate.readOnly = true; }],
+    ['maintenance', candidate => { candidate.maintenance = true; }],
+    ['approval replay', candidate => { candidate.oneShotApprovedDigest = { cmdDigest: 'a'.repeat(64), expiresAt: Date.now() + 60000 }; }],
+    ['required worktree', candidate => { candidate.principal.runtimeWorktreeOnly = true; }],
+    ['restricted execution', candidate => { candidate.principal.unrestrictedExecution = false; }],
+    ...(['write', 'execute', 'git'] as const).map(scope => [
+      `missing ${scope} scope`, (candidate: RunExecute) => { candidate.principal.scopes = candidate.principal.scopes.filter(item => item !== scope); },
+    ] as [string, (candidate: RunExecute) => void]),
+  ];
+  for (const [name, change] of frameCases) {
+    const candidate = structuredClone(frame); change(candidate);
+    assert.throws(() => h.agent['assertHarness'](candidate), unavailable, name);
+  }
+  const project = h.agent.config.projects[0]!;
+  for (const change of [
+    { readOnly: true }, { filesystemScope: 'project' as const }, { commandMode: 'allowlist' as const },
+    { allowGitWrite: false }, { allowGitNetwork: false }, { allowGitPush: false }, { requireLinkedWorktree: true },
+  ]) {
+    const previous = { ...project };
+    Object.assign(project, change);
+    assert.throws(() => h.agent['assertHarness'](frame), unavailable, JSON.stringify(change));
+    Object.assign(project, previous); delete project.requireLinkedWorktree;
+  }
+  for (const change of [
+    { devices: [randomUUID()] }, { projects: ['different'] },
+    { projectGrants: { [frame.principal.devices![0]!]: ['different'] } }, { authorizationRevision: 2 },
+  ]) {
+    assert.throws(() => h.agent['assertHarness']({ ...frame, principal: { ...frame.principal, ...change } }),
+      error => error instanceof Error && 'code' in error && ['forbidden', 'authorization_revoked'].includes(String(error.code)));
+  }
+  assert.doesNotThrow(() => h.agent['assertHarness'](frame), 'failed attempts do not broaden or replace the active policy');
+});
+
+test('only an admitted explicit native turn forwards the flag and resumed turns retain their worktree', { timeout: 60000 }, async t => {
+  const turns: HarnessTurnOptions[] = [], vendorId = randomUUID();
+  const h = await setup(t, { nativeStartupOptIn: true, runtimeFeatures: nativeFeatures, project: nativeProject,
+    harness: {
+      harnesses: [{ kind: 'codex', executablePath: process.execPath, version: 'test' }],
+      runTurn: async options => {
+        turns.push(options); options.onInitSession(vendorId);
+        return { vendorSessionId: vendorId, finalText: 'Mocked native turn complete', deferred: false };
+      },
+    },
+  });
+  const exec = promisify(execFile);
+  await exec('git', ['init', '-b', 'main'], { cwd: h.f.root, windowsHide: true });
+  await exec('git', ['-c', 'user.name=Runner test', '-c', 'user.email=runner@example.invalid', 'commit', '--allow-empty', '-m', 'fixture'], { cwd: h.f.root, windowsHide: true });
+  const first = { ...nativeFrame(h.frame()), useIsolatedWorktree: true, timeoutMs: 30000 };
+  h.send(first);
+  const firstReceipt = await waitFor(() => h.finished.find(message => message.eventId === first.eventId), 30000);
+  assert.equal(firstReceipt.outcome, 'completed', firstReceipt.error);
+  assert.equal(turns[0]?.nativeFullAccess, true);
+  assert.notEqual(turns[0]?.worktreePath, h.f.root, 'native mode preserves the independently selected isolated workspace');
+  const initialized = h.initializations.find(message => message.eventId === first.eventId)!;
+  const resumed: RunExecute = { ...first, eventId: randomUUID(), vendorSessionId: vendorId,
+    worktreePath: initialized.worktreePath, branchName: initialized.branchName, useIsolatedWorktree: false };
+  h.send(resumed);
+  const resumedReceipt = await waitFor(() => h.finished.find(message => message.eventId === resumed.eventId), 30000);
+  assert.equal(resumedReceipt.outcome, 'completed', resumedReceipt.error);
+  assert.equal(turns[1]?.nativeFullAccess, true);
+  assert.equal(turns[1]?.worktreePath, turns[0]?.worktreePath, 'continuation uses the registered cwd despite a changed new-session preference');
+  const legacy: RunExecute = { ...resumed, eventId: randomUUID(), access: 'full' };
+  h.send(legacy);
+  const legacyReceipt = await waitFor(() => h.finished.find(message => message.eventId === legacy.eventId), 30000);
+  assert.equal(legacyReceipt.outcome, 'completed', legacyReceipt.error);
+  assert.equal(Object.hasOwn(turns[2]!, 'nativeFullAccess'), false, 'legacy full does not inherit native access from the previous turn');
+  assert.equal(turns[2]?.worktreePath, turns[0]?.worktreePath);
+});
+
+test('HarnessRuntime refuses invalid native frames before discovery even when its caller passes admission', async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const project = { ...f.config.projects[0]!, ...nativeProject };
+  const frame: RunExecute = {
+    type: 'run.execute', eventId: randomUUID(), sessionId: randomUUID(), scopeKey: 'runner:workspace', projectSlug: project.id, harness: 'codex', access: 'native_full',
+    principal: { id: 'runtime:runner:workspace', scopes: ['read', 'write', 'execute', 'git'], unrestrictedExecution: true },
+    useIsolatedWorktree: false, prompt: 'Mocked native admission', maxTurns: 1, timeoutMs: 10000, readOnly: false, maintenance: false,
+  };
+  const runtime = new HarnessRuntime(f.config, () => project, {
+    harnesses: [], runTurn: async () => { throw new Error('An invalid frame must never reach an adapter'); },
+  });
+  const discovery = t.mock.method(runtime, 'installed');
+  const cases: Array<[string, Partial<RunExecute>, Partial<ProjectConfig>, boolean]> = [
+    ['missing Runner admission', {}, {}, false],
+    ['readonly', { readOnly: true }, {}, true],
+    ['maintenance', { maintenance: true }, {}, true],
+    ['approval replay', { oneShotApprovedDigest: { cmdDigest: 'a'.repeat(64), expiresAt: Date.now() + 60000 } }, {}, true],
+    ['required worktree', { principal: { ...frame.principal, runtimeWorktreeOnly: true } }, {}, true],
+    ['missing write scope', { principal: { ...frame.principal, scopes: ['read', 'execute', 'git'] } }, {}, true],
+    ['restricted execution', { principal: { ...frame.principal, unrestrictedExecution: false } }, {}, true],
+    ['read-only project', {}, { readOnly: true }, true],
+    ['project paths', {}, { filesystemScope: 'project' }, true],
+    ['allowlisted commands', {}, { commandMode: 'allowlist' }, true],
+    ['missing Git write grant', {}, { allowGitWrite: false }, true],
+    ['missing Git network grant', {}, { allowGitNetwork: false }, true],
+    ['missing Git push grant', {}, { allowGitPush: false }, true],
+    ['required linked worktree', {}, { requireLinkedWorktree: true }, true],
+    ['wrong project', {}, { id: 'different' }, true],
+  ];
+  for (const [name, frameChanges, projectChanges, admitted] of cases) {
+    const previous = { ...project }; Object.assign(project, projectChanges);
+    const receipt = await runtime.execute({ ...frame, ...frameChanges }, () => {}, new AbortController().signal, false, admitted);
+    assert.equal(receipt.outcome, 'failed', name);
+    assert.match(receipt.error ?? '', /Native full access/, name);
+    Object.assign(project, previous); delete (project as ProjectConfig).requireLinkedWorktree;
+  }
+  assert.equal(discovery.mock.callCount(), 0);
+});
+
+test('default, worktree, readonly and legacy full turns retain the ordinary approval gate without a native flag', { timeout: 45000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  await promisify(execFile)('git', ['init', '-b', 'main'], { cwd: f.root, windowsHide: true });
+  const modes = [undefined, 'worktree', 'readonly', 'full'] as const;
+  const turns: HarnessTurnOptions[] = [], requests: RunnerToServerMsg[] = [];
+  const runtime = new HarnessRuntime(f.config, () => f.config.projects[0]!, {
+    harnesses: [{ kind: 'codex', executablePath: process.execPath, version: 'test' }],
+    runTurn: async options => {
+      turns.push(options);
+      assert.equal(Object.hasOwn(options, 'nativeFullAccess'), false);
+      assert.equal(await options.onApprovalGate('Edit', { file_path: 'example.txt', old_string: 'before', new_string: 'after' }), 'deny');
+      assert.equal(await options.onApprovalGate('Read', { file_path: path.join(f.outside, 'private.txt') }), 'deny');
+      return { vendorSessionId: randomUUID(), finalText: 'Ordinary gated turn', deferred: false };
+    },
+  });
+  for (const access of modes) {
+    const frame: RunExecute = {
+      type: 'run.execute', eventId: randomUUID(), sessionId: randomUUID(), scopeKey: 'runner:workspace', projectSlug: 'workspace', harness: 'codex',
+      ...(access ? { access } : {}), principal: { id: 'runtime:runner:workspace', scopes: ['read', 'write'] },
+      useIsolatedWorktree: false, prompt: 'Ordinary turn', maxTurns: 1, timeoutMs: 10000, readOnly: access === 'readonly', maintenance: false,
+    };
+    const receipt = await runtime.execute(Object.assign(frame, { nativeFullAccess: true }), message => {
+      if (message.type === 'run.bridge_request') {
+        requests.push(message);
+        runtime.respond({ type: 'run.bridge_response', requestId: message.requestId, ok: true, decision: 'deny' });
+      }
+    }, new AbortController().signal, false, true);
+    assert.equal(receipt.outcome, 'completed', receipt.error);
+  }
+  assert.equal(turns.length, modes.length);
+  assert.equal(requests.length, 3, 'writable ordinary modes still request approval while readonly denies locally');
+});
+
+test('native runtime admission is rechecked before publishing a late result after the project narrows', async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  await promisify(execFile)('git', ['init', '-b', 'main'], { cwd: f.root, windowsHide: true });
+  const project = { ...f.config.projects[0]!, ...nativeProject } as ProjectConfig;
+  let started = false;
+  const runtime = new HarnessRuntime(f.config, () => project, {
+    harnesses: [{ kind: 'codex', executablePath: process.execPath, version: 'test' }],
+    runTurn: async options => {
+      assert.equal(options.nativeFullAccess, true); started = true;
+      project.allowGitPush = false;
+      return { vendorSessionId: randomUUID(), finalText: 'Late result withheld', deferred: false };
+    },
+  });
+  const receipt = await runtime.execute({
+    type: 'run.execute', eventId: randomUUID(), sessionId: randomUUID(), scopeKey: 'runner:workspace', projectSlug: 'workspace', harness: 'codex', access: 'native_full',
+    principal: { id: 'runtime:runner:workspace', scopes: ['read', 'write', 'execute', 'git'], unrestrictedExecution: true },
+    useIsolatedWorktree: false, prompt: 'Mocked native result', maxTurns: 1, timeoutMs: 10000, readOnly: false, maintenance: false,
+  }, () => {}, new AbortController().signal, false, true);
+  assert.ok(started);
+  assert.equal(receipt.outcome, 'failed');
+  assert.match(receipt.error ?? '', /Native full access/);
+  assert.equal(receipt.finalText, '');
+});
 
 for (const reportModel of [false, true]) test(`the Runner ${reportModel ? 'reports' : 'withholds'} detected models when the Server ${reportModel ? 'advertises' : 'omits'} the model capability`, { timeout: 45000 }, async t => {
   const vendorId = randomUUID(), detectedModel = 'gpt-5.4-mini', finalModel = 'gpt-5.4';
@@ -255,6 +469,22 @@ for (const reason of ['cancelled', 'revoked'] as const) test(`a late CLI result 
   assert.equal(receipt.vendorSessionId, vendorId, 'the saved native pointer survives cancellation');
   assert.equal(receipt.finalText, '', 'late model output must not be published');
   assert.equal(await readFile(path.join(f.root, '.homeagent', 'MEMORY.md'), 'utf8'), initialIndex);
+});
+
+test('model catalogs reuse resolved engine metadata and cache concurrent queries across runtimes', async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const probe = path.join(f.directory, 'catalog.mjs'), log = path.join(f.directory, 'catalog-queries.txt');
+  await writeFile(probe, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(log)}, 'query\\n');\nconsole.log('provider model context max-out thinking images\\nfixture example 128k 8k yes yes');\n`);
+  const harnesses: InstalledHarnessInfo[] = [{ kind: 'pi', executablePath: process.execPath, nodeScriptPath: probe, version: 'fixture' }];
+  const runtime = new HarnessRuntime(f.config, () => f.config.projects[0]!, { harnesses });
+  const another = new HarnessRuntime(f.config, () => f.config.projects[0]!, { harnesses });
+  const discovery = t.mock.method(runtime, 'installed', async () => { throw new Error('Resolved metadata must bypass discovery'); });
+  const [first, second] = await Promise.all([runtime.listModels('pi', harnesses), runtime.listModels('pi', harnesses)]);
+  assert.equal(first, second, 'concurrent catalog calls share the cached result');
+  assert.equal(await another.listModels('pi', harnesses), first, 'another runtime reuses the same engine metadata');
+  assert.equal(first[0]?.id, 'fixture/example');
+  assert.equal(discovery.mock.callCount(), 0);
+  assert.equal(await readFile(log, 'utf8'), 'query\n');
 });
 
 test('installed harness discovery retries after a failure instead of caching its rejection', async t => {

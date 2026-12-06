@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0 — Agent conversations, model selection and native access
+
+- Enable Pi reads, edits, writes and Bash through the Runner permission gate; nightly memory maintenance remains read-only.
+- Add scoped Runner engine/model/thinking catalogs and an off-by-default `native_full` turn mode: each authenticated browser send requires confirmation, an explicit installed engine, local Runner startup opt-in, unrestricted device/project policy and an unchanged scope binding. Native CLI tools use OS-account access without per-tool approval or CLI sandbox enforcement; automation and follow-ups never inherit it. Preserve approval-based legacy `full`, default worktrees and strict older peers; no ordinary MCP/tool grants change.
+- Open the console on Device Overview by default and use the Agent view for conversations, with a session list, transcript, inline approvals and a collapsible inspector.
+
 ## 2.1.0 — Local model reporting, enforced contracts and a calmer console
 
 - Report the model each local CLI actually ran with: the Claude, Codex and Pi adapters capture it, the session record persists it, and the dashboard timeline, session details and `inspect_runs` show it in the order engine, model, Runner session ID, worktree, branch, turns. Older peers keep working because the field rides the existing progress frame behind the `local_harness_model_v1` capability, and an unreported model renders as `尚未上报`.

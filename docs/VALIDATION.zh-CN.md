@@ -20,7 +20,7 @@
 
 `npm run release:npm` 生成本地 Server/Runner 2.0.0 安装包；`npm run test:package` 在隔离目录安装双包并验证 CLI 垫片、新运行时／适配器模块、真实 Server、页面资源、配对、配置路径记忆及 Runner 项目配置应用。依赖声明匹配 112 个锁定生产依赖。发布由 `v2.0.0` 标签驱动：发布工作流会在该提交上于 Linux 与 Windows 重跑同样的检查，然后才发布源码归档、两个 npm 包和 GitHub Release。
 
-Pi 因缺少可靠的逐写入审批接口而只读运行。本轮未执行真实账号 CLI、真实手机投递、Linux/macOS 实机、Docker 构建、浏览器布局或公开 CI 验收。详见[施工记录](ALWAYS_ON_V2_EXECUTION.md)和[运行时指南](RUNTIME.zh-CN.md)。
+Pi 的写入和命令现通过 Runner 权限门控及 Server 审批；真实账号 CLI 验收仍待完成。v2.0.0 的检查未涵盖真实手机投递、Linux/macOS 实机、Docker 构建、浏览器布局或公开 CI 验收。详见[施工记录](ALWAYS_ON_V2_EXECUTION.md)和[运行时指南](RUNTIME.zh-CN.md)。
 
 ## 早期双包验证（当时未发布）
 
