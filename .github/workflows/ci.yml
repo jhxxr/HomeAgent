@@ -14,7 +14,8 @@ permissions:
   contents: read
 jobs:
   tests:
-    timeout-minutes: 15
+    # Windows runs the serial integration suite and isolated package installation.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 25 || 15 }}
     strategy:
       fail-fast: false
       matrix:
