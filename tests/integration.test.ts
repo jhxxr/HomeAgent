@@ -53,7 +53,7 @@ test('end to end: pairing, authenticated MCP, multi-device routing, grants, paus
   };
   const pat = await mint(['read', 'write', 'execute', 'git']), client = await makeClient(pat.token);
   const definitions = await client.listTools();
-  assert.deepEqual(definitions.tools.map(tool => tool.name).sort(), ['delegate_run', 'inspect_runs', 'list_runners', 'resolve_approval', 'steer_or_reply']);
+  assert.deepEqual(definitions.tools.map(tool => tool.name).sort(), ['delegate_run', 'handoff_work', 'inspect_runs', 'inspect_work', 'list_runners', 'resolve_approval', 'resolve_work_decision', 'resume_work', 'revise_work', 'steer_or_reply']);
   const invoke = async (raw: string, name: string, args: Record<string, unknown>) => {
     const principal = relay.store.token(raw)!;
     return relay.hub.invoke(principal, name, args, undefined, { family: principal.family, tokenHash: principal.tokenHash });

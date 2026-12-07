@@ -40,6 +40,7 @@ export const grantPermissionsSchema = z.object({
   devices: z.array(z.string().uuid()).max(100),
   projectGrants: z.record(z.string().uuid(), z.array(z.string().min(1).max(64)).max(100)),
   tools: z.array(z.string().min(1).max(64)).max(100).nullable().default(null),
+  workIds: z.array(z.string().uuid()).max(100).optional(),
   machineAccess: z.boolean().default(false),
   unrestrictedExecution: z.boolean().default(false),
 }).strict().refine(value => value.bindingMode === 'none'

@@ -15,8 +15,10 @@ import type { Hub } from './hub.js';
 import type { WebPushService } from './push.js';
 import { InboxWorker } from './runtime/inbox-worker.js';
 import { ApprovalGate } from './runtime/approval-gate.js';
-import { harnessKindSchema, runExecuteSchema, type AccessMode, type HarnessKind, type HarnessModel, type RunBridgeRequest, type RunBridgeResponse, type RunExecute, type RunFinished } from '../shared/protocol-v2.js';
+import { harnessKindSchema, runExecuteSchema, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, type AccessMode, type HarnessKind, type HarnessModel, type RunBridgeRequest, type RunBridgeResponse, type RunExecute, type RunFinished } from '../shared/protocol-v2.js';
 import { nextCronRun, setFollowup } from '../runtime/timers.js';
+import { WorkspaceService } from './workspaces.js';
+import { workspaceExecutionPrompt } from './workspace-execution.js';
 
 function value(output: ToolResult): unknown {
   if (output.isError) {
@@ -31,6 +33,7 @@ function value(output: ToolResult): unknown {
 /** Owns background lifecycles; SQLite and the authenticated Runner remain shared with the manual control plane. */
 export class ServerRuntime {
   readonly store: RuntimeStore;
+  readonly workspaces: WorkspaceService;
   readonly memory: MemoryStore;
   readonly worker: ScopeWorker | InboxWorker;
   readonly approvals: ApprovalGate;
@@ -51,6 +54,7 @@ export class ServerRuntime {
   constructor(private legacy: Store, private hub: Hub, config?: RuntimeConfig, driver?: LlmDriver, push?: WebPushService, options: { approvalHotWaitMs?: number } = {}) {
     this.config = config ?? loadRuntimeConfig({}, './data/server.sqlite');
     this.store = new RuntimeStore(legacy.db);
+    this.workspaces = new WorkspaceService(this, legacy);
     this.memory = new MemoryStore(this.config.memoryDir, this.config.limits);
     this.localCli = !driver && this.config.executionMode !== 'legacy';
     this.approvals = new ApprovalGate(this.store, { ttlMs: this.config.limits.deferredApprovalTtlMs, hotWaitMs: options.approvalHotWaitMs });
@@ -64,6 +68,12 @@ export class ServerRuntime {
     this.worker = this.localCli ? new InboxWorker({
       store: this.store, canDrain: key => this.canRun(key), maxRunsPerHour: Math.min(12, Math.max(1, this.config.limits.maxRunsPerHour ?? 12)),
       timeoutMs: this.config.limits.runTimeoutMs, execute: (scope, event, session, signal) => this.executeLocal(scope, event, session, signal),
+      admit: (event, active) => this.workspaces.store.admit(event, active, {
+        parallel: this.legacy.get<Device>('devices', this.store.getScope(event.scopeKey)!.deviceId)?.capabilities?.includes(LOCAL_WORKSPACE_PARALLEL_CAPABILITY) === true,
+        maxRunsPerHour: Math.min(12, Math.max(1, this.config.limits.maxRunsPerHour ?? 12)), timeoutMs: this.config.limits.runTimeoutMs,
+      }),
+      onFinished: (event, receipt) => { this.workspaces.store.finish(event.id, receipt.workResult, receipt.outcome, receipt.error, receipt.workOutput, receipt.workConflict); },
+      onFailed: (event, message) => { this.workspaces.store.finish(event.id, undefined, 'failed', message); },
     }) : new ScopeWorker({
       store: this.store, memory: this.memory, driver: { generate: request => {
         if (request.scopeKey) this.requireScope(request.scopeKey);
@@ -104,6 +114,7 @@ export class ServerRuntime {
     if (this.started || this.closed) return;
     this.started = true;
     this.store.recoverInterrupted();
+    this.workspaces.store.recover();
     this.outbox.start();
     if (this.config.enabled && this.configured) {
       for (const scope of this.store.listScopes()) this.ensureDreaming(scope);
@@ -177,7 +188,9 @@ export class ServerRuntime {
     if (!this.config.enabled || !this.configured) return false;
     try {
       const scope = this.requireScope(key), device = this.legacy.get<Device>('devices', scope.deviceId)!;
-      return this.hub.devices().some(candidate => candidate.id === scope.deviceId && candidate.online) && !device.permissionError && device.permissionAppliedRevision === device.permissions?.revision;
+      // Permissions may arrive before runner.hello; keep durable handoffs queued until engine discovery is available.
+      return (!this.localCli || !!this.hub.localHarnessInfo(scope.deviceId, true))
+        && this.hub.devices().some(candidate => candidate.id === scope.deviceId && candidate.online) && !device.permissionError && device.permissionAppliedRevision === device.permissions?.revision;
     } catch { return false; }
   }
 
@@ -241,14 +254,14 @@ export class ServerRuntime {
 
   submitFromPrincipal(principal: Principal, scopeKey: string, text: string, dedupeKey?: string, sessionId?: string) {
     const scope = this.requireScope(scopeKey);
-    if (principal.assist || !projectGranted(principal, scope.deviceId, scope.projectId) || !principal.scopes.includes('write') || principal.tools && !principal.tools.includes('submit_event')) {
+    if (principal.assist || principal.workIds !== undefined || !projectGranted(principal, scope.deviceId, scope.projectId) || !principal.scopes.includes('write') || principal.tools && !principal.tools.includes('submit_event')) {
       throw new AppError('scope_forbidden', 'This client cannot submit events to that scope', 403);
     }
     return this.submit(scopeKey, text, { source: `mcp:${principal.id}`, dedupeKey, sessionId });
   }
 
   private authorize(principal: Principal, scope: ScopeBinding, tool: string, write: boolean) {
-    if (principal.assist || !projectGranted(principal, scope.deviceId, scope.projectId) || !principal.scopes.includes(write ? 'write' : 'read') || principal.tools && !principal.tools.includes(tool) || (principal.authorizationExpiresAt ?? Infinity) <= Date.now() || (principal.credentialExpiresAt ?? Infinity) <= Date.now()) throw new AppError('scope_forbidden', 'Client is not authorized for this project operation', 403);
+    if (principal.assist || principal.workIds !== undefined || !projectGranted(principal, scope.deviceId, scope.projectId) || !principal.scopes.includes(write ? 'write' : 'read') || principal.tools && !principal.tools.includes(tool) || (principal.authorizationExpiresAt ?? Infinity) <= Date.now() || (principal.credentialExpiresAt ?? Infinity) <= Date.now()) throw new AppError('scope_forbidden', 'Client is not authorized for this project operation', 403);
   }
   private findRun(id: string) {
     const event = this.store.getEvent(id), session = this.store.getSession(id) ?? (event?.sessionId ? this.store.getSession(event.sessionId) : undefined);
@@ -281,6 +294,8 @@ export class ServerRuntime {
     const call = this.store.getDeferred(id);
     if (!call) throw new AppError('approval_not_found', 'Approval not found', 404);
     this.requireScope(call.scopeKey);
+    const originWork = typeof call.preview.eventId === 'string' ? this.workspaces.store.run(call.preview.eventId) : undefined;
+    if (originWork && this.workspaces.store.require(originWork.workId).revision !== originWork.revision) throw new AppError('approval_obsolete', 'This action belongs to obsolete work requirements; request a new preview in the current revision', 409);
     if (call.expiresAt <= Date.now()) throw new AppError('approval_expired', 'Approval has expired', 410);
     if (call.state !== 'pending' || call.decision) throw new AppError('approval_consumed', 'Approval already resolved', 409);
     return call.preview.localHarness ? this.approvals.resolve(id, decision, note) : this.store.resolveDeferred(id, decision, Date.now(), note);
@@ -301,7 +316,7 @@ export class ServerRuntime {
   }
   private sessionView({ messages, ...session }: RuntimeSession) { return session; }
   listRunners(principal: Principal) {
-    if (principal.assist || !principal.scopes.includes('read') || principal.tools && !principal.tools.includes('list_runners')) throw new AppError('scope_forbidden', 'Runner discovery is not authorized', 403);
+    if (principal.assist || principal.workIds !== undefined || !principal.scopes.includes('read') || principal.tools && !principal.tools.includes('list_runners')) throw new AppError('scope_forbidden', 'Runner discovery is not authorized', 403);
     return this.hub.devices(principal).filter(device => !device.assistSessionId).map(device => {
       const info = this.legacy.get<{ harnesses: Array<{kind: HarnessKind; version: string}> }>('runnerHarnesses', device.id);
       return { id: device.id, name: device.name, platform: device.platform, online: device.online, harnesses: info?.harnesses.map(({kind,version}) => ({kind,version})) ?? [], projects: device.projects.map(project => ({ id: project.id })), scopes: this.store.listScopes().filter(scope => scope.deviceId === device.id && projectGranted(principal, device.id, scope.projectId)).map(scope => ({ scope_key: scope.scopeKey, project: scope.projectId, enabled: scope.enabled })) };
@@ -315,6 +330,13 @@ export class ServerRuntime {
       throw new AppError('native_full_unavailable', 'Native access binding changed or this is a restricted continuation', 409);
     }
     const approval = event.source === 'approval';
+    const workRun = this.workspaces.store.bindApproval(event);
+    const workContext = workRun ? this.workspaces.store.start(event) : undefined;
+    if (workRun && !workContext) {
+      if (approval && typeof event.payload.deferredId === 'string') this.store.invalidateDeferred(event.payload.deferredId);
+      return { type: 'run.finished', eventId: event.id, sessionId: session.id, outcome: 'completed', finalText: 'Obsolete or stopped work event retained without starting an executor.' };
+    }
+    if (event.source === 'workspace' && !workContext) throw new AppError('work_binding', 'Work event has no admitted module assignment', 409);
     const callId = typeof event.payload.deferredId === 'string' ? event.payload.deferredId : undefined;
     const call = callId ? this.store.getDeferred(callId) : undefined;
     if (approval && (!call || call.scopeKey !== scope.scopeKey || call.sessionId !== session.id)) throw new AppError('approval_binding', 'Approval does not match its session', 409);
@@ -322,7 +344,7 @@ export class ServerRuntime {
       if (call!.state === 'resolved') this.store.finishDeferred(call!.id);
       return { type: 'run.finished', eventId: event.id, sessionId: session.id, outcome: 'completed', finalText: 'The saved action was rejected or expired. No CLI was started.' };
     }
-    const access = runExecuteSchema.shape.access.parse(event.payload.access ?? undefined);
+    const access = runExecuteSchema.shape.access.parse(workContext ? 'worktree' : event.payload.access ?? undefined);
     // The scope may have changed since a full-access turn was queued.
     if (access === 'full') this.checkRunAccess(scope, access, event.payload.isolatedWorktree);
     const token = approval ? this.approvals.claimResume(event) : undefined;
@@ -330,9 +352,17 @@ export class ServerRuntime {
     const dreaming = event.payload.kind === 'dreaming';
     const installed = this.legacy.get<{ harnesses: Array<{ kind: HarnessKind }> }>('runnerHarnesses', scope.deviceId)?.harnesses ?? [];
     const nightly = installed.some(info => info.kind === 'pi') ? 'pi' : 'codex';
-    const harness = harnessKindSchema.parse(event.payload.harness ?? (approval ? call!.preview.harness : undefined) ?? session.harness ?? (dreaming ? nightly : this.config.defaultHarness ?? 'codex'));
+    let harness = harnessKindSchema.parse(event.payload.harness ?? (approval ? call!.preview.harness : undefined) ?? session.harness ?? (dreaming ? nightly : this.config.defaultHarness ?? 'codex'));
+    if (workContext) {
+      const available = this.hub.localHarnessInfo(scope.deviceId, true)?.harnesses ?? [];
+      const desired = workContext.task.harness ?? workContext.work.preferences.preferredHarness;
+      const candidates = desired ? [desired] : [harness, ...workContext.work.preferences.allowedHarnesses];
+      const selected = candidates.find(engine => workContext.work.preferences.allowedHarnesses.includes(engine) && available.includes(engine));
+      if (!selected) throw new AppError('work_engine_unavailable', 'No authorized preferred engine is available on this Runner', 409);
+      harness = selected;
+    }
     const sameHarness = session.harness === harness;
-    const prompt = String(event.payload.text ?? event.payload.prompt ?? 'Continue the saved session.');
+    const prompt = workContext ? workspaceExecutionPrompt(workContext.work, workContext.task) : String(event.payload.text ?? event.payload.prompt ?? 'Continue the saved session.');
     const handoff = session.harness && !sameHarness ? `Previous engine ${session.harness} left this summary:\n${session.lastSummary ?? 'Read the shared memory and current diff.'}\n\n` : '';
     const memory = await this.memory.read(scope.scopeKey, 'MEMORY.md').catch(() => '');
     const recaps = dreaming ? this.store.listSessions(scope.scopeKey, 100).filter(item => item.id !== session.id && item.updatedAt >= Date.now() - 86400000).map(item => `${item.harness ?? 'agent'}: ${item.lastSummary ?? ''}`).join('\n\n').slice(0, 32000) : '';
@@ -340,10 +370,23 @@ export class ServerRuntime {
     let observedMemory: string | undefined;
     const frame: RunExecute = {
       type: 'run.execute', eventId: event.id, sessionId: session.id, scopeKey: scope.scopeKey, projectSlug: scope.projectId, harness, access,
-      model: runExecuteSchema.shape.model.parse(event.payload.model), thinking: runExecuteSchema.shape.thinking.parse(event.payload.thinking),
-      principal: this.principal(scope), useIsolatedWorktree: event.payload.isolatedWorktree !== false,
+      model: runExecuteSchema.shape.model.parse(workContext?.work.preferences.model ?? event.payload.model), thinking: runExecuteSchema.shape.thinking.parse(workContext?.work.preferences.thinking ?? event.payload.thinking),
+      principal: this.principal(scope), useIsolatedWorktree: workContext ? true : event.payload.isolatedWorktree !== false,
       prompt: `${approval ? 'The human approved exactly one saved action. Retry the previously deferred action; the Runner will verify its digest.\n' : ''}${prompt}\n\n${handoff}${dreaming ? `\nRecent session summaries:\n${recaps}\nNightly memory maintenance: inspect the current shared index and these summaries. Finish with exactly one JSON object {"homeagentMemory":"revised index markdown"}, at most 200 lines and 25 KiB. No shell or file mutations are available; the Runner applies only this bounded index.` : ''}`,
-      maxTurns: Math.min(20, this.config.limits.maxTurnsPerRun), timeoutMs: this.config.limits.runTimeoutMs,
+      maxTurns: Math.min(20, this.config.limits.maxTurnsPerRun), timeoutMs: workContext ? this.workspaces.store.run(event.id)!.reservedWallTimeMs ?? this.config.limits.runTimeoutMs : this.config.limits.runTimeoutMs,
+      ...(workContext ? { work: {
+        workId: workContext.work.id, revision: workContext.work.revision, taskId: workContext.task.id,
+        ownerSessionId: workContext.task.ownerSessionId!, executionId: workRun!.executionId ?? workRun!.eventId,
+        parallel: this.legacy.get<Device>('devices', scope.deviceId)?.capabilities?.includes(LOCAL_WORKSPACE_PARALLEL_CAPABILITY) === true,
+        maxConcurrentTasks: workContext.work.preferences.maxConcurrentTasks ?? 2,
+        baseCommit: workContext.work.base ? String((workContext.work.base.manifest.base as { commitOid: string }).commitOid) : workContext.work.nextBaseCommit,
+        automation: workContext.work.preferences.automation,
+        declaredChecks: workContext.work.acceptanceConditions.flatMap(condition => condition.command && this.config.safeTestAliases?.includes(condition.command.executable) ? [condition.command] : []),
+        ...(workContext.work.base ? { base: workContext.work.base } : {}),
+        inputs: [...new Map(workContext.task.dependsOn.map(id => workContext.work.outputs![id]!).map(output => [output.commitOid, output])).values()],
+        delivery: workContext.work.delivery?.taskId === workContext.task.id,
+        ...(workContext.task.repair ? { repair: workContext.task.repair } : {}),
+      } } : {}),
       readOnly: dreaming || access === 'readonly' || (access === 'worktree' && !scope.allowWrites && !scope.allowExecution),
       ...(sameHarness && session.vendorSessionId ? { vendorSessionId: session.vendorSessionId } : {}),
       ...(session.worktreePath ? { worktreePath: session.worktreePath, branchName: session.branchName } : {}),
@@ -356,6 +399,7 @@ export class ServerRuntime {
     if (!sameHarness) session.vendorSessionId = undefined;
     this.store.saveSession(session);
     try {
+      if (workContext && (this.workspaces.store.require(workContext.work.id).revision !== workContext.work.revision || this.workspaces.store.run(event.id)?.status !== 'running')) throw new AppError('obsolete_work_run', 'Work requirements changed before local dispatch', 409);
       this.runSignals.set(event.id, signal);
       const receipt = await this.hub.executeLocal(scope, frame, message => {
       const current = this.store.getSession(session.id)!;
@@ -367,6 +411,7 @@ export class ServerRuntime {
           if (message.model) current.model = message.model;
         }
         current.updatedAt = Date.now(); this.store.saveSession(current);
+        if (workContext && message.type === 'run.init_ack' && message.workBase) this.workspaces.store.pinBase(event.id, message.workBase);
       }, signal);
       const index = receipt.memoryIndex ?? observedMemory;
       await this.updateMemory(scope.scopeKey, async () => {
@@ -396,10 +441,16 @@ export class ServerRuntime {
     const scope = this.requireScope(request.scopeKey), event = this.store.getEvent(request.eventId), session = this.store.getSession(request.sessionId);
     if (scope.deviceId !== deviceId || !event || event.status !== 'running' || event.scopeKey !== scope.scopeKey || event.sessionId !== request.sessionId || !session || session.scopeKey !== scope.scopeKey || !session.worktreePath) throw new AppError('bridge_binding', 'Bridge request does not belong to an active run', 403);
     const action = request.action;
+    const workRun = this.workspaces.store.run(event.id);
+    if (workRun && (this.workspaces.store.require(workRun.workId).revision !== workRun.revision || workRun.status !== 'running')) throw new AppError('obsolete_work_run', 'Requirements changed; this executor can no longer request actions', 409);
     if (action.kind === 'ask_permission') {
       if (event.payload.access === 'native_full') return { ok: false, decision: 'deny', message: 'Native turns cannot create approval replays' };
       const response = await this.approvals.ask({ eventId: event.id, sessionId: session.id, scopeKey: scope.scopeKey, harness: session.harness!, worktreePath: session.worktreePath, toolName: action.toolName, toolArgs: action.toolArgs, riskReason: action.riskReason, diffPreview: action.diffPreview }, this.runSignals.get(event.id));
       return { ok: true, decision: response.decision };
+    }
+    if (workRun) {
+      if (action.kind === 'set_followup') throw new AppError('work_event_required', 'Saved work modules resume on evidence, decisions or approvals; repeated model follow-ups are not available', 409);
+      if (action.kind === 'delegate_peer') { this.workspaces.store.delegatePeer(event.id, action.targetHarness, action.prompt); return { ok: true, message: 'Specific review and integration modules saved under this work; they will execute serially within its budget.' }; }
     }
     if (action.kind === 'set_followup') {
       try { setFollowup(this.store, scope.scopeKey, session.id, action.delaySec, action.prompt, this.config.limits); }

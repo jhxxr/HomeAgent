@@ -21,7 +21,7 @@ export interface ScopeBinding {
 }
 export interface RuntimeEvent {
   id: string; scopeKey: string; source: string; dedupeKey: string; sessionId: string | null;
-  payload: Record<string, unknown>; status: 'pending' | 'running' | 'done' | 'failed';
+  payload: Record<string, unknown>; runGroup?: string; status: 'pending' | 'running' | 'done' | 'failed';
   createdAt: number; startedAt: number | null; finishedAt: number | null; error: string | null;
 }
 export interface RuntimeSessionHarnessMetadata {

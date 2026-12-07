@@ -100,7 +100,9 @@ async function setup(kind: HarnessKind, scenario = 'normal', overrides: Partial<
     ipcPath: process.platform === 'win32' ? '\\\\.\\pipe\\ha-test-not-connected' : join(directory, 'ipc.sock'),
     ipcToken: 'fixture-private-token', eventId: `mock:${scenario}`, sessionId: 'ha-session', scopeKey: 'fixture:project',
     prompt: JSON.stringify({ scenario, logPath }), maxTurns: 4, readOnly: kind === 'pi',
-    timeoutMs: 10000, rpcTimeoutMs: 5000, shutdownGraceMs: 100,
+    // Use the production shutdown grace for EOF, fixture logging and clean exit.
+    // Tests whose fixtures deliberately stay alive override it below.
+    timeoutMs: 10000, rpcTimeoutMs: 5000,
     onInitSession: id => initialized.push(id), onProgress: text => progress.push(text),
     onModel: model => models.push(model),
     onApprovalGate: async (name, args) => { approvals.push({ name, args }); return 'allow'; },
@@ -347,7 +349,7 @@ for (const kind of kinds) {
 
   test(`${kind}: cancellation reaps an actual grandchild`, async () => {
     const controller = new AbortController();
-    const state = await setup(kind, 'hang', { signal: controller.signal });
+    const state = await setup(kind, 'hang', { signal: controller.signal, shutdownGraceMs: 100 });
     const childPidPath = join(state.directory, 'grandchild.pid');
     state.options.prompt = JSON.stringify({ scenario: 'hang', logPath: state.logPath, childPidPath });
     // Pi's initialization happens before the prompt, so trigger only after the
@@ -367,7 +369,7 @@ for (const kind of kinds) {
   });
 
   test(`${kind}: an explicit native turn retains the process deadline and reaps its grandchild`, async () => {
-    const state = await setup(kind, 'hang', { nativeFullAccess: true, readOnly: false, timeoutMs: 2000 });
+    const state = await setup(kind, 'hang', { nativeFullAccess: true, readOnly: false, timeoutMs: 2000, shutdownGraceMs: 100 });
     const childPidPath = join(state.directory, 'native-grandchild.pid');
     state.options.prompt = JSON.stringify({ scenario: 'hang', logPath: state.logPath, childPidPath });
     try {
@@ -613,7 +615,7 @@ test('Codex: resume requests metadata without hydrating a history larger than th
 });
 
 test('Codex: RPC deadlines settle and stop a process that never initializes', async () => {
-  const state = await setup('codex', 'initialize-hang', { rpcTimeoutMs: 2000 });
+  const state = await setup('codex', 'initialize-hang', { rpcTimeoutMs: 2000, shutdownGraceMs: 100 });
   try { await assert.rejects(runHarnessTurn(state.options), /RPC timed out/); }
   finally { await state.dispose(); }
 });

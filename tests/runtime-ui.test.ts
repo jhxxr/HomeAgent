@@ -16,17 +16,19 @@ import { runtimeView } from '../src/server/runtime-view.js';
 
 const source = (file: string) => readFile(new URL(`../${file}`, import.meta.url), 'utf8');
 
-test('the shipped dashboard defaults to overview and retains Agent and operational device controls', () => {
+test('the shipped dashboard defaults to workspaces and retains Agent and operational device controls', () => {
   const nav = [...dashboard.matchAll(/<button\b[^>]*class="console-nav-button(?: is-selected)?"[^>]*>[\s\S]*?<\/button>/g)].map(match => match[0]);
-  assert.deepEqual(nav.map(button => /data-console-view="([^"]+)"/.exec(button)![1]), ['overview', 'runtime', 'devices', 'jobs', 'access', 'activity', 'settings']);
+  assert.deepEqual(nav.map(button => /data-console-view="([^"]+)"/.exec(button)![1]), ['workspaces', 'overview', 'runtime', 'devices', 'jobs', 'access', 'activity', 'settings']);
   assert.equal(nav.filter(button => button.includes(' is-selected')).length, 1);
   assert.equal(nav.filter(button => button.includes('aria-current="page"')).length, 1);
-  assert.match(nav[0]!, /class="console-nav-button is-selected" data-console-view="overview"[^>]*aria-current="page"/);
-  assert.match(nav[1]!, /<span>Agent<\/span>/);
-  assert.match(dashboard, /id="viewTitle"[^>]*>设备总览<\/h2>/);
-  assert.match(dashboard, /id="viewDescription">连接你的开发环境，掌握设备、授权和任务的运行状态。<\/p>/);
+  assert.match(nav[0]!, /class="console-nav-button is-selected" data-console-view="workspaces"[^>]*aria-current="page"/);
+  assert.match(nav[2]!, /<span>Agent<\/span>/);
+  assert.match(dashboard, /id="viewTitle"[^>]*>我的工作<\/h2>/);
+  assert.match(dashboard, /id="viewDescription">目标、决定与每一版成果，都留在同一项工作里。<\/p>/);
   assert.match(dashboard, /id="console-view-overview"[^>]*data-console-panel="overview"[^>]*>/);
-  assert.doesNotMatch(/id="console-view-overview"[^>]*>/.exec(dashboard)![0], /\bhidden\b/);
+  assert.match(/id="console-view-overview"[^>]*>/.exec(dashboard)![0], /\bhidden\b/);
+  assert.match(dashboard, /id="consoleManageMenu"/);
+  assert.match(dashboard, /id="consoleWorkspaceHome"[^>]*>我的工作<\/button>/);
   assert.match(dashboard, /id="console-view-runtime"[^>]*data-console-panel="runtime"[^>]*\bhidden\b/);
   for (const id of [
     'runtimeScope', 'runtimeScopeDescription', 'runtimeManageScopes', 'runtimeScopeSetup',

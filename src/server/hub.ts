@@ -11,7 +11,7 @@ import { configuredProjects, projectCatalog } from './projects.js';
 import { Calendar, type CalendarConfig } from './calendar.js';
 import type { PermissionProject } from '../shared/permissions.js';
 import type { ProbeCommand, ScopeBinding } from '../runtime/types.js';
-import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, runnerToServerV2Schema, runExecuteSchema, type HarnessKind, type RunExecute, type RunFinished, type RunBridgeRequest, type RunBridgeResponse, type RunnerToServerMsg } from '../shared/protocol-v2.js';
+import { LOCAL_WORKSPACE_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, workspaceParallelCompatible, LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, runnerToServerV2Schema, runExecuteSchema, type HarnessKind, type RunExecute, type RunFinished, type RunBridgeRequest, type RunBridgeResponse, type RunnerToServerMsg } from '../shared/protocol-v2.js';
 
 interface Connection {
   socket: WebSocket; ready: boolean; alive: boolean; inFlight: number; instanceId: string; reconciled: boolean;
@@ -152,7 +152,7 @@ export class Hub {
           const families = [...new Set(this.store.all<ClientToken>('tokens').filter(token => !token.revoked && token.expires > Date.now()).map(token => token.family))].slice(0, 10000);
           const authorizations = [...families.map(id => ({ id, revision: this.store.get<{ revision: number }>('authorizations', id)?.revision ?? 0 })),
             ...this.runtimeGrants(device.id)];
-          socket.send(JSON.stringify({ type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId: device.id, authorizations, runtimeFeatures: [LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY], permissions: current.permissions ?? { revision: 0, projects: [], expiresAt: null, fallbackProjects: [] } }));
+          socket.send(JSON.stringify({ type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId: device.id, authorizations, runtimeFeatures: [LOCAL_WORKSPACE_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY], permissions: current.permissions ?? { revision: 0, projects: [], expiresAt: null, fallbackProjects: [] } }));
         } else if (message.type === 'assist_approved' || message.type === 'assist_ended') {
           const current = this.store.get<Device>('devices', device.id), session = current && this.assist.forDevice(current);
           if (!connection.ready || !session || session.sessionId !== message.sessionId || session.runnerInstanceId !== connection.instanceId || message.localConsentRevision !== session.localConsentRevision) throw new Error('Invalid local consent receipt');
@@ -308,9 +308,10 @@ export class Hub {
     if (run.connection.socket.readyState === 1) run.connection.socket.send(JSON.stringify({ type: 'run.cancel', eventId, reason: error.message.slice(0, 2048) }));
     run.reject(error);
   }
-  localHarnessInfo(deviceId: string) {
+  localHarnessInfo(deviceId: string, currentOnly = false) {
     const connection = this.connections.get(deviceId);
-    const hello = connection?.harnessHello ?? this.store.get<Extract<RunnerToServerMsg, { type: 'runner.hello' }>>('runnerHarnesses', deviceId);
+    if (currentOnly && (!connection?.ready || !connection.permissionsReady || connection.socket.readyState !== 1)) return;
+    const hello = connection?.harnessHello ?? (currentOnly ? undefined : this.store.get<Extract<RunnerToServerMsg, { type: 'runner.hello' }>>('runnerHarnesses', deviceId));
     return hello ? { harnesses: hello.harnesses.map(info => info.kind), models: hello.models ?? [] } : undefined;
   }
   nativeFullUnavailable(scope: ScopeBinding, harness?: HarnessKind): string | undefined {
@@ -346,8 +347,10 @@ export class Hub {
     if (!binding?.enabled || JSON.stringify(binding) !== JSON.stringify(scope)) throw new AppError('scope_changed', 'Runtime binding changed', 409);
     if (!connection?.ready || !connection.permissionsReady || !device || device.revoked || device.paused || device.assistSessionId) throw new AppError('device_unavailable', 'Runner is unavailable', 503);
     if (!device.capabilities?.includes(LOCAL_HARNESS_CAPABILITY)) throw new AppError('capability_unavailable', 'Runner requires local CLI support', 409);
+    if (frame.work && (!device.capabilities.includes(LOCAL_WORKSPACE_CAPABILITY) || !device.capabilities.includes(LOCAL_WORKSPACE_PARALLEL_CAPABILITY))) throw new AppError('workspace_capability_unavailable', 'Upgrade this Runner for isolated workspace composition and verified delivery receipts', 409);
     if (frame.scopeKey !== scope.scopeKey || frame.projectSlug !== scope.projectId || frame.principal.authorizationId !== `runtime:${scope.scopeKey}` || frame.principal.authorizationRevision !== scope.updatedAt || !projectGranted(frame.principal, scope.deviceId, scope.projectId)) throw new AppError('scope_forbidden', 'Run does not match its bound scope', 403);
-    if (this.localRuns.has(frame.eventId) || this.localRuns.size >= 64 || [...this.localRuns.values()].some(run => run.scope.scopeKey === scope.scopeKey)) throw new AppError('scope_busy', 'Scope already has an active CLI run', 409);
+    const sameScope = [...this.localRuns.values()].filter(run => run.scope.scopeKey === scope.scopeKey);
+    if (this.localRuns.has(frame.eventId) || this.localRuns.size >= 64 || sameScope.some(run => !workspaceParallelCompatible(frame, run.frame)) || sameScope.length >= (frame.work?.parallel ? frame.work.maxConcurrentTasks : 1)) throw new AppError('scope_busy', 'Scope has an incompatible run or reached its saved workspace concurrency limit', 409);
     const turnSettings = connection.capabilities?.includes(LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY);
     if (!turnSettings && (input.model !== undefined || input.thinking !== undefined)) throw new AppError('turn_settings_unavailable', 'Runner must be upgraded to select model or thinking settings', 409);
     // Strict legacy peers do not know these optional fields. Preserve the old
@@ -357,6 +360,7 @@ export class Hub {
       delete wireFrame.access; delete wireFrame.model; delete wireFrame.thinking;
       if (frame.harness === 'pi') wireFrame.readOnly = true;
     }
+    if (Buffer.byteLength(JSON.stringify(wireFrame)) > MAX_FRAME) throw new AppError('work_context_limit', 'Immutable workspace inputs exceed the bounded transport budget', 409);
     if (signal?.aborted) throw new AppError('cancelled', 'Run cancelled', 408);
     return new Promise((resolve, reject) => {
       const abort = () => this.endLocalRun(frame.eventId, new AppError('cancelled', 'Runtime run cancelled', 408));
@@ -409,6 +413,7 @@ export class Hub {
       }
       principal = normalizePrincipal(principal);
       if (principal.bindingMode === 'none') throw new AppError('ERR_NO_WORKSPACE_BINDING', 'Client has no workspace binding', 403);
+      if (principal.workIds !== undefined) throw new AppError('work_only_credential', 'This credential can access only its named durable works', 403);
       if (!Object.hasOwn(toolSchemas, tool)) throw new AppError('unknown_tool', 'Unknown tool');
       const name = tool as ToolName;
       const args = toolSchemas[name].parse(input);

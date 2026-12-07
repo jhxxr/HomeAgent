@@ -7,6 +7,7 @@ import { hash, type ClientToken, type Device, type Store } from './store.js';
 import type { Hub } from './hub.js';
 import { configuredProjects, knownProjectIds } from './projects.js';
 import { delegationToolDefinitions, delegationToolSchemas } from '../shared/delegation.js';
+import { workspaceToolDefinitions, workspaceToolSchemas } from '../shared/workspace.js';
 
 function grantView(store: Store, token: ClientToken): GrantPermissions {
   const devices = store.all<Device>('devices').filter(device => !device.revoked && !device.assistSessionId && (!token.devices || token.devices.includes(device.id)));
@@ -19,6 +20,7 @@ function grantView(store: Store, token: ClientToken): GrantPermissions {
       return [device.id, [...new Set(ids)].filter(id => projectGranted(token, device.id, id))];
     })),
     tools: token.tools ?? null,
+    ...(token.workIds !== undefined ? { workIds: token.workIds } : {}),
     machineAccess: token.machineAccess ?? false,
     unrestrictedExecution: token.unrestrictedExecution ?? false,
   };
@@ -41,7 +43,7 @@ export function permissionState(store: Store) {
       permanentPermissions: policy?.permanent ?? grantView(store, token),
     };
   });
-  return { authorizations, permissionTools: [...delegationToolDefinitions, { name: 'list_devices', description: '管理员内部设备发现（不在公共 MCP 暴露）' }, ...toolDefinitions].map(({ name, description }) => ({ name, description })), scopes: SCOPES };
+  return { authorizations, permissionTools: [...delegationToolDefinitions, ...workspaceToolDefinitions, { name: 'list_devices', description: '管理员内部设备发现（不在公共 MCP 暴露）' }, ...toolDefinitions].map(({ name, description }) => ({ name, description })), scopes: SCOPES };
 }
 export function installPermissionRoutes(app: Express, store: Store, hub: Hub) {
   app.post('/api/devices/:id/permissions', (req, res) => {
@@ -77,6 +79,12 @@ export function installPermissionRoutes(app: Express, store: Store, hub: Hub) {
       const permission = body.permissions;
       if (permission.bindingMode !== 'none' && !permission.devices.length) throw new AppError('invalid_device', 'Bound agents require at least one paired device');
       const previous = grantView(store, store.resolvePermissions(tokens[0]!));
+      // Existing editors which do not expose work confinement cannot silently remove it.
+      permission.workIds ??= previous.workIds;
+      for (const workId of permission.workIds ?? []) {
+        const work = store.db.prepare('SELECT s.device_id,s.project_id FROM works w JOIN runtime_scopes s ON s.scope_key=w.scope_key WHERE w.id=?').get(workId);
+        if (!work || !permission.devices.includes(work.device_id as string) || !permission.projectGrants[work.device_id as string]?.includes(work.project_id as string)) throw new AppError('invalid_work', 'Work confinement must name an authorized project work');
+      }
       for (const deviceId of permission.devices) {
         const device = store.get<Device>('devices', deviceId);
         if (!device || device.revoked) throw new AppError('invalid_device', '请选择有效设备');
@@ -86,7 +94,7 @@ export function installPermissionRoutes(app: Express, store: Store, hub: Hub) {
         if ((permission.projectGrants[deviceId] ?? []).some(id => !catalog.some(project => project.id === id) && !previous.projectGrants[deviceId]?.includes(id))) throw new AppError('invalid_project', '请选择已保存项目，或保留此授权原有的暂不可用项目');
       }
       if (Object.keys(permission.projectGrants).some(deviceId => !permission.devices.includes(deviceId))) throw new AppError('invalid_project', '项目授权必须属于已选设备');
-      if (permission.tools?.some(name => name !== 'list_devices' && !Object.hasOwn(serverToolSchemas, name) && !Object.hasOwn(delegationToolSchemas, name))) throw new AppError('invalid_tool', '未知工具权限');
+      if (permission.tools?.some(name => name !== 'list_devices' && !Object.hasOwn(serverToolSchemas, name) && !Object.hasOwn(delegationToolSchemas, name) && !Object.hasOwn(workspaceToolSchemas, name))) throw new AppError('invalid_tool', '未知工具权限');
       if (body.durationMinutes === null) { policy.permanent = permission; delete policy.temporary; }
       else policy.temporary = { permissions: permission, expiresAt: Date.now() + body.durationMinutes * 60000 };
     }

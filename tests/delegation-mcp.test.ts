@@ -11,8 +11,10 @@ import { ApprovalGate } from '../src/server/runtime/approval-gate.js';
 import { fixture, freePort, setDeviceProjects } from './helpers.js';
 
 const textResult = (response: any) => JSON.parse(response.content[0]!.text);
+const publicToolNames = ['delegate_run', 'handoff_work', 'inspect_runs', 'inspect_work', 'list_runners', 'resolve_approval', 'resolve_work_decision', 'resume_work', 'revise_work', 'steer_or_reply'];
+const readToolNames = ['inspect_runs', 'inspect_work', 'list_runners'];
 
-test('public MCP exposes only scoped delegation tools with strict inputs and truthful queue IDs', async t => {
+test('public MCP exposes scoped delegation and workspace tools with strict inputs and truthful queue IDs', async t => {
   const f = await fixture(), port = await freePort(), base = `http://127.0.0.1:${port}`;
   const server = createHomeServer({ host: '127.0.0.1', port, publicUrl: base, db: path.join(f.directory, 'server.sqlite'),
     password: 'delegation-test-password', sessionSecret: 's'.repeat(64), trustProxyHops: 0, retentionDays: 1 });
@@ -57,7 +59,7 @@ test('public MCP exposes only scoped delegation tools with strict inputs and tru
   t.after(async () => { for (const client of clients) await client.close(); await server.close(); await f.cleanup(); });
 
   const client = await connect(), names = (await client.listTools()).tools.map(tool => tool.name).sort();
-  assert.deepEqual(names, ['delegate_run', 'inspect_runs', 'list_runners', 'resolve_approval', 'steer_or_reply']);
+  assert.deepEqual(names, publicToolNames);
   const accepted = textResult(await client.callTool({ name: 'delegate_run', arguments: { scope_key: scopeKey, prompt: 'Inspect this project', harness: 'codex', dedupe_key: 'request-1234' } }));
   assert.deepEqual(accepted, { run_id: runId, event_id: eventId, session_id: null, status: 'queued', inserted: true });
   assert.deepEqual(seen[0]!.args, { scope_key: scopeKey, prompt: 'Inspect this project', harness: 'codex', dedupe_key: 'request-1234' });
@@ -78,7 +80,7 @@ test('public MCP exposes only scoped delegation tools with strict inputs and tru
   assert.equal((await client.callTool({ name: 'submit_event', arguments: { scopeKey, text: 'legacy tool is not public' } })).isError, true);
 
   const readOnly = await connect(undefined, ['read']);
-  assert.deepEqual((await readOnly.listTools()).tools.map(tool => tool.name).sort(), ['inspect_runs', 'list_runners']);
+  assert.deepEqual((await readOnly.listTools()).tools.map(tool => tool.name).sort(), readToolNames);
   assert.equal((await readOnly.callTool({ name: 'delegate_run', arguments: { scope_key: scopeKey, prompt: 'denied' } })).isError, true);
 
   const narrowlyScoped = await connect(['submit_event', 'inspect_runs', 'delegate_run']);
@@ -232,9 +234,9 @@ test('effective tool discovery follows PAT and OAuth scope changes, empty grants
   }
   const registration = server.oauth.clientsStore.registerClient({ client_name: 'Delegation regression', redirect_uris: ['https://client.example/callback'], token_endpoint_auth_method: 'none' });
   const oauth = (await connect({ kind: 'access', clientId: registration.client_id, scopeLimit: ['read'] })).client;
-  assert.deepEqual((await oauth.listTools()).tools.map(tool => tool.name).sort(), ['inspect_runs', 'list_runners']);
+  assert.deepEqual((await oauth.listTools()).tools.map(tool => tool.name).sort(), readToolNames);
   const { client, tokenHash } = await connect();
-  assert.equal((await client.listTools()).tools.length, 5);
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), publicToolNames);
   const token = server.store.get<ClientToken>('tokens', tokenHash)!;
   server.store.put('tokens', tokenHash, { ...token, scopes: ['read'], tools: ['inspect_runs'] });
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['inspect_runs']);
@@ -281,7 +283,7 @@ test('all five MCP tools recheck project revocation after transport authenticati
   server.store.delete('authorizations', token.family); afterAuthentication = revokeProjects;
   assert.deepEqual((await client.listTools()).tools, []);
   server.store.delete('authorizations', token.family);
-  assert.equal((await client.listTools()).tools.length, 5, 'restoring the current grant restores discovery without reconnecting');
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), publicToolNames, 'restoring the current grant restores discovery without reconnecting');
   afterAuthentication = () => server.store.revokeFamily(token.family);
   const revoked = textResult(await client.callTool({ name: 'inspect_runs', arguments: { run_id: event.id } }));
   assert.equal(revoked.error, 'credential_revoked'); assert.equal(revoked.outcomeUnknown, false);

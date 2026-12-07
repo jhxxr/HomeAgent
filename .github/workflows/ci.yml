@@ -14,8 +14,8 @@ permissions:
   contents: read
 jobs:
   tests:
-    # Windows runs the serial integration suite and isolated package installation.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 25 || 15 }}
+    # Real Windows process-tree, worktree and package checks take over an hour locally.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 120 || 25 }}
     strategy:
       fail-fast: false
       matrix:

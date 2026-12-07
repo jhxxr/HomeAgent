@@ -33,7 +33,7 @@ test('Web edits existing client permissions and device limits without rotating c
   t.after(async () => { await client.close(); await agent.close(); await relay.close(); await f.cleanup(); });
   await waitFor(() => relay.store.get<Device>('devices', deviceId)?.permissionAppliedRevision === 0);
   await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { Authorization: `Bearer ${raw}` } } }));
-  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['delegate_run', 'inspect_runs', 'list_runners', 'resolve_approval', 'steer_or_reply']);
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['delegate_run', 'handoff_work', 'inspect_runs', 'inspect_work', 'list_runners', 'resolve_approval', 'resolve_work_decision', 'resume_work', 'revise_work', 'steer_or_reply']);
   const call = (name: string, args: object = {}) => {
     const principal = relay.store.token(raw)!;
     return relay.hub.invoke(principal, name, { deviceId, projectId: 'workspace', ...args }, undefined,

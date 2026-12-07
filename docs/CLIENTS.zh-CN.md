@@ -6,7 +6,15 @@
 
 无法使用 OAuth 时，可在控制台创建范围明确的 PAT，以 Bearer 令牌形式放入客户端的私密凭据存储。不要写入共享项目配置、命令历史或截图。返回的内容会发送给你选择的模型服务。
 
-用 `list_runners` 发现可用机器，再通过 `delegate_run` 提交任务。用 `inspect_runs` 查看已接收任务，通过 `steer_or_reply` 续聊，通过 `resolve_approval` 决定展示的动作。提交结果不确定时复用稳定投递标识；入队确认不表示任务完成。
+用 `list_runners` 发现已授权机器与项目。交办完整方案时，调用 `handoff_work`，提交稳定的 `requestKey`、目标、方案、约束、已作决定、模块和完成条件。保存回执中的 `work.id`；浏览器通过 `/?work=<id>#workspaces` 打开同一项工作，关闭客户端后队列仍保留。
+
+通过 `inspect_work` 取回方案、当前要求、成果、验证证据和未决问题。另一位已授权云助手可读取同一 ID，再用当前 `expectedRevision` 调用 `revise_work` 继续。`resolve_work_decision` 回答产品问题，不代替工具审批；`resume_work` 为暂停模块提供新证据或不同修复思路。提交结果不确定时，复用原请求标识和原参数；版本冲突时先读取最新要求。
+
+管理员可通过已登录的 `POST /api/workspaces/:id/access-token` 创建单项工作凭据，交给另一客户端的私密凭据存储。该凭据只能访问这一项工作，不能调用通用项目委托工具；普通项目凭据仍按项目授权读取工作。
+
+完成状态要求合成后的最终成果及对应验证证据。已接收、已执行、成果可取回和已取回分别记录；`inspect_work` 的 `acknowledgeRevision` 显式确认取回。自动文件编辑和已配置的安全验证命令，需要这项工作的明确设置与当前项目权限；其他操作沿用既有审批。特定云助手的主动递送、唤醒能力需要单独接入和真实账号验收。
+
+单次运行仍可使用 `delegate_run`、`inspect_runs`、`steer_or_reply` 与 `resolve_approval`。入队确认不表示整项工作完成。
 
 [生成的参数与权限](contracts.json) · [运行时操作](RUNTIME.zh-CN.md)
 

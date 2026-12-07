@@ -84,7 +84,7 @@ export const delegationToolScopes = {
 /** Each constrained credential must explicitly name the exact delegation tool it may use. */
 export function delegationToolVisible(principal: Principal, name: DelegationToolName): boolean {
   const current = normalizePrincipal(principal);
-  if (current.assist || current.bindingMode === 'none' || current.tools && !current.tools.includes(name)) return false;
+  if (current.assist || current.workIds !== undefined || current.bindingMode === 'none' || current.tools && !current.tools.includes(name)) return false;
   if ((current.authorizationExpiresAt ?? Infinity) <= Date.now() || (current.credentialExpiresAt ?? Infinity) <= Date.now()) return false;
   if (current.devices?.length === 0 || current.projects?.length === 0) return false;
   if (current.projectGrants && !Object.entries(current.projectGrants).some(([deviceId, projects]) => projects.some(projectId => projectGranted(current, deviceId, projectId)))) return false;

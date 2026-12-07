@@ -43,11 +43,17 @@ CREATE TABLE IF NOT EXISTS runtime_events (
   source TEXT NOT NULL, dedupe_key TEXT NOT NULL, session_id TEXT,
   payload TEXT NOT NULL CHECK(json_valid(payload) AND json_type(payload)='object'),
   status TEXT NOT NULL CHECK(status IN ('pending','running','done','failed')),
-  created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, error TEXT,
+  created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, error TEXT, run_group TEXT,
   UNIQUE(source,dedupe_key), FOREIGN KEY(session_id,scope_key) REFERENCES runtime_sessions(id,scope_key)
 );
 CREATE INDEX IF NOT EXISTS runtime_events_pending ON runtime_events(scope_key,status,created_at);
-CREATE UNIQUE INDEX IF NOT EXISTS runtime_events_one_running ON runtime_events(scope_key) WHERE status='running';
+CREATE UNIQUE INDEX IF NOT EXISTS runtime_events_one_running ON runtime_events(scope_key) WHERE status='running' AND run_group IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS runtime_events_session_running ON runtime_events(session_id) WHERE status='running' AND session_id IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS runtime_events_exclusion BEFORE UPDATE OF status,run_group ON runtime_events WHEN NEW.status='running' BEGIN
+  SELECT RAISE(ABORT,'Runtime scope execution conflict') WHERE EXISTS (
+    SELECT 1 FROM runtime_events e WHERE e.scope_key=NEW.scope_key AND e.status='running' AND e.id<>NEW.id
+    AND (NEW.run_group IS NULL OR e.run_group IS NULL OR e.run_group<>NEW.run_group));
+END;
 CREATE TABLE IF NOT EXISTS runtime_timers (
   id TEXT PRIMARY KEY, scope_key TEXT NOT NULL REFERENCES runtime_scopes(scope_key),
   kind TEXT NOT NULL CHECK(kind IN ('follow_up','schedule','dreaming')),
@@ -118,7 +124,8 @@ function scope(row: Row): ScopeBinding {
 function event(row: Row): RuntimeEvent {
   return { id: row.id as string, scopeKey: row.scope_key as string, source: row.source as string, dedupeKey: row.dedupe_key as string,
     sessionId: row.session_id as string | null, payload: JSON.parse(row.payload as string), status: row.status as RuntimeEvent['status'],
-    createdAt: row.created_at as number, startedAt: row.started_at as number | null, finishedAt: row.finished_at as number | null, error: row.error as string | null };
+    createdAt: row.created_at as number, startedAt: row.started_at as number | null, finishedAt: row.finished_at as number | null, error: row.error as string | null,
+    ...(row.run_group ? { runGroup: row.run_group as string } : {}) };
 }
 function session(row: Row): RuntimeSession {
   return { id: row.id as string, scopeKey: row.scope_key as string, status: row.status as RuntimeSession['status'],
@@ -157,7 +164,13 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
   private transactionSequence = 0;
   private notifications: RuntimeEvent[][] = [];
   constructor(readonly db: DatabaseSync) {
-    super(); db.exec(runtimeSchema);
+    super();
+    // Add the grouping column before creating indexes/triggers on an older database.
+    const eventColumns = db.prepare('PRAGMA table_info(runtime_events)').all();
+    if (eventColumns.length && !eventColumns.some(row => row.name === 'run_group')) {
+      db.exec('ALTER TABLE runtime_events ADD COLUMN run_group TEXT; DROP INDEX IF EXISTS runtime_events_one_running');
+    }
+    db.exec(runtimeSchema);
     const columns = new Set(db.prepare('PRAGMA table_info(runtime_scopes)').all().map(row => row.name));
     if (!columns.has('root_hash')) db.exec('ALTER TABLE runtime_scopes ADD COLUMN root_hash TEXT');
     if (!columns.has('permission_revision')) db.exec('ALTER TABLE runtime_scopes ADD COLUMN permission_revision INTEGER');
@@ -253,27 +266,33 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
         return { event: found, inserted: false };
       }
       const value: RuntimeEvent = { ...input, id: randomUUID(), sessionId, status: 'pending', createdAt: now, startedAt: null, finishedAt: null, error: null, payload: JSON.parse(payload) };
-      this.db.prepare('INSERT INTO runtime_events VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+      this.db.prepare('INSERT INTO runtime_events(id,scope_key,source,dedupe_key,session_id,payload,status,created_at,started_at,finished_at,error) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
         .run(value.id, value.scopeKey, value.source, value.dedupeKey, sessionId, payload, value.status, now, null, null, null);
       this.notifications.at(-1)!.push(value);
       return { event: value, inserted: true };
     });
   }
-  claimNextPendingEvent(scopeKey: string, now = Date.now(), deferWaitingSessions = false): RuntimeEvent | undefined {
+  claimNextPendingEvent(scopeKey: string, now = Date.now(), deferWaitingSessions = false, admit?: (candidate: RuntimeEvent, active: RuntimeEvent[]) => string | null | false): RuntimeEvent | undefined {
     integer(now, 'claim time');
     bool(deferWaitingSessions, 'defer waiting sessions');
     return this.transaction(() => {
       if (!this.getScope(scopeKey)?.enabled) return;
-      if (this.db.prepare("SELECT id FROM runtime_events WHERE scope_key=? AND status='running'").get(scopeKey)) return;
-      // A follow-up may have entered the inbox before its session froze. Keep it
-      // pending while allowing the approval and unrelated sessions to make progress.
-      const row = this.db.prepare(`SELECT e.* FROM runtime_events e WHERE e.scope_key=? AND e.status='pending'
+      const active = this.db.prepare("SELECT * FROM runtime_events WHERE scope_key=? AND status='running'").all(scopeKey).map(event);
+      // The legacy ScopeWorker keeps its historical exclusive claim contract.
+      if (!admit && active.length) return;
+      const rows = this.db.prepare(`SELECT e.* FROM runtime_events e WHERE e.scope_key=? AND e.status='pending'
         AND (?=0 OR e.source='approval' OR NOT EXISTS (SELECT 1 FROM runtime_sessions s
           WHERE s.id=e.session_id AND s.scope_key=e.scope_key AND s.status='waiting_approval'))
-        ORDER BY e.created_at,e.rowid LIMIT 1`).get(scopeKey, +deferWaitingSessions);
-      if (!row) return;
-      this.db.prepare("UPDATE runtime_events SET status='running',started_at=?,finished_at=NULL,error=NULL WHERE id=? AND status='pending'").run(now, row.id!);
-      return this.getEvent(row.id as string);
+        AND NOT EXISTS (SELECT 1 FROM runtime_events busy WHERE busy.session_id=e.session_id AND busy.status='running')
+        ORDER BY e.created_at,e.rowid LIMIT 200`).all(scopeKey, +deferWaitingSessions);
+      for (const row of rows) {
+        const candidate = event(row), group = admit ? admit(candidate, active) : null;
+        if (group === false) continue;
+        if (active.some(item => group === null || !item.runGroup || item.runGroup !== group)) continue;
+        this.db.prepare("UPDATE runtime_events SET status='running',started_at=?,finished_at=NULL,error=NULL,run_group=? WHERE id=? AND status='pending'").run(now, group, row.id!);
+        return this.getEvent(row.id as string);
+      }
+      return;
     });
   }
   getEvent(id: string): RuntimeEvent | undefined { const row = this.db.prepare('SELECT * FROM runtime_events WHERE id=?').get(id); return row && event(row); }

@@ -3,6 +3,7 @@ import { createPermissionEditors } from './permissions.js';
 import { createProjectTargets, rolePermissions } from './ui.js';
 import { createConsole } from './console.js';
 import { createRuntimeConsole } from './runtime.js';
+import { createWorkspaceConsole } from './workspace.js';
 import { versionStatus } from './version.js';
 
 const $ = id => document.getElementById(id);
@@ -12,6 +13,7 @@ const fullDate = value => value ? new Date(value).toLocaleString('zh-CN') : '尚
 const bytes = value => { const count = value ?? 0; return count < 1024 ? `${count} B` : count < 1048576 ? `${(count / 1024).toFixed(1)} KB` : `${(count / 1048576).toFixed(1)} MB`; };
 const active = job => ['starting', 'running', 'stopping'].includes(job.state);
 const views = {
+  workspaces: ['我的工作', '目标、决定与每一版成果，都留在同一项工作里。'],
   runtime: ['Agent', '与设备上的本地 CLI 对话：提交任务、查看回复、批准高风险操作。'],
   overview: ['设备总览', '连接你的开发环境，掌握设备、授权和任务的运行状态。'],
   devices: ['设备与项目', '管理连接的机器，为每个项目配置清晰的访问边界。'],
@@ -20,7 +22,7 @@ const views = {
   activity: ['操作记录', '追踪每一次调用的来源、结果和耗时。'],
   settings: ['连接与安全', '管理登录会话、客户端和令牌的生命周期。'],
 };
-let runtimeConsole;
+let runtimeConsole, workspaceConsole;
 const legacyViews = { 'devices-section': 'devices', 'jobs-section': 'jobs', 'access-section': 'access', 'audit-section': 'activity' };
 let csrf = '', state, selectedJob, tokenTargets, deviceChoicesSignature, refreshInFlight;
 let pairing = false, creatingToken = false, noticeTimeout, confirmation, view = '';
@@ -47,7 +49,7 @@ function notify(message, error = false) {
   noticeTimeout = setTimeout(() => { notice.hidden = true; }, error ? 9000 : 5000);
 }
 function navigate() {
-  const requested = location.hash.slice(1).replace('console-view-', ''), next = Object.hasOwn(views, requested) ? requested : Object.hasOwn(legacyViews, requested) ? legacyViews[requested] : 'overview';
+  const requested = location.hash.slice(1).replace('console-view-', ''), next = Object.hasOwn(views, requested) ? requested : Object.hasOwn(legacyViews, requested) ? legacyViews[requested] : 'workspaces';
   const switching = view && view !== next; view = next;
   for (const panel of document.querySelectorAll('[data-view]')) panel.hidden = panel.dataset.view !== next;
   for (const link of document.querySelectorAll('[data-view-link]')) {
@@ -58,8 +60,10 @@ function navigate() {
   setText('viewTitle', views[next][0]); setText('viewDescription', views[next][1]);
   document.title = `${views[next][0]} · HomeAgent`;
   runtimeConsole?.setVisible(next === 'runtime');
+  workspaceConsole?.setVisible(next === 'workspaces');
   document.body.classList.remove('sidebar-open'); $('sidebarToggle')?.setAttribute('aria-expanded', 'false');
-  if (switching) { window.scrollTo({ top: 0, behavior: 'instant' }); $('viewTitle')?.focus({ preventScroll: true }); }
+  document.body.dataset.consoleView = next;
+  if (switching) { window.scrollTo({ top: 0, behavior: 'instant' }); $(next === 'workspaces' ? 'wsOverviewTitle' : 'viewTitle')?.focus({ preventScroll: true }); }
 }
 window.addEventListener('hashchange', navigate);
 $('sidebarToggle')?.addEventListener('click', () => { const opened = document.body.classList.toggle('sidebar-open'); $('sidebarToggle').setAttribute('aria-expanded', String(opened)); });
@@ -116,11 +120,14 @@ function action(label, callback, danger = false, { reload = true, message = '操
 const assistControls = createAssistControls({ api, refresh, notify, ask, copy });
 const permissionEditors = createPermissionEditors({ api, refresh, notify, ask });
 runtimeConsole = createRuntimeConsole({ api, notify, ask });
+workspaceConsole = createWorkspaceConsole({ api, notify, onManageScopes: () => {
+  location.hash = '#runtime'; navigate(); document.getElementById('runtimeManageScopes')?.click();
+} });
 const consoleView = createConsole({
   onDevice: id => permissionEditors.openDevice(id),
   onAuthorization: id => permissionEditors.openAuthorization(id),
   onJob: job => readJobOutput(job, true),
-  onRefresh: async () => { await refresh(); await runtimeConsole.refresh(); },
+  onRefresh: async () => { await refresh(); await Promise.all([runtimeConsole.refresh(), workspaceConsole.refresh()]); },
   onError: notify,
   onViewChange: navigate,
 });
@@ -352,6 +359,7 @@ async function fetchAndRender() {
   setText('connectionStatus', '已连接'); $('connectionStatus').className = 'system-status';
   assistControls.update(state);
   runtimeConsole.update(state);
+  workspaceConsole.update(state);
   permissionEditors.update({ ...state, devices: state.devices.filter(device => !device.assistSessionId) });
   setText('online', state.devices.filter(device => device.online && !device.paused).length); setText('total', state.devices.length); setText('clientCount', state.clientCount); setText('calls', state.audit.length);
   setText('runningCount', state.jobs.filter(active).length); setText('projectCount', state.devices.reduce((count, device) => count + device.projects.length, 0)); setText('authorizationCount', state.authorizations.length);

@@ -20,6 +20,7 @@ import { installRuntimeHooks, installRuntimeRoutes, runtimeRawBodies } from './r
 import { loadRuntimeConfig } from '../runtime/config.js';
 import type { LlmDriver } from '../runtime/types.js';
 import { WebPushService, installPushRoutes, type WebPushSend } from './push.js';
+import { installWorkspaceRoutes } from './workspaces.js';
 
 const tokenInput = z.object({
   name: z.string().min(1).max(100),
@@ -52,7 +53,7 @@ export function createHomeServer(config: ServerConfig, options: { runtimeDriver?
   const mcp = createMcpEndpoint(store, hub, config.publicUrl, runtime);
   app.disable('x-powered-by'); app.set('trust proxy', config.trustProxyHops);
   app.use((req, res, next) => {
-    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" });
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; connect-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" });
     if (config.publicUrl.startsWith('https:')) res.set('Strict-Transport-Security', 'max-age=31536000');
     if (req.headers.origin && req.headers.origin !== config.publicUrl) { res.status(403).json({ error: 'origin_rejected' }); return; }
     // Validate the actual Host header before trusting forwarding headers.
@@ -188,6 +189,7 @@ export function createHomeServer(config: ServerConfig, options: { runtimeDriver?
   app.use('/api', browser.requireSession);
   installPushRoutes(app, push);
   installRuntimeRoutes(app, runtime, store, hub);
+  installWorkspaceRoutes(app, runtime, store);
   installPermissionRoutes(app, store, hub);
   app.get('/api/state', (_req, res) => {
     const tokens = store.all<ClientToken>('tokens').filter(token => token.kind !== 'refresh' && token.expires > Date.now()).map(token => store.resolvePermissions(token)).map(({ tokenHash, ...token }) => ({ ...token, tokenId: tokenHash }));

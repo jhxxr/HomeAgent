@@ -33,11 +33,17 @@ CREATE TABLE IF NOT EXISTS runtime_events (
   source TEXT NOT NULL, dedupe_key TEXT NOT NULL, session_id TEXT,
   payload TEXT NOT NULL CHECK(json_valid(payload) AND json_type(payload)='object'),
   status TEXT NOT NULL CHECK(status IN ('pending','running','done','failed')),
-  created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, error TEXT,
+  created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, error TEXT, run_group TEXT,
   UNIQUE(source,dedupe_key), FOREIGN KEY(session_id,scope_key) REFERENCES runtime_sessions(id,scope_key)
 );
 CREATE INDEX IF NOT EXISTS runtime_events_pending ON runtime_events(scope_key,status,created_at);
-CREATE UNIQUE INDEX IF NOT EXISTS runtime_events_one_running ON runtime_events(scope_key) WHERE status='running';
+CREATE UNIQUE INDEX IF NOT EXISTS runtime_events_one_running ON runtime_events(scope_key) WHERE status='running' AND run_group IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS runtime_events_session_running ON runtime_events(session_id) WHERE status='running' AND session_id IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS runtime_events_exclusion BEFORE UPDATE OF status,run_group ON runtime_events WHEN NEW.status='running' BEGIN
+  SELECT RAISE(ABORT,'Runtime scope execution conflict') WHERE EXISTS (
+    SELECT 1 FROM runtime_events e WHERE e.scope_key=NEW.scope_key AND e.status='running' AND e.id<>NEW.id
+    AND (NEW.run_group IS NULL OR e.run_group IS NULL OR e.run_group<>NEW.run_group));
+END;
 CREATE TABLE IF NOT EXISTS runtime_timers (
   id TEXT PRIMARY KEY, scope_key TEXT NOT NULL REFERENCES runtime_scopes(scope_key),
   kind TEXT NOT NULL CHECK(kind IN ('follow_up','schedule','dreaming')),

@@ -81,7 +81,7 @@ export class OAuth implements OAuthServerProvider {
     });
   }
   private tokens(principal: Principal & { scopeLimit?: string[] }, clientId: string, family: string): OAuthTokens {
-    const base = { id: principal.id, scopes: principal.scopes, devices: principal.devices, projects: principal.projects, projectGrants: principal.projectGrants, tools: principal.tools, scopeLimit: principal.scopeLimit, machineAccess: principal.machineAccess, unrestrictedExecution: principal.unrestrictedExecution, agentRole: principal.agentRole, bindingMode: principal.bindingMode, displayName: principal.displayName, clientId, family };
+    const base = { id: principal.id, scopes: principal.scopes, devices: principal.devices, projects: principal.projects, projectGrants: principal.projectGrants, tools: principal.tools, workIds: principal.workIds, scopeLimit: principal.scopeLimit, machineAccess: principal.machineAccess, unrestrictedExecution: principal.unrestrictedExecution, agentRole: principal.agentRole, bindingMode: principal.bindingMode, displayName: principal.displayName, clientId, family };
     const access_token = this.store.mintToken({ ...base, kind: 'access', expires: Date.now() + 3600000 });
     const refresh_token = this.store.mintToken({ ...base, kind: 'refresh', expires: Date.now() + 30 * 86400000 });
     return { access_token, refresh_token, token_type: 'Bearer', expires_in: 3600, scope: this.store.token(access_token)!.scopes.join(' ') };

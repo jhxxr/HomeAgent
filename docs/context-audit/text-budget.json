@@ -13,6 +13,7 @@
     "AGENTS.md",
     "CHANGELOG.md",
     "CONTRIBUTING.md",
+    "GLOSSARY.md",
     "README.md",
     "README.zh-CN.md",
     "SECURITY.md",
@@ -45,9 +46,29 @@
     "docs/VALIDATION.md",
     "docs/VALIDATION.zh-CN.md",
     "docs/WEBCODEX_CODE_AUDIT.md",
-    "docs/WEBCODEX_CODE_AUDIT.zh-CN.md"
+    "docs/WEBCODEX_CODE_AUDIT.zh-CN.md",
+    "docs/WORKSPACE_V1_PLAN.md",
+    "docs/adr/0001-delivery-centered-web.md"
   ],
   "files": [
+    {
+      "path": "GLOSSARY.md",
+      "role": "domain-glossary",
+      "action": "record-agreed-delivery-language",
+      "maxBytes": 2000
+    },
+    {
+      "path": "docs/adr/0001-delivery-centered-web.md",
+      "role": "product-decision",
+      "action": "record-operator-judgment",
+      "maxBytes": 2500
+    },
+    {
+      "path": "docs/WORKSPACE_V1_PLAN.md",
+      "role": "implementation-proposal",
+      "action": "map-confirmed-workspace-decisions-to-acceptance",
+      "maxBytes": 4000
+    },
     {
       "path": ".github/PULL_REQUEST_TEMPLATE.md",
       "beforeBytes": 464,
@@ -94,7 +115,8 @@
       "preExistingUserEditPreserved": null,
       "claims": 112,
       "action": "replace-long-form-with-checked-contracts-and-concise-operator-judgment",
-      "maxBytes": 3500
+      "maxBytes": 22000,
+      "budgetReason": "Restore the public project README and onboarding examples; it is not an automatic instruction file."
     },
     {
       "path": "README.zh-CN.md",
@@ -106,7 +128,8 @@
       "preExistingUserEditPreserved": null,
       "claims": 111,
       "action": "replace-long-form-with-checked-contracts-and-concise-operator-judgment",
-      "maxBytes": 3500
+      "maxBytes": 21000,
+      "budgetReason": "Restore the Simplified Chinese public README alongside English; it is not an automatic instruction file."
     },
     {
       "path": "SECURITY.md",

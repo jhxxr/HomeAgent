@@ -606,10 +606,18 @@ test('native dispatch rechecks current policies, exact binding and event provena
   peer.socket.terminate(); await once(peer.socket, 'close');
   const replacement = await connectProtocolPeer(t, f, { catalog: false });
   assert.deepEqual(f.relay.runtime.state().scopeEngines[0]!.nativeFull, [], 'retained hello cannot authorize a new connection');
+  assert.ok(f.relay.hub.localHarnessInfo(f.deviceId), 'cached catalog remains available for display');
+  assert.equal(f.relay.hub.localHarnessInfo(f.deviceId, true), undefined, 'execution requires this connection to attest its catalog');
+  const ordinary = await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Wait for the replacement engine catalog', harness: 'codex' });
+  assert.equal(ordinary.status, 202);
+  const ordinaryId = (await ordinary.json() as { id: string }).id;
+  assert.equal(f.relay.runtime.store.getEvent(ordinaryId)?.status, 'pending');
+  assert.equal(replacement.frames.filter(frame => frame.type === 'run.execute').length, 0);
   await assert.rejects(nativeDispatch(f, event, session), { code: 'native_full_unavailable' });
   await replacement.catalog();
+  await f.waitForRun(() => f.relay.runtime.store.getEvent(ordinaryId)?.status === 'done', 'queued event awaits the replacement current catalog');
   await nativeDispatch(f, event, session);
-  assert.equal(replacement.frames.filter(frame => frame.type === 'run.execute').length, 1);
+  assert.equal(replacement.frames.filter(frame => frame.type === 'run.execute').length, 2);
 });
 
 test('native bridge follow-ups and peer handoffs retain normal permissions and never create approval replay', async t => {

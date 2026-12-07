@@ -45,10 +45,10 @@ test('official v2 client negotiates 2026 discovery/envelopes while legacy 2025 r
   const image = Buffer.from(await icon.arrayBuffer());
   assert.deepEqual(image, await readFile(new URL('../public/icon.png', import.meta.url)));
   assert.equal(`${image.readUInt32BE(16)}x${image.readUInt32BE(20)}`, serverInfo.icons![0]!.sizes![0]);
-  const delegationTools = ['delegate_run', 'inspect_runs', 'list_runners', 'resolve_approval', 'steer_or_reply'];
+  const delegationTools = ['delegate_run', 'handoff_work', 'inspect_runs', 'inspect_work', 'list_runners', 'resolve_approval', 'resolve_work_decision', 'resume_work', 'revise_work', 'steer_or_reply'];
   const modernTools = (await modern.listTools()).tools;
   assert.deepEqual(modernTools.map(tool => tool.name).sort(), delegationTools);
-  assert.deepEqual(modernTools.filter(tool => tool.annotations?.readOnlyHint).map(tool => tool.name).sort(), ['inspect_runs', 'list_runners']);
+  assert.deepEqual(modernTools.filter(tool => tool.annotations?.readOnlyHint).map(tool => tool.name).sort(), ['inspect_runs', 'inspect_work', 'list_runners']);
   const runners = await modern.callTool({ name: 'list_runners', arguments: {} });
   assert.ok(!runners.isError);
   const expectedRunners = [{ id: deviceId, name: 'protocol-device', platform: '', online: false, harnesses: [], projects: [{ id: 'workspace' }], scopes: [] }];
@@ -68,7 +68,7 @@ test('official v2 client negotiates 2026 discovery/envelopes while legacy 2025 r
   const readOnly = new Client({ name: 'read-only-test', version: '1' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
   clients.push(readOnly);
   await readOnly.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { Authorization: `Bearer ${readToken}` } } }));
-  assert.deepEqual((await readOnly.listTools()).tools.map(tool => tool.name).sort(), ['inspect_runs', 'list_runners']);
+  assert.deepEqual((await readOnly.listTools()).tools.map(tool => tool.name).sort(), ['inspect_runs', 'inspect_work', 'list_runners']);
   const unauthenticated = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} }) });
   assert.equal(unauthenticated.status, 401);
   const unsupported = await fetch(base + '/mcp', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2099-01-01', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'invalid-version', version: '1' } } } }) });

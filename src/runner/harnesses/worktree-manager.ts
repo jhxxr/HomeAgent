@@ -10,6 +10,7 @@ const COMMAND_TIMEOUT_MS = 20_000;
 const LOCK_TIMEOUT_MS = 15_000;
 const MAX_GIT_OUTPUT_BYTES = 512 * 1024;
 const MAX_REGISTRY_BYTES = 16 * 1024;
+const commitOidSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'Expected a full lowercase commit OID');
 
 const registrySchema = z.object({
   version: z.literal(REGISTRY_VERSION),
@@ -17,6 +18,7 @@ const registrySchema = z.object({
   projectRoot: z.string().min(1).max(8192),
   worktreePath: z.string().min(1).max(8192),
   branchName: z.string().min(1).max(256),
+  baseCommit: commitOidSchema.optional(),
   createdAt: z.number().int().positive(),
 }).strict();
 type WorktreeRegistration = z.infer<typeof registrySchema>;
@@ -28,6 +30,8 @@ export interface PrepareWorktreeOptions {
   isolated: boolean;
   resumePath?: string;
   branchName?: string;
+  /** Immutable initial commit. Never resolve a caller-supplied revision expression. */
+  baseCommit?: string;
   signal?: AbortSignal;
 }
 export interface PreparedWorktree { worktreePath: string; branchName: string }
@@ -272,13 +276,35 @@ async function rollbackNewWorktree(projectRoot: string, stateRoot: string, sessi
   await requireGit(projectRoot, ['update-ref', '-d', `refs/heads/${branchName}`, baseCommit]);
 }
 
+async function validateBaseCommit(projectRoot: string, commit: string, signal?: AbortSignal) {
+  commitOidSchema.parse(commit);
+  if (await requireGit(projectRoot, ['cat-file', '-t', commit], signal) !== 'commit') throw new Error('Worktree base must be a commit object');
+  return commit;
+}
+
+/** Inspect the original base without creating a registration or changing a worktree. */
+export async function inspectWorktreeBase(options: {
+  projectRoot: string; stateDir: string; sessionId: string; resumePath?: string; signal?: AbortSignal;
+}): Promise<string | undefined> {
+  z.string().uuid().parse(options.sessionId);
+  const projectRoot = await canonicalProjectRoot(options.projectRoot, options.signal);
+  const stateRoot = await ensureRealDirectory(path.resolve(options.stateDir), false);
+  const paths = stateRegistryPaths(stateRoot, options.sessionId);
+  await ensureRealDirectory(paths.registryDir, false);
+  const registration = await readRegistration(paths.registryPath);
+  if (!registration) throw new Error('Worktree is not registered to this session');
+  await validateRegisteredWorktree(registration, projectRoot, stateRoot, options.sessionId, options.resumePath ?? registration.worktreePath, options.signal);
+  return registration.baseCommit === undefined ? undefined : validateBaseCommit(projectRoot, registration.baseCommit, options.signal);
+}
+
 export async function prepareWorktree(options: PrepareWorktreeOptions): Promise<PreparedWorktree> {
   const input = z.object({
     projectRoot: z.string().min(1).max(8192), stateDir: z.string().min(1).max(8192), sessionId: z.string().uuid(),
     isolated: z.boolean(), resumePath: z.string().min(1).max(8192).optional(), branchName: z.string().min(1).max(256).optional(),
+    baseCommit: commitOidSchema.optional(),
   }).strict().parse({
     projectRoot: options.projectRoot, stateDir: options.stateDir, sessionId: options.sessionId,
-    isolated: options.isolated, resumePath: options.resumePath, branchName: options.branchName,
+    isolated: options.isolated, resumePath: options.resumePath, branchName: options.branchName, baseCommit: options.baseCommit,
   });
   if (options.signal?.aborted) throw abortError(options.signal);
   const projectRoot = await canonicalProjectRoot(input.projectRoot, options.signal);
@@ -292,6 +318,7 @@ export async function prepareWorktree(options: PrepareWorktreeOptions): Promise<
     const branchName = (await requireGit(projectRoot, ['branch', '--show-current'], options.signal)).trim();
     if (!branchName) throw new Error('Project root has no current branch');
     if (input.branchName && input.branchName !== branchName) throw new Error('Non-isolated worktree cannot change branches');
+    if (input.baseCommit && await requireGit(projectRoot, ['rev-parse', '--verify', 'HEAD'], options.signal) !== await validateBaseCommit(projectRoot, input.baseCommit, options.signal)) throw new Error('Non-isolated worktree does not match the pinned base commit');
     return { worktreePath: projectRoot, branchName };
   }
 
@@ -311,6 +338,8 @@ export async function prepareWorktree(options: PrepareWorktreeOptions): Promise<
     if (registration) {
       const target = input.resumePath ?? registration.worktreePath;
       if (input.branchName && input.branchName !== registration.branchName) throw new Error('Requested branch does not match the registered session worktree');
+      if (input.baseCommit && registration.baseCommit !== input.baseCommit) throw new Error('Requested base commit conflicts with the registered initial base (or legacy base is unknown)');
+      if (input.baseCommit) await validateBaseCommit(projectRoot, input.baseCommit, options.signal);
       return await validateRegisteredWorktree(registration, projectRoot, stateRoot, input.sessionId, target, options.signal);
     }
     if (input.resumePath) throw new Error('Resume path is not registered to this session');
@@ -325,7 +354,7 @@ export async function prepareWorktree(options: PrepareWorktreeOptions): Promise<
     if (existing.code !== 1) throw new Error(`Could not verify requested branch${existing.stderr ? `: ${existing.stderr.trim()}` : ''}`);
 
     const overrides = await checkoutOverrides(projectRoot, options.signal);
-    const baseCommit = await requireGit(projectRoot, ['rev-parse', '--verify', 'HEAD'], options.signal);
+    const baseCommit = await validateBaseCommit(projectRoot, input.baseCommit ?? await requireGit(projectRoot, ['rev-parse', '--verify', 'HEAD'], options.signal), options.signal);
     // Reserve the ref atomically so a failed concurrent creation cannot delete
     // a branch which belonged to another caller.
     if (options.signal?.aborted) throw abortError(options.signal);
@@ -341,7 +370,7 @@ export async function prepareWorktree(options: PrepareWorktreeOptions): Promise<
       if (options.signal?.aborted) throw abortError(options.signal);
       await writeRegistration(paths.registryPath, {
         version: REGISTRY_VERSION, sessionId: input.sessionId, projectRoot, worktreePath: result.worktreePath,
-        branchName: result.branchName, createdAt: Date.now(),
+        branchName: result.branchName, baseCommit, createdAt: Date.now(),
       });
       return result;
     } catch (error) {

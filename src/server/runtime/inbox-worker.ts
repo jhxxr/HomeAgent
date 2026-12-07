@@ -6,93 +6,138 @@ interface Options {
   store: RuntimeStore;
   canDrain: (scopeKey: string) => boolean;
   execute: (scope: ScopeBinding, event: RuntimeEvent, session: RuntimeSession, signal: AbortSignal) => Promise<RunFinished>;
-  maxRunsPerHour: number;
-  timeoutMs: number;
+  maxRunsPerHour: number; timeoutMs: number;
+  admit?: (event: RuntimeEvent, active: RuntimeEvent[]) => string | null | false;
+  onFinished?: (event: RuntimeEvent, receipt: RunFinished, session: RuntimeSession) => void;
+  onFailed?: (event: RuntimeEvent, message: string) => void;
 }
-interface Job { promise: Promise<void>; requested: boolean; controller?: AbortController }
+interface Active { controller: AbortController; promise: Promise<void> }
+interface Job { promise: Promise<void>; requested: boolean; active: Map<string, Active>; notify?: () => void }
 
-/** The Server serializes durable events; the Runner owns the complete CLI turn. */
+async function abortable<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
+  let abort: (() => void) | undefined;
+  const stopped = new Promise<never>((_resolve, reject) => {
+    abort = () => reject(signal.reason instanceof Error ? signal.reason : new Error('Execution interrupted; effects are uncertain'));
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+  });
+  try { return await Promise.race([Promise.resolve().then(() => { signal.throwIfAborted(); return operation(); }), stopped]); }
+  finally { if (abort) signal.removeEventListener('abort', abort); }
+}
+
+/** A scope pump admits only trusted compatible work groups; legacy events remain exclusive. */
 export class InboxWorker {
   private jobs = new Map<string, Job>();
   private paused = new Set<string>();
+  private cancelling = new Set<string>();
   private closed = false;
   constructor(private options: Options) {}
   activeScopeKeys() { return [...this.jobs.keys()]; }
   wake(key: string): Promise<void> {
     if (this.closed) return Promise.resolve();
+    if (this.cancelling.has(key)) return this.jobs.get(key)?.promise ?? Promise.resolve();
     this.paused.delete(key);
     const active = this.jobs.get(key);
-    if (active) { active.requested = true; return active.promise; }
-    const job: Job = { promise: Promise.resolve(), requested: true };
+    if (active) { active.requested = true; active.notify?.(); return active.promise; }
+    const job: Job = { promise: Promise.resolve(), requested: true, active: new Map() };
     this.jobs.set(key, job);
     job.promise = Promise.resolve().then(() => this.drain(key, job));
     return job.promise;
   }
   async cancelScope(key: string) {
-    this.paused.add(key);
+    this.paused.add(key); this.cancelling.add(key);
     const job = this.jobs.get(key);
-    job?.controller?.abort(new Error('Scope authority changed'));
-    if (job) await Promise.allSettled([job.promise]);
+    for (const active of job?.active.values() ?? []) active.controller.abort(new Error('Scope authority changed; interrupted effects are uncertain'));
+    job?.notify?.();
+    try { if (job) await Promise.allSettled([job.promise]); }
+    finally { this.cancelling.delete(key); }
   }
   async close() {
     this.closed = true;
-    for (const job of this.jobs.values()) job.controller?.abort(new Error('Server shutdown'));
+    for (const job of this.jobs.values()) {
+      for (const active of job.active.values()) active.controller.abort(new Error('Server shutdown'));
+      job.notify?.();
+    }
     await Promise.allSettled([...this.jobs.values()].map(job => job.promise));
   }
   private async drain(key: string, job: Job) {
     const store = this.options.store;
     try {
-      do {
+      while (true) {
         job.requested = false;
         while (!this.closed && !this.paused.has(key) && this.options.canDrain(key)) {
-          // Do not claim work that cannot start in this hour. The durable queue remains intact.
           if (store.runsStarted(key) >= this.options.maxRunsPerHour) {
             store.enqueueOutbox({ scopeKey: key, sessionId: null, channel: 'dashboard', kind: 'alert', dedupeKey: `run-limit:${key}:${Math.floor(Date.now() / 3600000)}`, payload: { text: 'This project reached its hourly run limit. Pending events will resume in the next hour.' } });
             break;
           }
-          const event = store.claimNextPendingEvent(key, Date.now(), true);
+          const event = store.claimNextPendingEvent(key, Date.now(), true, this.options.admit);
           if (!event) break;
-          const controller = new AbortController(); job.controller = controller;
-          const timer = setTimeout(() => controller.abort(new Error('CLI run time limit exceeded')), this.options.timeoutMs).unref();
-          let session: RuntimeSession | undefined;
-          try {
-            const scope = store.getScope(key)!;
-            const fresh = ['schedule', 'dreaming'].includes(String(event.payload.kind)) || event.source === 'webhook';
-            session = !fresh && event.sessionId ? store.getSession(event.sessionId) : undefined;
-            if (event.sessionId && !fresh && (!session || session.scopeKey !== key)) throw new Error('Event session does not belong to this scope');
-            if (session?.status === 'waiting_approval' && event.source !== 'approval') throw new Error('Resolve this session approval before replying');
-            session ??= store.createSession(key);
-            store.bindEventSession(event.id, session.id);
-            if (event.payload.kind === 'follow_up') session.followupDepth = Math.max(session.followupDepth, Number(event.payload.followupDepth) || 0);
-            else if (!['approval', 'peer_handoff'].includes(event.source)) session.followupDepth = 0;
-            session.status = 'running'; session.updatedAt = Date.now(); store.saveSession(session);
-            if (!store.reserveRun(key, this.options.maxRunsPerHour)) { store.markEvent(event.id, 'pending'); break; }
-            const receipt = await this.options.execute(scope, event, session, controller.signal);
-            const current = store.getSession(session.id)!;
-            current.status = receipt.outcome === 'deferred' ? 'waiting_approval' : 'idle';
-            current.vendorSessionId = receipt.vendorSessionId || current.vendorSessionId;
-            current.lastSummary = receipt.finalText.slice(0, 16384);
-            current.lastDiffStat = receipt.diffStat?.slice(0, 16384);
-            current.turnCount = (current.turnCount ?? 0) + 1;
-            current.updatedAt = Date.now(); store.saveSession(current);
-            const failed = receipt.outcome === 'failed' || receipt.outcome === 'cancelled';
-            store.markEvent(event.id, failed ? 'failed' : 'done', receipt.error);
-            if (failed) throw new Error(receipt.error || `CLI run ${receipt.outcome}`);
-            if (receipt.outcome === 'completed' && receipt.finalText.trim() && !['timer', 'peer_handoff', 'approval'].includes(event.source)) store.enqueueOutbox({
-              scopeKey: key, sessionId: session.id, channel: 'dashboard', kind: 'outcome', dedupeKey: `outcome:${event.id}`, payload: { text: receipt.finalText, diffStat: receipt.diffStat, harness: current.harness, runId: session.id },
-            });
-          } catch (error) {
-            const text = error instanceof Error ? error.message : 'CLI run failed';
-            store.markEvent(event.id, 'failed', text);
-            if (session) {
-              const current = store.getSession(session.id)!;
-              current.status = store.listDeferred(key).some(call => call.sessionId === current.id && call.state === 'pending') ? 'waiting_approval' : 'idle';
-              current.updatedAt = Date.now(); store.saveSession(current);
-            }
-            store.enqueueOutbox({ scopeKey: key, sessionId: session?.id ?? null, channel: 'dashboard', kind: 'alert', dedupeKey: `run-error:${key}:${text.slice(0, 200)}`, payload: { text, eventId: event.id } });
-          } finally { clearTimeout(timer); job.controller = undefined; }
+          const controller = new AbortController();
+          const active: Active = { controller, promise: Promise.resolve() };
+          job.active.set(event.id, active);
+          active.promise = this.executeEvent(key, event, controller).finally(() => {
+            job.active.delete(event.id); job.requested = true; job.notify?.();
+          });
         }
-      } while (job.requested && !this.closed && !this.paused.has(key));
-    } finally { if (this.jobs.get(key) === job) this.jobs.delete(key); }
+        if (!job.active.size) { if (job.requested && !this.closed && !this.paused.has(key)) continue; break; }
+        // Both completion and a new durable event/base acknowledgement can wake this pump.
+        await new Promise<void>(resolve => { job.notify = resolve; });
+        job.notify = undefined;
+      }
+    } finally {
+      await Promise.allSettled([...job.active.values()].map(active => active.promise));
+      if (this.jobs.get(key) === job) this.jobs.delete(key);
+    }
+  }
+  private async executeEvent(key: string, event: RuntimeEvent, controller: AbortController) {
+    const store = this.options.store;
+    const timer = setTimeout(() => controller.abort(new Error('CLI run time limit exceeded')), this.options.timeoutMs).unref();
+    let session: RuntimeSession | undefined, settled = false;
+    try {
+      const scope = store.getScope(key)!;
+      const fresh = ['schedule', 'dreaming'].includes(String(event.payload.kind)) || event.source === 'webhook';
+      session = !fresh && event.sessionId ? store.getSession(event.sessionId) : undefined;
+      if (event.sessionId && !fresh && (!session || session.scopeKey !== key)) throw new Error('Event session does not belong to this scope');
+      if (session?.status === 'waiting_approval' && event.source !== 'approval') throw new Error('Resolve this session approval before replying');
+      session ??= store.createSession(key);
+      store.bindEventSession(event.id, session.id);
+      if (event.payload.kind === 'follow_up') session.followupDepth = Math.max(session.followupDepth, Number(event.payload.followupDepth) || 0);
+      else if (!['approval', 'peer_handoff'].includes(event.source)) session.followupDepth = 0;
+      session.status = 'running'; session.updatedAt = Date.now(); store.saveSession(session);
+      // A supplied admission callback reserves hourly/work quotas in the same transaction as the claim.
+      if (!this.options.admit && !store.reserveRun(key, this.options.maxRunsPerHour)) { store.markEvent(event.id, 'pending'); return; }
+      const receipt = await abortable(controller.signal, () => this.options.execute(scope, event, session!, controller.signal));
+      controller.signal.throwIfAborted();
+      const current = store.getSession(session.id)!;
+      current.status = receipt.outcome === 'deferred' ? 'waiting_approval' : 'idle';
+      current.vendorSessionId = receipt.vendorSessionId || current.vendorSessionId;
+      current.lastSummary = receipt.finalText.slice(0, 16384); current.lastDiffStat = receipt.diffStat?.slice(0, 16384);
+      current.turnCount = (current.turnCount ?? 0) + 1; current.updatedAt = Date.now(); store.saveSession(current);
+      const failed = receipt.outcome === 'failed' || receipt.outcome === 'cancelled';
+      store.transaction(() => {
+        store.markEvent(event.id, failed ? 'failed' : 'done', receipt.error);
+        this.options.onFinished?.(event, receipt, current);
+      });
+      settled = true;
+      // A trusted composition conflict has already queued its bounded repair in onFinished.
+      // Its provenance stays in work history; ordinary automatic recovery needs no alert card.
+      if (failed && !receipt.workConflict) throw new Error(receipt.error || `CLI run ${receipt.outcome}`);
+      if (receipt.outcome === 'completed' && receipt.finalText.trim() && !['timer', 'peer_handoff', 'approval', 'workspace'].includes(event.source)) store.enqueueOutbox({
+        scopeKey: key, sessionId: session.id, channel: 'dashboard', kind: 'outcome', dedupeKey: `outcome:${event.id}`, payload: { text: receipt.finalText, diffStat: receipt.diffStat, harness: current.harness, runId: session.id },
+      });
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'CLI run failed';
+      store.markEvent(event.id, 'failed', text);
+      if (!settled) {
+        try { this.options.onFailed?.(event, text); }
+        catch { /* Preserve the failed inbox event even if a diagnostic observer is unavailable. */ }
+      }
+      if (session) {
+        const current = store.getSession(session.id)!;
+        current.status = store.listDeferred(key).some(call => call.sessionId === current.id && call.state === 'pending') ? 'waiting_approval' : 'idle';
+        current.updatedAt = Date.now(); store.saveSession(current);
+      }
+      store.enqueueOutbox({ scopeKey: key, sessionId: session?.id ?? null, channel: 'dashboard', kind: 'alert', dedupeKey: `run-error:${key}:${text.slice(0, 200)}`, payload: { text, eventId: event.id } });
+    } finally { clearTimeout(timer); }
   }
 }

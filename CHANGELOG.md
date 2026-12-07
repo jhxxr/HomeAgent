@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.0 — Persistent workspaces, parallel delivery and an artifact-first web experience
+
+- Make the new workspaces view the default: work summaries, directly selectable artifacts, one decision at a time, and on-demand plan, verification and history drawers. Preserve drafts, previous artifacts and deep links through refreshes and requirement changes.
+- Add durable cloud-to-local work handoffs with `handoff_work`, `inspect_work`, `revise_work`, `resolve_work_decision` and `resume_work`. Retain plans, constraints, decisions and acceptance conditions across clients and restarts, with idempotent requests and credentials confined to one work.
+- Execute independent modules concurrently in registered isolated Git worktrees, enforce shared budgets, compose immutable dependency outputs deterministically, and retain source provenance through bounded conflict repair. Final completion requires a combined delivery artifact and evidence from the current execution.
+- Preserve exact tool approvals and frozen verification checkpoints: an approval resumes its assigned task without repeating earlier checks. Explicit per-work options allow bounded file edits and predeclared safe check aliases; arbitrary shell operations retain approval.
+- Fence obsolete results, failed receipts and unanswered delivery decisions; stop unchanged failures and exhausted budgets with saved recovery conditions. Capture bounded artifact bytes through filesystem policy and serve HTML previews with an opaque-origin sandbox.
+- Keep existing Agent conversations and management pages available from the management menu. Upgrade Server and Runner together for the negotiated workspace protocol. Grok Bot, Muse and Dot account integrations still require real-client validation; this release exposes authorized MCP retrieval and does not claim provider-specific automatic conversation wakeups.
+- Validate with 915 local regression cases, correcting the sole fixture failure concerning the established shared notification ledger and passing its targeted real-Runner rerun. Additional focused checks cover cross-attempt evidence isolation, unresolved delivery decisions and artifact replacement during capture.
+
 ## 2.2.0 — Agent conversations, model selection and native access
 
 - Enable Pi reads, edits, writes and Bash through the Runner permission gate; nightly memory maintenance remains read-only.

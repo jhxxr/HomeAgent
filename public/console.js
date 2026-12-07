@@ -1,7 +1,7 @@
 import { summarizeConsole, auditTimeline, jobLabel } from './console-model.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
-const views = new Set(['runtime', 'overview', 'devices', 'jobs', 'access', 'activity', 'settings']);
+const views = new Set(['workspaces', 'runtime', 'overview', 'devices', 'jobs', 'access', 'activity', 'settings']);
 const hashViews = { 'devices-section': 'devices', 'jobs-section': 'jobs', 'access-section': 'access', 'audit-section': 'activity', audit: 'activity' };
 const time = value => new Date(value).toLocaleTimeString([], { hour12: false });
 const number = value => new Intl.NumberFormat().format(value);
@@ -21,7 +21,7 @@ function svg(tag, attributes) {
 /** Presentation only: all operational actions still use the dashboard's existing APIs. */
 export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onError, onViewChange = () => {} }) {
   const $ = id => document.getElementById(id);
-  let snapshot, summary, lastSync = 0, syncOK = false, currentView = 'overview';
+  let snapshot, summary, lastSync = 0, syncOK = false, currentView = 'workspaces';
   const signatures = new Map();
   const tickMarks = [];
   for (const tab of document.querySelectorAll('.console-nav [data-console-view]')) {
@@ -55,17 +55,31 @@ export function createConsole({ onDevice, onAuthorization, onJob, onRefresh, onE
       button.removeAttribute('aria-current');
       button.tabIndex = selected ? 0 : -1;
     }
-    if (activePanel && activePanel.dataset.consolePanel !== view) document.getElementById(`console-view-${view}`).focus();
+    $('consoleWorkspaceHome').textContent = view === 'workspaces' ? '我的工作' : '← 返回我的工作';
+    if (view === 'workspaces') $('consoleWorkspaceHome').setAttribute('aria-current', 'page'); else $('consoleWorkspaceHome').removeAttribute('aria-current');
+    $('consoleManageMenu').open = false;
+    if (activePanel && activePanel.dataset.consolePanel !== view) document.getElementById(view === 'workspaces' ? 'wsOverviewTitle' : `console-view-${view}`).focus({ preventScroll: true });
     if (updateHash && location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
     onViewChange(view);
   }
   function readHash() {
     const hash = location.hash.slice(1);
     const requested = hash.replace('console-view-', '');
-    const next = hashViews[requested] ?? (views.has(requested) ? requested : 'overview');
+    const next = hashViews[requested] ?? (views.has(requested) ? requested : 'workspaces');
     showView(next, location.hash !== `#${next}`);
   }
-  for (const button of document.querySelectorAll('[data-console-view]')) button.addEventListener('click', () => showView(button.dataset.consoleView));
+  for (const button of document.querySelectorAll('button[data-console-view],a[data-console-view]')) button.addEventListener('click', event => { event.preventDefault(); showView(button.dataset.consoleView); });
+  $('consoleWorkspaceLogout').addEventListener('click', () => $('logout').click());
+  const managementMenu = $('consoleManageMenu');
+  managementMenu.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); managementMenu.open = false; managementMenu.querySelector('summary').focus({ preventScroll: true }); return; }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault(); managementMenu.open = true;
+    const controls = [...managementMenu.querySelectorAll('a,button')], index = controls.indexOf(document.activeElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1 : (index + (event.key === 'ArrowUp' ? -1 : 1) + controls.length) % controls.length;
+    controls[next]?.focus();
+  });
+  document.addEventListener('click', event => { if (managementMenu.open && !managementMenu.contains(event.target)) managementMenu.open = false; });
   document.querySelector('.console-nav').addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     const buttons = [...document.querySelectorAll('.console-nav [data-console-view]')];

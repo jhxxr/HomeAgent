@@ -5,7 +5,7 @@ import { SCOPES, MACHINE_SCOPES, BINDING_MODES } from './agent.js';
 export { SCOPES, MACHINE_SCOPES, BINDING_MODES } from './agent.js';
 export type { BindingMode } from './agent.js';
 
-export const VERSION = '2.2.0';
+export const VERSION = '2.3.0';
 export const RUNNER_PROTOCOL = 2;
 export const MAX_FRAME = 2 * 1024 * 1024;
 export type Scope = typeof SCOPES[number];
@@ -20,6 +20,8 @@ export const principalSchema = z.object({
   projects: z.array(z.string()).nullable(),
   projectGrants: z.record(z.string(), z.array(z.string())).optional(),
   tools: z.array(z.string().max(64)).max(100).optional(),
+  /** Restricts cloud handover credentials to named durable works; never grants general project execution. */
+  workIds: z.array(z.string().uuid()).max(100).optional(),
   authorizationId: z.string().max(200).optional(),
   authorizationExpiresAt: z.number().int().positive().optional(),
   authorizationRevision: z.number().int().min(0).optional(),

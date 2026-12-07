@@ -45,6 +45,7 @@ async function packageRunner() {
     'LICENSE',
     'README.md',
     'README.zh-CN.md',
+    'GLOSSARY.md',
     'CONTRIBUTING.md',
     'SECURITY.md',
     'CHANGELOG.md',

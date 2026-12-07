@@ -18,6 +18,9 @@ import { prepareWorktree } from './harnesses/worktree-manager.js';
 import { ensureSharedMemory, readSharedMemory, writeSharedMemory, recordRecentAlert, SHARED_MEMORY_FILES } from './harnesses/shared-memory.js';
 import { localGitArgs, localGitEnvironment } from './harnesses/local-git.js';
 import { Policy } from './policy.js';
+import { collectWorkResult, frozenWorkProposal, parseWorkProposal, type VerificationSource } from './workspace-report.js';
+import { allowWorkspaceAutomation } from './workspace-automation.js';
+import { captureWorkspaceOutput, composeWorkspaceOutputs, fingerprintWorkspaceTree, pinWorkspaceBase, resolveWorkspaceConflict, validateWorkspaceSnapshot, type WorkspaceGitBase, type WorkspaceGitConflict, type WorkspaceGitTaskOutput, type WorkspaceGitView } from './harnesses/workspace-git.js';
 
 const exec = promisify(execFile);
 type DiscoverHarnesses = () => Promise<InstalledHarnessInfo[]>;
@@ -123,9 +126,42 @@ export class HarnessRuntime {
       const info = (await this.installed()).find(item => item.kind === frame.harness);
       if (!info) throw new AppError('harness_unavailable', `The Runner does not have ${frame.harness} installed`, 409);
       controller.signal.throwIfAborted();
-      const worktree = await prepareWorktree({ projectRoot: project.root, stateDir: this.config.stateDir, sessionId: frame.sessionId, isolated: frame.worktreePath ? path.resolve(frame.worktreePath) !== path.resolve(project.root) : frame.useIsolatedWorktree, resumePath: frame.worktreePath, branchName: frame.branchName, signal: controller.signal });
+      const authorizeGit = () => {
+        const current = authorize();
+        if (!frame.work || frame.work.ownerSessionId !== frame.sessionId || !frame.useIsolatedWorktree || (frame.access ?? 'worktree') !== 'worktree'
+          || frame.readOnly || current.readOnly || !frame.principal.scopes.includes('git') || !frame.principal.scopes.includes('write') || !current.allowGitWrite) {
+          throw new AppError('workspace_binding', 'Workspace execution requires the current isolated task owner and Git/write grants', 403);
+        }
+        return current;
+      };
+      let workBase: WorkspaceGitBase | undefined, workInput: WorkspaceGitView | undefined, repair: WorkspaceGitConflict | undefined;
+      const primaryGit = { project, policy: new Policy(this.config), authorize: authorizeGit, signal: controller.signal };
+      if (frame.work) {
+        authorizeGit();
+        workBase = await pinWorkspaceBase({ ...primaryGit, workId: frame.work.workId, revision: frame.work.revision, baseCommit: frame.work.baseCommit });
+        if (frame.work.base) {
+          await validateWorkspaceSnapshot({ ...primaryGit, snapshot: frame.work.base as WorkspaceGitBase });
+          if (frame.work.base.commitOid !== workBase.commitOid || frame.work.base.manifestDigest !== workBase.manifestDigest) throw new AppError('work_base_binding', 'Assigned workspace base differs from its immutable local ref', 409);
+        }
+        workInput = workBase;
+        if (frame.work.inputs.length || frame.work.repair) {
+          const composed = await composeWorkspaceOutputs({ ...primaryGit, base: workBase, outputs: frame.work.inputs as WorkspaceGitTaskOutput[] });
+          if (composed.status === 'conflict') {
+            if (!frame.work.repair) return { ...base, outcome: 'failed', finalText: '', error: 'Immutable module outputs require a bounded integration repair', workConflict: composed.conflict };
+            // The helper revalidates the exact source closure again before publishing a repair.
+            const canonical = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
+            if (canonical(composed.conflict) !== canonical(frame.work.repair)) throw new AppError('work_conflict_binding', 'Repair does not match the current immutable input conflict', 409);
+            repair = composed.conflict;
+          } else {
+            if (frame.work.repair) throw new AppError('work_conflict_binding', 'Assigned repair has no matching composition conflict', 409);
+            workInput = composed.snapshot;
+          }
+        }
+      }
+      const worktree = await prepareWorktree({ projectRoot: project.root, stateDir: this.config.stateDir, sessionId: frame.work?.ownerSessionId ?? frame.sessionId, isolated: frame.work ? true : frame.worktreePath ? path.resolve(frame.worktreePath) !== path.resolve(project.root) : frame.useIsolatedWorktree, resumePath: frame.worktreePath, branchName: frame.branchName,
+        ...(workInput ? { baseCommit: repair?.ours.commitOid ?? workInput.commitOid } : {}), signal: controller.signal });
       controller.signal.throwIfAborted();
-      authorize();
+      if (frame.work) authorizeGit(); else authorize();
       if (frame.principal.runtimeWorktreeOnly && path.resolve(worktree.worktreePath) === path.resolve(project.root)) throw new AppError('worktree_required', 'This scope requires an isolated worktree', 403);
       let memory = await ensureSharedMemory(worktree.worktreePath, { initialIndex: frame.memoryIndex });
       if (frame.replaceMemoryIndex) {
@@ -162,11 +198,11 @@ export class HarnessRuntime {
         const lower = toolName.toLowerCase();
         const read = /^(?:read|glob|grep|ls|read_file|list_files)$/.test(lower);
         const file = /write|edit|filechange|apply.?patch|notebook/i.test(toolName);
-        const command = /bash|shell|commandexecution|exec|terminal/i.test(toolName);
+        const command = /bash|shell|commandexecution|exec|terminal|run_command/i.test(toolName);
         const shellGranted = frame.principal.scopes.includes('execute') && frame.principal.unrestrictedExecution
           && project.commandMode === 'unrestricted' && frame.principal.scopes.includes('git')
           && project.allowGitWrite && project.allowGitNetwork && project.allowGitPush;
-        if (!read && (frame.readOnly || file && (!frame.principal.scopes.includes('write') || project.readOnly) || command && (!shellGranted || project.readOnly))) return 'deny';
+        if (!read && (frame.readOnly || file && (!frame.principal.scopes.includes('write') || project.readOnly) || command && (!frame.principal.scopes.includes('execute') || project.readOnly))) return 'deny';
         // Native permission callbacks have provider-specific argument names. Paths remain bound to this worktree.
         const paths: string[] = [];
         const collect = (value: unknown, depth = 0): boolean => {
@@ -194,6 +230,15 @@ export class HarnessRuntime {
         }
         if (read) return paths.length ? 'allow' : 'deny';
         if (!file && !command) return 'deny';
+        if (await allowWorkspaceAutomation({ frame, toolName, args, paths, policy: localPolicy, project: localProject, authorize: authorizeGit })) return 'allow';
+        if (command && !shellGranted) {
+          // Structured verification uses Processes, which applies the executable/alias policy.
+          // A provider shell callback still needs the existing unrestricted shell grant.
+          if (toolName !== 'run_command' || typeof args.executable !== 'string' || !Array.isArray(args.args) || !args.args.every(item => typeof item === 'string') || args.cwd !== localProject.root) return 'deny';
+          try {
+            if (!Object.hasOwn(localProject.commandAliases, args.executable)) localPolicy.command(localProject, args.executable);
+          } catch { return 'deny'; }
+        }
         const digest = approvalDigest(toolName, args, worktree.worktreePath);
         if (!consumed && frame.oneShotApprovedDigest && frame.oneShotApprovedDigest.expiresAt > Date.now() && frame.oneShotApprovedDigest.cmdDigest === digest) {
           consumed = true; return 'allow';
@@ -232,15 +277,17 @@ export class HarnessRuntime {
       };
       const init = (id: string) => {
         authorize(); vendorId = id;
-        send({ type: 'run.init_ack', eventId: frame.eventId, sessionId: frame.sessionId, vendorSessionId: id, ...worktree });
+        send({ type: 'run.init_ack', eventId: frame.eventId, sessionId: frame.sessionId, vendorSessionId: id, ...worktree, ...(workBase ? { workBase } : {}) });
       };
       controller.signal.throwIfAborted();
       authorize();
       // Establish the local directory pointer before a CLI can issue bridge calls.
-      send({ type: 'run.init_ack', eventId: frame.eventId, sessionId: frame.sessionId, ...(vendorId ? { vendorSessionId: vendorId } : {}), memoryIndex: initialMemoryIndex, ...worktree });
+      send({ type: 'run.init_ack', eventId: frame.eventId, sessionId: frame.sessionId, ...(vendorId ? { vendorSessionId: vendorId } : {}), memoryIndex: initialMemoryIndex, ...worktree, ...(workBase ? { workBase } : {}) });
       const bridgeHint = `Use the HomeAgent bridge to set a follow-up or hand work to another engine. Routine checks should finish silently. Read only permitted paths inside this worktree. A bounded entry index (not a complete tree) follows:\n${truncate(entries.join('\n'), 12000)}`;
       const promptBudget = 131072 - Buffer.byteLength(memory.index) - Buffer.byteLength(bridgeHint) - 16;
-      const result = await (this.options.runTurn ?? runHarnessTurn)({
+      const verificationSource: VerificationSource | undefined = workInput ? { input: workInput, fingerprint: () => fingerprintWorkspaceTree({ project: localProject, policy: localPolicy, authorize: authorizeGit, signal: controller.signal, input: workInput! }) } : undefined;
+      const frozen = await frozenWorkProposal(this.config, frame, worktree.worktreePath, verificationSource);
+      const result = frozen ? { vendorSessionId: vendorId ?? '', finalText: JSON.stringify({ homeagentWork: frozen }), deferred: false, model: undefined } : await (this.options.runTurn ?? runHarnessTurn)({
         harnessInfo: info, worktreePath: worktree.worktreePath,
         ...localBridgeLaunch(),
         ipcPath: bridge.ipcPath, ipcToken: bridge.token, eventId: frame.eventId, sessionId: frame.sessionId, scopeKey: frame.scopeKey,
@@ -274,7 +321,18 @@ export class HarnessRuntime {
       try { diffStat = truncate((await exec('git', localGitArgs(['--no-optional-locks', 'diff', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD']), { cwd: worktree.worktreePath, env: localGitEnvironment(), windowsHide: true, timeout: 5000, maxBuffer: 32768, signal: controller.signal })).stdout, 16384); } catch { /* Non-Git projects have no diff stat. */ }
       if (!deferred) { controller.signal.throwIfAborted(); authorize(); }
       finalText = result.finalText;
-      return { ...base, vendorSessionId: vendorId, outcome: deferred ? 'deferred' : 'completed', finalText: truncate(finalText, 65536), diffStat, memoryIndex };
+      const verified = frame.work && !deferred ? await collectWorkResult({ frame, proposal: parseWorkProposal(finalText), config: this.config,
+        policy: localPolicy, project: localProject, signal: controller.signal, authorize: authorizeGit, permission, source: verificationSource! }) : undefined;
+      let workOutput: WorkspaceGitTaskOutput | undefined;
+      if (verified && workInput && frame.work && verified.result.status === 'completed') {
+        controller.signal.throwIfAborted(); authorizeGit();
+        const git = { project: localProject, policy: localPolicy, authorize: authorizeGit, signal: controller.signal, taskId: frame.work.taskId, executionId: frame.work.executionId };
+        workOutput = repair ? await resolveWorkspaceConflict({ ...git, base: workBase!, conflict: repair }) : await captureWorkspaceOutput({ ...git, input: workInput });
+        if (workOutput.treeOid !== verified.treeOid) throw new AppError('verification_stale', 'Source changed after its final verification snapshot; the output cannot inherit those checks', 409);
+      }
+      if (!deferred) { controller.signal.throwIfAborted(); authorize(); }
+      return { ...base, vendorSessionId: vendorId, outcome: deferred ? 'deferred' : 'completed', finalText: truncate(finalText, 65536), diffStat, memoryIndex,
+        ...(verified ? { workResult: verified.result } : {}), ...(workOutput ? { workOutput } : {}) };
     } catch (error) {
       return { ...base, vendorSessionId: vendorId, outcome: deferred ? 'deferred' : signal.aborted || controller.signal.aborted ? 'cancelled' : 'failed', finalText: truncate(finalText, 65536), error: truncate(error instanceof Error ? error.message : 'Local CLI failed', 2048) };
     } finally {

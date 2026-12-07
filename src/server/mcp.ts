@@ -6,6 +6,7 @@ import {
   delegationToolDefinitions, delegationToolSchemas, delegationToolVisible,
   type DelegationArguments, type DelegationQueueReceipt, type DelegationToolName,
 } from '../shared/delegation.js';
+import { workspaceToolDefinitions, workspaceToolSchemas, workspaceToolVisible, type WorkspaceToolName } from '../shared/workspace.js';
 import { hash, type ClientToken, type Store } from './store.js';
 import type { Hub } from './hub.js';
 import type { ServerRuntime } from './runtime.js';
@@ -71,8 +72,10 @@ function queueResult(receipt: DelegationQueueReceipt) {
 }
 
 function authorizedTools(principal: ClientToken): Tool[] {
-  return delegationToolDefinitions
-    .filter(tool => delegationToolVisible(principal, tool.name as DelegationToolName)) as Tool[];
+  return [
+    ...delegationToolDefinitions.filter(tool => delegationToolVisible(principal, tool.name as DelegationToolName)),
+    ...workspaceToolDefinitions.filter(tool => workspaceToolVisible(principal, tool.name as WorkspaceToolName)),
+  ] as Tool[];
 }
 
 function runnerResult(runtime: RuntimeFacade, principal: ClientToken, value: unknown) {
@@ -89,7 +92,7 @@ function runnerResult(runtime: RuntimeFacade, principal: ClientToken, value: unk
   });
 }
 
-/** Public MCP surface is intentionally limited to five scope-aware delegation tools. */
+/** Scope-aware legacy delegation and durable work handoffs share transport authentication. */
 export function createMcpEndpoint(store: Store, _hub: Hub, publicUrl: string, runtime?: ServerRuntime) {
   const handler = createMcpHandler(({ authInfo }) => {
     const initialPrincipal = authInfo?.extra?.principal as ClientToken | undefined;
@@ -114,6 +117,14 @@ export function createMcpEndpoint(store: Store, _hub: Hub, publicUrl: string, ru
         // The token and effective grants may have changed since transport authentication or tools/list.
         const current = currentPrincipal();
         const name = request.params.name as DelegationToolName;
+        if (Object.hasOwn(workspaceToolSchemas, name)) {
+          const workTool = name as unknown as WorkspaceToolName;
+          if (!workspaceToolVisible(current, workTool)) throw new AppError('tool_forbidden', 'This credential cannot use that work operation', 403);
+          const activeRuntime = requireRuntime(runtime);
+          const args = workspaceToolSchemas[workTool].parse(request.params.arguments ?? {});
+          mutationStarted = workTool !== 'inspect_work';
+          return result(activeRuntime.workspaces.call(current, workTool, args));
+        }
         if (!Object.hasOwn(delegationToolSchemas, name)) throw new AppError('unknown_tool', 'Unknown MCP tool', 404);
         requireTool(current, name);
         const activeRuntime = requireRuntime(runtime);

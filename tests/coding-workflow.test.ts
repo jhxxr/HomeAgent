@@ -47,7 +47,7 @@ test('administrator-internal WSS coding workflow: diagnose failing Node tests, b
     const client = new Client({ name: 'coding-workflow', version: '1' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
     clients.push(client);
     await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['delegate_run', 'inspect_runs', 'list_runners', 'resolve_approval', 'steer_or_reply']);
+    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['delegate_run', 'handoff_work', 'inspect_runs', 'inspect_work', 'list_runners', 'resolve_approval', 'resolve_work_decision', 'resume_work', 'revise_work', 'steer_or_reply']);
     return client;
   };
   await waitFor(() => relay.hub.devices().some(device => device.online && device.permissionAppliedRevision === 0));

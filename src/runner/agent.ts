@@ -15,7 +15,7 @@ import { RunnerPermissions } from './permissions.js';
 import { assertBackgroundAccess, backgroundErrorCode, createBackgroundInvoker, runWatchProbe } from './watch-probe.js';
 import { ClaudeCliBridge } from './cli-bridge.js';
 import { HarnessRuntime, assertNativeFullAccessPolicy, type HarnessRuntimeOptions } from './harness-runtime.js';
-import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, serverToRunnerV2Schema, type RunExecute, type RunnerToServerMsg } from '../shared/protocol-v2.js';
+import { LOCAL_WORKSPACE_PARALLEL_CAPABILITY, workspaceParallelCompatible, LOCAL_WORKSPACE_CAPABILITY, LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, serverToRunnerV2Schema, type RunExecute, type RunnerToServerMsg } from '../shared/protocol-v2.js';
 
 // Capture local trust once when the Runner process starts. Later environment or
 // remote policy changes cannot opt an already running process into native mode.
@@ -42,7 +42,7 @@ export class Agent {
   private retry?: NodeJS.Timeout;
   private watchdog?: NodeJS.Timeout;
   private attempt = 0;
-  private active = new Map<string, { controller: AbortController; done: Promise<unknown>; authorizationId?: string }>();
+  private active = new Map<string, { controller: AbortController; done: Promise<unknown>; authorizationId?: string; localFrame?: RunExecute }>();
   private permissions: RunnerPermissions;
   private permissionsReady = false;
   private requestedRevision = -1;
@@ -65,6 +65,7 @@ export class Agent {
   private modelReportingEnabled = false;
   private turnSettingsEnabled = false;
   private nativeFullAccessEnabled = false;
+  private workspaceParallelEnabled = false;
   private readonly nativeFullAccessOptedIn = nativeFullAccessAtStartup;
   private harnessDiscovery?: ReturnType<HarnessRuntime['installed']>;
   private workspaceSet?: string;
@@ -179,7 +180,7 @@ export class Agent {
       resetWatchdog();
       socket.send(JSON.stringify({
         type: 'hello', protocol: RUNNER_PROTOCOL, name: this.config.name, platform: `${process.platform}/${process.arch}`, version: VERSION,
-        instanceId: this.instanceId, capabilities: [...Object.keys(toolSchemas), ...(!this.consent ? ['watch_probe', 'runtime_authorizations', 'runtime_event_ack', LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, ...(this.nativeFullAccessOptedIn ? [LOCAL_HARNESS_NATIVE_FULL_CAPABILITY] : []), ...(this.config.cliExecutable ? ['llm_generate'] : [])] : [])],
+        instanceId: this.instanceId, capabilities: [...Object.keys(toolSchemas), ...(!this.consent ? ['watch_probe', 'runtime_authorizations', 'runtime_event_ack', LOCAL_WORKSPACE_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, ...(this.nativeFullAccessOptedIn ? [LOCAL_HARNESS_NATIVE_FULL_CAPABILITY] : []), ...(this.config.cliExecutable ? ['llm_generate'] : [])] : [])],
         projects: [],
         ...(this.consent ? { assist: { feature: assistFeature(this.consent.snapshot()), sessionId: this.consent.identity().sessionId } } : {}),
       }));
@@ -232,6 +233,7 @@ export class Agent {
           if (this.ready || message.deviceId !== this.credential.deviceId) throw new Error('Unexpected device welcome');
           this.ready = true; this.attempt = 0;
           this.localHarnessEnabled = !!message.runtimeFeatures?.includes(LOCAL_HARNESS_CAPABILITY);
+          this.workspaceParallelEnabled = this.localHarnessEnabled && !!message.runtimeFeatures?.includes(LOCAL_WORKSPACE_PARALLEL_CAPABILITY);
           this.modelReportingEnabled = this.localHarnessEnabled && !!message.runtimeFeatures?.includes(LOCAL_HARNESS_MODEL_CAPABILITY);
           this.turnSettingsEnabled = this.localHarnessEnabled && !!message.runtimeFeatures?.includes(LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY);
           this.nativeFullAccessEnabled = this.turnSettingsEnabled && this.nativeFullAccessOptedIn && !!message.runtimeFeatures?.includes(LOCAL_HARNESS_NATIVE_FULL_CAPABILITY);
@@ -325,6 +327,7 @@ export class Agent {
       this.modelReportingEnabled = false;
       this.turnSettingsEnabled = false;
       this.nativeFullAccessEnabled = false;
+      this.workspaceParallelEnabled = false;
       this.authorizations.clear();
       this.permissionsReady = false;
       void this.tools.processes.stopTemporaryAuthorizations().catch(error => this.log(`Temporary authorization shutdown failed: ${String(error)}`));
@@ -367,6 +370,7 @@ export class Agent {
     if (principal.devices?.length !== 1 || principal.devices[0] !== this.credential.deviceId || principal.projects?.length !== 1 || principal.projects[0] !== frame.projectSlug || principal.projectGrants?.[this.credential.deviceId]?.length !== 1 || principal.projectGrants[this.credential.deviceId]![0] !== frame.projectSlug) throw new AppError('forbidden', 'Local CLI requires one exact device/project binding', 403);
     const project = this.tools.policy.project(frame.projectSlug, principal, 'read', this.credential.deviceId);
     this.tools.policy.check(project);
+    if (frame.work && (!this.workspaceParallelEnabled || frame.work.ownerSessionId !== frame.sessionId || !frame.useIsolatedWorktree || (frame.access ?? 'worktree') !== 'worktree' || frame.maintenance)) throw new AppError('workspace_binding', 'Workspace turns require negotiated isolated task ownership', 403);
     if (frame.access === 'native_full') {
       if (!this.nativeFullAccessOptedIn || !this.turnSettingsEnabled || !this.nativeFullAccessEnabled) throw new AppError('native_full_unavailable', 'Native full access requires local startup opt-in and negotiated Server support', 403);
       assertNativeFullAccessPolicy(frame, project);
@@ -384,7 +388,9 @@ export class Agent {
     if (deadline <= Date.now()) controller.abort();
     // Cancellation can settle the Server's event before the old CLI tree has
     // finished stopping. Keep subsequent turns behind its complete local cleanup.
-    const preceding = [...this.active.values()].filter(call => call.authorizationId === frame.principal.authorizationId).map(call => call.done);
+    const scopeCalls = [...this.active.values()].filter(call => call.authorizationId === frame.principal.authorizationId);
+    const cap = frame.work?.parallel && this.workspaceParallelEnabled ? frame.work.maxConcurrentTasks : 1;
+    const preceding = scopeCalls.filter(call => call.controller.signal.aborted || !call.localFrame || !workspaceParallelCompatible(frame, call.localFrame) || scopeCalls.length >= cap).map(call => call.done);
     const done = Promise.allSettled(preceding).then(() => {
       if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) controller.abort();
       controller.signal.throwIfAborted();
@@ -394,7 +400,7 @@ export class Agent {
       outcome: controller.signal.aborted ? 'cancelled' : 'failed', finalText: '',
       error: controller.signal.aborted ? 'Local CLI was cancelled' : 'Local CLI admission or cleanup failed',
     })).finally(() => { clearTimeout(timer); this.active.delete(frame.eventId); });
-    this.active.set(frame.eventId, { controller, done, authorizationId: frame.principal.authorizationId });
+    this.active.set(frame.eventId, { controller, done, authorizationId: frame.principal.authorizationId, localFrame: frame });
   }
   private assertBackgroundPrincipal(principal: Principal, projectId: string) {
     if (this.consent || principal.assist) throw new AppError('assist_forbidden', 'Assist cannot execute background requests');

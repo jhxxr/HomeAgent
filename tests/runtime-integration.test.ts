@@ -56,9 +56,9 @@ test('runtime MCP exposes only authorized delegation operations, not legacy subm
   assert.equal((await fetch(f.base + '/manifest.webmanifest')).status, 200);
   assert.equal((await f.request('/api/runtime/push/config')).status, 200);
   const client = await f.mcp(['read', 'write']), tools = (await client.listTools()).tools;
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['delegate_run', 'inspect_runs', 'list_runners', 'resolve_approval', 'steer_or_reply']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['delegate_run', 'handoff_work', 'inspect_runs', 'inspect_work', 'list_runners', 'resolve_approval', 'resolve_work_decision', 'resume_work', 'revise_work', 'steer_or_reply']);
   const readOnly = await f.mcp(['read']);
-  assert.deepEqual((await readOnly.listTools()).tools.map(tool => tool.name).sort(), ['inspect_runs', 'list_runners']);
+  assert.deepEqual((await readOnly.listTools()).tools.map(tool => tool.name).sort(), ['inspect_runs', 'inspect_work', 'list_runners']);
   assert.equal((await readOnly.callTool({ name: 'delegate_run', arguments: { scope_key: f.key, prompt: 'denied' } })).isError, true);
   assert.equal((await client.callTool({ name: 'submit_event', arguments: { scopeKey: f.key, text: 'legacy endpoint is not public' } })).isError, true);
 });

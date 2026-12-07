@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { principalSchema, MAX_FRAME } from './protocol.js';
 import { MEMORY_INDEX_MAX_BYTES, MEMORY_INDEX_MAX_LINES, memoryIndexLineCount } from './memory-limits.js';
+import { workExecutionSchema, workResultSchema } from './workspace.js';
+import { workspaceGitSnapshotSchema, workspaceGitConflictSchema } from './workspace-git.js';
 
 export const harnessKindSchema = z.enum(['claude', 'codex', 'pi']);
 export type HarnessKind = z.infer<typeof harnessKindSchema>;
@@ -38,6 +40,7 @@ export const runInitAckSchema = z.object({
   type: z.literal('run.init_ack'), eventId: identifier, sessionId: identifier,
   vendorSessionId: z.string().min(1).max(4096).optional(), worktreePath: singleLine, branchName: z.string().max(256),
   memoryIndex: memoryIndexSchema.optional(),
+  workBase: workspaceGitSnapshotSchema.optional(),
 }).strict();
 export const runProgressSchema = z.object({ type: z.literal('run.progress'), eventId: identifier, sessionId: identifier, summary: boundedText(2048), model: boundedText(256).refine(value => value.trim().length > 0 && !/[\0\r\n]/.test(value)).optional() }).strict();
 export const runBridgeRequestSchema = z.object({
@@ -47,6 +50,7 @@ export type RunBridgeRequest = z.infer<typeof runBridgeRequestSchema>;
 export const runFinishedSchema = z.object({
   type: z.literal('run.finished'), eventId: identifier, sessionId: identifier, vendorSessionId: z.string().max(4096).optional(),
   outcome: z.enum(['completed', 'deferred', 'failed', 'cancelled']), finalText: boundedText(65536), diffStat: boundedText(16384).optional(), error: boundedText(2048).optional(), memoryIndex: memoryIndexSchema.optional(),
+  workResult: workResultSchema.optional(), workOutput: workspaceGitSnapshotSchema.optional(), workConflict: workspaceGitConflictSchema.optional(),
 }).strict();
 export type RunFinished = z.infer<typeof runFinishedSchema>;
 export const runExecuteSchema = z.object({
@@ -62,6 +66,7 @@ export const runExecuteSchema = z.object({
   /** Only an explicit administrator draft may replace an existing local index. */
   replaceMemoryIndex: z.boolean().optional(),
   maintenance: z.boolean().default(false),
+  work: workExecutionSchema.optional(),
   recentAlerts: z.array(z.object({ fingerprint: z.string().min(1).max(256), level: z.enum(['info', 'warn', 'critical']), title: z.string().min(1).max(512), body: z.string().min(1).max(16384), createdAt: z.number().int().positive() }).strict()).max(200).optional(),
 }).strict();
 // Older senders can omit access; parsing the frame supplies the worktree default.
@@ -76,10 +81,20 @@ export const runnerToServerV2Schema = z.discriminatedUnion('type', [runnerHelloV
 export const serverToRunnerV2Schema = z.discriminatedUnion('type', [runExecuteSchema, runBridgeResponseSchema, runCancelSchema]);
 export type RunnerToServerMsg = z.infer<typeof runnerToServerV2Schema>;
 export type ServerToRunnerMsg = z.infer<typeof serverToRunnerV2Schema>;
+export const LOCAL_WORKSPACE_PARALLEL_CAPABILITY = 'workspace_parallel_v1';
+export const LOCAL_WORKSPACE_CAPABILITY = 'workspace_reports_v1';
 export const LOCAL_HARNESS_CAPABILITY = 'local_harness_v2';
 export const LOCAL_HARNESS_MODEL_CAPABILITY = 'local_harness_model_v1';
 export const LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY = 'local_harness_turn_settings_v1';
 export const LOCAL_HARNESS_NATIVE_FULL_CAPABILITY = 'local_harness_native_full_v1';
+export function workspaceParallelCompatible(a: RunExecute, b: RunExecute): boolean {
+  return !!a.work?.parallel && !!b.work?.parallel && a.work.workId === b.work.workId && a.work.revision === b.work.revision
+    && a.scopeKey === b.scopeKey && a.projectSlug === b.projectSlug && a.principal.authorizationId === b.principal.authorizationId
+    && a.principal.authorizationRevision === b.principal.authorizationRevision && a.useIsolatedWorktree && b.useIsolatedWorktree
+    && (a.access ?? 'worktree') === 'worktree' && (b.access ?? 'worktree') === 'worktree' && !a.maintenance && !b.maintenance
+    && a.work.ownerSessionId !== b.work.ownerSessionId && a.work.executionId !== b.work.executionId && a.sessionId !== b.sessionId
+    && (!a.worktreePath || !b.worktreePath || a.worktreePath !== b.worktreePath);
+}
 export function parseV2Frame(raw: string, direction: 'runner' | 'server') {
   if (Buffer.byteLength(raw) > MAX_FRAME) throw new Error('Runtime frame exceeds transport limit');
   return (direction === 'runner' ? runnerToServerV2Schema : serverToRunnerV2Schema).parse(JSON.parse(raw));

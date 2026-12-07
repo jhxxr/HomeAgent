@@ -82,18 +82,19 @@ try {
   assert.match(runnerPackage.run(['--help']), /assist \[invitation-link\]/);
   runnerPackage.run(['assist', '--plain'], temporary, 1);
   for (const module of ['assist.js', 'assist-consent.js']) await access(path.join(runnerPackage.packageRoot, 'dist/runner', module));
-  for (const module of ['cli-bridge.js', 'watch-probe.js']) await access(path.join(runnerPackage.packageRoot, 'dist/runner', module));
+  for (const module of ['cli-bridge.js', 'watch-probe.js', 'workspace-report.js', 'workspace-automation.js']) await access(path.join(runnerPackage.packageRoot, 'dist/runner', module));
   await access(path.join(runnerPackage.packageRoot, 'dist/runner/harness-runtime.js'));
-  for (const module of ['claude-adapter.js', 'codex-adapter.js', 'pi-adapter.js', 'pi-permission-extension.js', 'resolve-cli.js', 'harness-process.js', 'ha-local-bridge.js', 'local-ipc.js', 'worktree-manager.js', 'shared-memory.js', 'local-git.js']) {
+  for (const module of ['claude-adapter.js', 'codex-adapter.js', 'pi-adapter.js', 'pi-permission-extension.js', 'resolve-cli.js', 'harness-process.js', 'ha-local-bridge.js', 'local-ipc.js', 'worktree-manager.js', 'workspace-git.js', 'shared-memory.js', 'local-git.js']) {
     await access(path.join(runnerPackage.packageRoot, 'dist/runner/harnesses', module));
   }
   for (const installed of [runnerPackage, serverPackage]) {
-    for (const module of ['protocol-v2.js', 'approval-digest.js', 'delegation.js']) await access(path.join(installed.packageRoot, 'dist/shared', module));
+    for (const module of ['protocol-v2.js', 'approval-digest.js', 'delegation.js', 'workspace.js', 'workspace-git.js']) await access(path.join(installed.packageRoot, 'dist/shared', module));
+    await access(path.join(installed.packageRoot, 'GLOSSARY.md'));
   }
   for (const module of ['inbox-worker.js', 'approval-gate.js', 'limits.js']) await access(path.join(serverPackage.packageRoot, 'dist/server/runtime', module));
-  await access(path.join(serverPackage.packageRoot, 'dist/server/assist.js'));
+  for (const module of ['assist.js', 'workspaces.js', 'workspace-view.js', 'workspace-execution.js']) await access(path.join(serverPackage.packageRoot, 'dist/server', module));
   for (const installed of [runnerPackage, serverPackage]) await access(path.join(installed.packageRoot, 'dist/shared/assist.js'));
-  for (const module of ['config.js', 'credential-proxy.js', 'defer-hook.js', 'llm-driver.js', 'memory-store.js', 'outbox.js', 'scope-worker.js', 'store.js', 'timers.js', 'types.js']) {
+  for (const module of ['config.js', 'credential-proxy.js', 'defer-hook.js', 'llm-driver.js', 'memory-store.js', 'outbox.js', 'scope-worker.js', 'store.js', 'timers.js', 'types.js', 'workspace-store.js']) {
     await access(path.join(serverPackage.packageRoot, 'dist/runtime', module));
   }
   const packagedServerModules = await readdir(path.join(serverPackage.packageRoot, 'dist/server'));
@@ -143,7 +144,7 @@ try {
     await delay(100);
   }
   assert.ok(ready, `Installed server failed to start: ${output}`);
-  for (const resource of ['/assets/auth.js', '/assets/dashboard.js', '/assets/assist.js', '/assets/console.js', '/assets/console-model.js', '/assets/console.css', '/assets/consent.js', '/assets/permissions.js', '/assets/runtime.js', '/assets/runtime-model.js', '/assets/runtime.css', '/assets/push.js', '/assets/ui.js', '/assets/version.js', '/assets/style.css', '/sw.js', '/manifest.webmanifest']) {
+  for (const resource of ['/assets/auth.js', '/assets/dashboard.js', '/assets/assist.js', '/assets/console.js', '/assets/console-model.js', '/assets/console.css', '/assets/consent.js', '/assets/permissions.js', '/assets/runtime.js', '/assets/runtime-model.js', '/assets/runtime.css', '/assets/workspace.js', '/assets/workspace-model.js', '/assets/workspace.css', '/assets/push.js', '/assets/ui.js', '/assets/version.js', '/assets/style.css', '/sw.js', '/manifest.webmanifest']) {
     assert.equal((await fetch(`${origin}${resource}`)).status, 200, `Missing packaged asset: ${resource}`);
   }
   assert.equal((await fetch(`${origin}/assist`)).status, 200);
