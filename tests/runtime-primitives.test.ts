@@ -295,6 +295,33 @@ test('short approval TTL releases its hot waiter at expiry and cannot subsequent
   assert.equal(store.listEvents().some(value => value.source === 'approval' && value.payload.decision === 'approved'), false);
 });
 
+for (const ttlDeadline of [true, false]) test(`an early approval timer waits for its ${ttlDeadline ? 'TTL' : 'hot-wait'} deadline`, async t => {
+  const { store } = fixture(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 1_900_000_000_000; t.mock.method(Date, 'now', () => now);
+  const gate = new ApprovalGate(store, { hotWaitMs: ttlDeadline ? 45000 : 100, ttlMs: ttlDeadline ? 100 : 1000 });
+  t.after(() => { gate.close(); t.mock.timers.reset(); });
+  const { waiting, call } = localApproval(store, gate);
+  let settled = false; void waiting.then(() => { settled = true; });
+  now += 99;
+  t.mock.timers.tick(100);
+  await new Promise<void>(resolve => queueMicrotask(resolve));
+  assert.equal(settled, false, 'an elapsed timer must recheck the absolute deadline before releasing its waiter');
+  assert.equal(store.getDeferred(call.id)?.state, 'pending');
+  assert.equal(store.listEvents().some(value => value.source === 'approval'), false);
+  now += 1;
+  t.mock.timers.tick(1);
+  assert.deepEqual(await waiting, { decision: 'defer', approvalId: call.id });
+  if (ttlDeadline) {
+    assert.throws(() => gate.resolve(call.id, 'approved'), /expired/);
+    assert.equal(store.getDeferred(call.id)?.state, 'expired');
+    assert.equal(store.listEvents().some(value => value.source === 'approval' && value.payload.decision === 'approved'), false);
+  } else {
+    assert.ok(gate.resolve(call.id, 'approved').event, 'an unexpired approval after hot-wait must take the durable cold path');
+    assert.equal(store.getDeferred(call.id)?.state, 'resolved');
+  }
+});
+
 test('late hot resolutions use the durable cold path even if the timeout callback has not run', async t => {
   const { store } = fixture(t);
   let now = 1_900_000_000_000; t.mock.method(Date, 'now', () => now);

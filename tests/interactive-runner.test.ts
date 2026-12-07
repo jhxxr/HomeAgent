@@ -496,6 +496,30 @@ test('Agent discovery shares one promise and retries after a failed attempt', as
   assert.equal(discovery.mock.callCount(), 2);
 });
 
+test('workspace expiration reports the applied fallback even when its timer precedes the wall-clock deadline', async t => {
+  const f = await fixture(), projects = structuredClone(f.config.projects);
+  const info: AgentInfo[] = [];
+  const agent = new Agent(f.config, { server: f.config.server, deviceId: randomUUID(), token: 'test' }, () => {}, undefined, undefined, { harnesses: [] }, update => info.push(update));
+  t.after(async () => { await agent.close(); t.mock.timers.reset(); await f.cleanup(); });
+  // Advance elapsed timers independently from Date.now(), as at a timer/clock boundary.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = Date.now(); t.mock.method(Date, 'now', () => now);
+  const expiresAt = now + 100;
+  agent['applyPermissions']({ revision: 1, projects: [...projects, { ...projects[0]!, id: 'temporary', root: f.outside }], expiresAt, fallbackProjects: projects });
+  await agent['permissions']['queue'];
+  assert.deepEqual(info, [{ workspaces: 2 }]);
+  now = expiresAt - 1;
+  t.mock.timers.tick(100);
+  await agent['permissions']['queue'];
+  assert.deepEqual(f.config.projects.map(project => project.id), ['workspace']);
+  assert.equal(agent.tools.policy.expiresAt, undefined);
+  assert.deepEqual(info, [{ workspaces: 2 }, { workspaces: 1 }], 'the count must describe the fallback already applied by expiration');
+  now = expiresAt;
+  t.mock.timers.tick(1);
+  await agent['permissions']['queue'];
+  assert.deepEqual(info, [{ workspaces: 2 }, { workspaces: 1 }], 'no later callback is needed to correct the workspace count');
+});
+
 for (const turnSettings of [false, true]) test(`welcome, permission updates and expiration share hello discovery ${turnSettings ? 'with' : 'without'} negotiated turn settings`, async t => {
   const f = await fixture(), deviceId = randomUUID();
   const projects = structuredClone(f.config.projects);

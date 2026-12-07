@@ -117,7 +117,7 @@ The basic sequence is **deploy the Server → pair a Runner → start a workspac
 Requires Docker Engine, Docker Compose v2, and Git. Point your domain at the server and allow inbound TCP `80` and `443`. The example pins a released tag; see [GitHub Releases](https://github.com/jhxxr/HomeAgent/releases) for newer versions.
 
 ```sh
-git clone --branch v2.3.1 --depth 1 https://github.com/jhxxr/HomeAgent.git
+git clone --branch v2.3.2 --depth 1 https://github.com/jhxxr/HomeAgent.git
 cd HomeAgent
 
 # Generate the administrator password and session secret without installing Node.js on the host.

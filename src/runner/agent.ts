@@ -141,19 +141,18 @@ export class Agent {
   private projectViews() {
     return this.config.projects.map(({ id, name, readOnly, commands, allowGitWrite, allowGitNetwork, allowGitPush, commandMode, filesystemScope, commandAliases, environmentProfiles }) => ({ id, name, readOnly, commands, allowGitWrite, allowGitNetwork, allowGitPush, commandMode, filesystemScope, commandAliasNames: Object.keys(commandAliases), environmentNames: Object.keys(environmentProfiles) }));
   }
-  private reportWorkspaces(policy: RemotePermissions) {
-    const now = Date.now();
-    const projects = policy.expiresAt && policy.expiresAt <= now ? policy.fallbackProjects : policy.projects;
-    const workspaces = Object.fromEntries(projects.map(project => [project.id, project.root]));
+  private reportWorkspaces() {
+    // Report applied authority: expiration can finish before Date.now() reaches its deadline.
+    const workspaces = Object.fromEntries(this.config.projects.map(project => [project.id, project.root]));
     const current = JSON.stringify(Object.entries(workspaces).sort(([left], [right]) => left.localeCompare(right)));
     if (current === this.workspaceSet) return;
     this.workspaceSet = current;
-    this.onInfo?.({ workspaces: countAuthorizedWorkspaces(policy, now) });
+    this.onInfo?.({ workspaces: Object.keys(workspaces).length });
   }
   private reportPermissions(revision: number, error?: string) {
     if (revision !== this.requestedRevision) return;
     this.permissionsReady = !error;
-    if (!error && this.workspacePolicy?.revision === revision) this.reportWorkspaces(this.workspacePolicy);
+    if (!error && this.workspacePolicy?.revision === revision) this.reportWorkspaces();
     if (error) this.log(`设备权限应用失败：${error}`);
     else this.log(this.config.projects.length
       ? `当前生效项目目录（权限版本 ${revision}）：\n${this.config.projects.map(project => `  ${project.id}: ${project.root}`).join('\n')}`

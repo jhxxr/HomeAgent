@@ -89,7 +89,7 @@ export class ApprovalGate {
 
     const decision = await new Promise<ApprovalDecision['decision']>(resolve => {
       const deadline = Math.min(now + this.hotWaitMs, call.expiresAt);
-      const timer = setTimeout(() => this.finishHotWait(call.id, 'defer'), Math.max(0, deadline - Date.now()));
+      const timer = setTimeout(() => this.timeoutHotWait(call.id), Math.max(0, deadline - Date.now()));
       const waiter: HotWaiter = { resolve, timer, deadline, origin, ...(signal ? { signal } : {}) };
       if (signal) {
         waiter.abort = () => this.finishHotWait(call.id, 'defer');
@@ -178,6 +178,18 @@ export class ApprovalGate {
     if (this.closed) return;
     this.closed = true;
     for (const id of this.waiters.keys()) this.finishHotWait(id, 'defer');
+  }
+
+  private timeoutHotWait(id: string): void {
+    const waiter = this.waiters.get(id);
+    if (!waiter) return;
+    // Elapsed timers can precede the wall-clock deadline; do not release an expiry wait early.
+    const remaining = waiter.deadline - Date.now();
+    if (remaining > 0) {
+      waiter.timer = setTimeout(() => this.timeoutHotWait(id), remaining);
+      return;
+    }
+    this.finishHotWait(id, 'defer');
   }
 
   private finishHotWait(id: string, decision: ApprovalDecision['decision']): void {

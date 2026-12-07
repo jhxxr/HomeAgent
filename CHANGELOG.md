@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.2 — Workspace delivery and reliable expiry boundaries
+
+- Ship artifact-first workspaces, persistent MCP work handoffs, bounded parallel tasks in isolated Git worktrees, immutable composition and verified final delivery. Preserve requirement revisions, resumable approvals, selectable artifact locations, one-work credentials and per-work automation settings.
+- Report Runner workspace membership from the permissions actually applied, including fallback projects when an expiration timer fires just before the wall-clock deadline.
+- Recheck approval deadlines before releasing hot waiters and rearm early timers, so short approval TTLs and hot-to-cold transitions respect their absolute deadlines. Add deterministic regressions that advance elapsed timers independently from wall time.
+- Include the reconnect-test worker restoration from 2.3.1. Upgrade Server and Runner together; Grok Bot, Muse and Dot account integrations and provider-specific conversation wakeups still require separate real-client validation.
+
 ## 2.3.1 — Workspace delivery release and reconnect verification
 
 - Ship the new artifact-first workspaces, persistent MCP work handoffs, bounded parallel modules, immutable Git composition, final-delivery verification and resumable approvals introduced in 2.3.0.
