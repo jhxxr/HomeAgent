@@ -568,7 +568,7 @@ test('native browser sends persist an exact revision, keep workspace choice inde
 test('native dispatch rechecks current policies, exact binding and event provenance before sending a frame', async t => {
   const f = await setup(t, async () => { throw new Error('No CLI should run in the protocol fixture'); });
   const peer = await connectProtocolPeer(t, f); await enableNativePolicy(f);
-  t.mock.method(f.relay.runtime.worker, 'wake', async () => {});
+  const pausedWake = t.mock.method(f.relay.runtime.worker, 'wake', async () => {});
   const response = await f.post('/api/runtime/events', { scopeKey: f.key, text: 'Queued native request', access: 'native_full', harness: 'codex' });
   assert.equal(response.status, 202);
   const event = await response.json() as RuntimeEvent;
@@ -614,6 +614,10 @@ test('native dispatch rechecks current policies, exact binding and event provena
   assert.equal(f.relay.runtime.store.getEvent(ordinaryId)?.status, 'pending');
   assert.equal(replacement.frames.filter(frame => frame.type === 'run.execute').length, 0);
   await assert.rejects(nativeDispatch(f, event, session), { code: 'native_full_unavailable' });
+  // The native event above is dispatched manually by this test. Retire its
+  // queue entry, then restore the real worker for the queued ordinary request.
+  f.relay.runtime.store.markEvent(event.id, 'done');
+  pausedWake.mock.restore();
   await replacement.catalog();
   await f.waitForRun(() => f.relay.runtime.store.getEvent(ordinaryId)?.status === 'done', 'queued event awaits the replacement current catalog');
   await nativeDispatch(f, event, session);

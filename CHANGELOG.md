@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.1 — Workspace delivery release and reconnect verification
+
+- Ship the new artifact-first workspaces, persistent MCP work handoffs, bounded parallel modules, immutable Git composition, final-delivery verification and resumable approvals introduced in 2.3.0.
+- Restore the real worker before testing queued execution after Runner catalog replacement, while retaining the test's native-access admission checks. The test no longer waits for a worker that it intentionally disabled earlier; production permissions and dispatch rules are unchanged.
+- Keep requirement revisions, one-work credentials, selectable artifact locations and per-work automation settings. Upgrade Server and Runner together; external cloud-account wakeups remain subject to separate integration and acceptance.
+
 ## 2.3.0 — Persistent workspaces, parallel delivery and an artifact-first web experience
 
 - Make the new workspaces view the default: work summaries, directly selectable artifacts, one decision at a time, and on-demand plan, verification and history drawers. Preserve drafts, previous artifacts and deep links through refreshes and requirement changes.

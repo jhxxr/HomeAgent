@@ -117,7 +117,7 @@ Server 与 Runner 是两个独立的 npm 包：
 准备 Docker Engine、Docker Compose v2 和 Git，将你的域名解析到服务器并放行 TCP `80` / `443`。示例固定到一个已发布的标签，更新版本见 [GitHub Releases](https://github.com/jhxxr/HomeAgent/releases)。
 
 ```sh
-git clone --branch v2.3.0 --depth 1 https://github.com/jhxxr/HomeAgent.git
+git clone --branch v2.3.1 --depth 1 https://github.com/jhxxr/HomeAgent.git
 cd HomeAgent
 
 # 用容器生成管理员密码与会话密钥，无需在宿主机安装 Node.js。
