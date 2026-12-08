@@ -13,9 +13,9 @@ const fullDate = value => value ? new Date(value).toLocaleString('zh-CN') : '尚
 const bytes = value => { const count = value ?? 0; return count < 1024 ? `${count} B` : count < 1048576 ? `${(count / 1024).toFixed(1)} KB` : `${(count / 1048576).toFixed(1)} MB`; };
 const active = job => ['starting', 'running', 'stopping'].includes(job.state);
 const views = {
-  workspaces: ['我的工作', '目标、决定与每一版成果，都留在同一项工作里。'],
-  runtime: ['Agent', '与设备上的本地 CLI 对话：提交任务、查看回复、批准高风险操作。'],
   overview: ['设备总览', '连接你的开发环境，掌握设备、授权和任务的运行状态。'],
+  runtime: ['Agent', '与设备上的本地 CLI 对话：提交任务、查看回复、批准高风险操作。'],
+  workspaces: ['工作空间', '目标、决定与每一版成果，都留在同一项工作里。'],
   devices: ['设备与项目', '管理连接的机器，为每个项目配置清晰的访问边界。'],
   jobs: ['执行与输出', '查看命令执行状态、读取输出，随时停止运行中的任务。'],
   access: ['客户端访问', '连接 AI 客户端，管理项目授权和访问令牌。'],
@@ -49,7 +49,7 @@ function notify(message, error = false) {
   noticeTimeout = setTimeout(() => { notice.hidden = true; }, error ? 9000 : 5000);
 }
 function navigate() {
-  const requested = location.hash.slice(1).replace('console-view-', ''), next = Object.hasOwn(views, requested) ? requested : Object.hasOwn(legacyViews, requested) ? legacyViews[requested] : 'workspaces';
+  const requested = location.hash.slice(1).replace('console-view-', ''), next = Object.hasOwn(views, requested) ? requested : Object.hasOwn(legacyViews, requested) ? legacyViews[requested] : 'overview';
   const switching = view && view !== next; view = next;
   for (const panel of document.querySelectorAll('[data-view]')) panel.hidden = panel.dataset.view !== next;
   for (const link of document.querySelectorAll('[data-view-link]')) {
@@ -63,7 +63,7 @@ function navigate() {
   workspaceConsole?.setVisible(next === 'workspaces');
   document.body.classList.remove('sidebar-open'); $('sidebarToggle')?.setAttribute('aria-expanded', 'false');
   document.body.dataset.consoleView = next;
-  if (switching) { window.scrollTo({ top: 0, behavior: 'instant' }); $(next === 'workspaces' ? 'wsOverviewTitle' : 'viewTitle')?.focus({ preventScroll: true }); }
+  if (switching) { window.scrollTo({ top: 0, behavior: 'instant' }); $(next === 'overview' ? 'console-view-overview' : 'viewTitle')?.focus({ preventScroll: true }); }
 }
 window.addEventListener('hashchange', navigate);
 $('sidebarToggle')?.addEventListener('click', () => { const opened = document.body.classList.toggle('sidebar-open'); $('sidebarToggle').setAttribute('aria-expanded', String(opened)); });

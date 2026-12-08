@@ -38,7 +38,7 @@
 
 **Runner** 主动连接你部署的 **HomeAgent Server**，在开发机上调用已安装、已登录的 Claude Code、Codex 或 Pi。Server 负责排队、会话指针、审批、定时器、共享记忆和通知回执。本地 CLI 模式不需要在 Server 上配置模型 API 密钥；发送给外部模型服务的提示与工具结果仍会由该服务接收。
 
-> **v2.3 更新**：控制台默认进入 **工作空间**（`/#workspaces`）。交接完整方案，直接查看成果、选中位置追加修改，并逐项处理待确认事项。独立模块在隔离工作树并行执行，合成后的最终成果须满足已保存的完成条件。详见 [更新日志](CHANGELOG.md) 和 [云助手接入流程](docs/CLIENTS.zh-CN.md)。
+> **v2.3.3 更新**：控制台默认进入 **设备总览**，**Agent** 和 **工作空间** 都可从主导航直接打开。在工作空间交接完整方案，查看成果、选中位置追加修改，并逐项处理待确认事项。独立模块在隔离工作树并行执行，合成后的最终成果须满足已保存的完成条件。详见 [更新日志](CHANGELOG.md) 和 [云助手接入流程](docs/CLIENTS.zh-CN.md)。
 
 ## 核心特性
 
@@ -67,7 +67,7 @@ flowchart TB
 
 ## 界面预览
 
-**工作空间**是目标、成果和待确认事项的默认入口。通过 **管理** 菜单可进入设备总览、项目权限，以及保留的 **Agent** 对话页（`/#runtime`）。
+**设备总览**是默认首页。主导航可直接打开 **Agent** 对话（`/#runtime`）、保留目标、成果和待确认事项的 **工作空间**（`/#workspaces`），以及各管理面板，切换时不离开控制台。
 
 ![HomeAgent 大屏控制台：客户端、MCP Server 与 Runner 拓扑，以及任务、权限和审计概览](docs/screenshots/dashboard.png)
 
@@ -117,7 +117,7 @@ Server 与 Runner 是两个独立的 npm 包：
 准备 Docker Engine、Docker Compose v2 和 Git，将你的域名解析到服务器并放行 TCP `80` / `443`。示例固定到一个已发布的标签，更新版本见 [GitHub Releases](https://github.com/jhxxr/HomeAgent/releases)。
 
 ```sh
-git clone --branch v2.3.2 --depth 1 https://github.com/jhxxr/HomeAgent.git
+git clone --branch v2.3.3 --depth 1 https://github.com/jhxxr/HomeAgent.git
 cd HomeAgent
 
 # 用容器生成管理员密码与会话密钥，无需在宿主机安装 Node.js。

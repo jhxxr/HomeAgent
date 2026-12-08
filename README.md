@@ -38,7 +38,7 @@
 
 An outbound **Runner** connects to your **HomeAgent Server** and launches locally installed, signed-in Claude Code, Codex, or Pi. The Server queues work and keeps session pointers, approvals, timers, shared memory, and delivery records. In local CLI mode, the Server needs no model API key; the CLI's own model provider still receives the prompts and tool results it is sent.
 
-> **In v2.3:** The Dashboard opens on **Workspaces** (`/#workspaces`). Hand off a complete plan, inspect usable artifacts, select a location to request a change, and handle one decision at a time. Independent modules run in isolated worktrees; a combined result must pass its saved acceptance conditions before completion. See the [release notes](CHANGELOG.md) and [cloud-client workflow](docs/CLIENTS.md).
+> **In v2.3.3:** The Dashboard opens on **Device Overview**. **Agent** and **Workspaces** are direct tabs in the same console. Use Workspaces to hand off a complete plan, inspect artifacts, select a location to request a change, and handle one decision at a time. Independent modules run in isolated worktrees; a combined result must pass its saved acceptance conditions before completion. See the [release notes](CHANGELOG.md) and [cloud-client workflow](docs/CLIENTS.md).
 
 ## Key Features
 
@@ -67,7 +67,7 @@ flowchart TB
 
 ## Interface Preview
 
-**Workspaces** is the landing page for persistent goals, artifacts and decisions. **Manage** opens Device Overview, project permissions and the existing **Agent** conversation view (`/#runtime`).
+**Device Overview** is the home page. The main navigation opens **Agent** conversations (`/#runtime`), **Workspaces** for persistent goals, artifacts and decisions (`/#workspaces`), and management panels without leaving the console.
 
 ![HomeAgent widescreen Dashboard: client-to-MCP-to-Runner topology, jobs, permissions, and audit activity](docs/screenshots/dashboard.png)
 
@@ -117,7 +117,7 @@ The basic sequence is **deploy the Server → pair a Runner → start a workspac
 Requires Docker Engine, Docker Compose v2, and Git. Point your domain at the server and allow inbound TCP `80` and `443`. The example pins a released tag; see [GitHub Releases](https://github.com/jhxxr/HomeAgent/releases) for newer versions.
 
 ```sh
-git clone --branch v2.3.2 --depth 1 https://github.com/jhxxr/HomeAgent.git
+git clone --branch v2.3.3 --depth 1 https://github.com/jhxxr/HomeAgent.git
 cd HomeAgent
 
 # Generate the administrator password and session secret without installing Node.js on the host.

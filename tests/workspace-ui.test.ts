@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import * as workspaceModel from '../public/workspace-model.js';
+import * as consoleModel from '../public/console-model.js';
 import { approvalAvailability, approvalPreview, runtimeErrorMessage } from '../public/runtime-model.js';
 import { workspaceView } from '../src/server/workspace-view.js';
 import { dashboard } from '../src/server/dashboard.js';
@@ -136,9 +137,9 @@ test('ambiguous retries preserve both the request key and original revision unti
 });
 
 /** Small DOM harness executes the shipped controller and view; no browser or extra dependency. */
-async function harness(t: any, initial: any[] = [work()], shell = false, search = '') {
+async function harness(t: any, initial: any[] = [work()], shell = false, search = '', hash = shell ? '' : '#workspaces') {
   let document: any;
-  const listeners = new Map<string, Function[]>();
+  const listeners = new Map<string, Function[]>(), windowListeners = new Map<string, Function[]>();
   class Element {
     children: Element[] = []; parent?: Element; attributes = new Map<string, string>(); dataset: Record<string, string> = {}; listeners = new Map<string, Function[]>();
     className = ''; id = ''; name = ''; type = ''; hidden = false; disabled = false; required = false; tabIndex = 0; checked = false; open = false;
@@ -151,7 +152,7 @@ async function harness(t: any, initial: any[] = [work()], shell = false, search 
     get options(): Element[] { return this.querySelectorAll('option'); }
     get classList() {
       const toggle = (name: string, force?: boolean) => { const names = new Set(this.className.split(/\s+/).filter(Boolean)); const add = force ?? !names.has(name); if (add) names.add(name); else names.delete(name); this.className = [...names].join(' '); return add; };
-      return { toggle, contains: (name: string) => this.className.split(/\s+/).includes(name) };
+      return { toggle, add: (name: string) => toggle(name, true), remove: (name: string) => toggle(name, false), contains: (name: string) => this.className.split(/\s+/).includes(name) };
     }
     append(...items: Element[]) { for (const item of items) { if (item.parent) item.parent.children = item.parent.children.filter(child => child !== item); item.parent = this; this.children.push(item); } }
     replaceChildren(...items: Element[]) { for (const item of this.children) item.parent = undefined; this.children = []; if (this.tagName === 'select') this.selected = undefined; this.append(...items); }
@@ -163,7 +164,11 @@ async function harness(t: any, initial: any[] = [work()], shell = false, search 
     contains(item: Element): boolean { return item === this || this.children.some(child => child.contains(item)); }
     matches(selector: string): boolean {
       return selector.split(/,(?![^\[]*\])/).some(part => {
-        let rest = part.trim(); const tag = /^[a-z][\w-]*/i.exec(rest);
+        let rest = part.trim();
+        const exclusions = [...rest.matchAll(/:not\(([^()]*)\)/g)];
+        if (exclusions.some(match => this.matches(match[1]!))) return false;
+        rest = rest.replace(/:not\([^()]*\)/g, '');
+        const tag = /^[a-z][\w-]*/i.exec(rest);
         if (tag) { if (this.tagName !== tag[0].toLowerCase()) return false; rest = rest.slice(tag[0].length); }
         while (rest) {
           const token = /^(?:([.#])([\w-]+)|\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]\s]+)))?\])/.exec(rest);
@@ -180,13 +185,20 @@ async function harness(t: any, initial: any[] = [work()], shell = false, search 
     querySelector(selector: string) { return this.querySelectorAll(selector)[0]; }
     focus(_options?: any) { const prior = document.activeElement; document.activeElement = this; if (prior !== this) void prior?.emit('focusout'); }
     addEventListener(name: string, listener: Function) { this.listeners.set(name, [...this.listeners.get(name) ?? [], listener]); }
+    get hash() { const href = this.getAttribute('href'); return href?.startsWith('#') ? href : ''; }
     click() { return this.emit('click'); }
     remove() { if (this.parent) this.parent.children = this.parent.children.filter(item => item !== this); this.parent = undefined; }
     getBoundingClientRect() { return { left: 20, top: 40, width: 800, height: 600 }; }
     async emit(name: string, details: Record<string, any> = {}) {
       if (name === 'click' && this.disabled) return;
-      const event = { target: this, preventDefault() {}, ...details };
+      const event = { ...details, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
       for (let current: Element | undefined = this; current; current = current.parent) for (const listener of current.listeners.get(name) ?? []) await listener(event);
+      for (const listener of listeners.get(name) ?? []) await listener(event);
+      if (name === 'click' && !event.defaultPrevented) {
+        const href = this.closest('a')?.getAttribute('href');
+        if (href?.startsWith('#')) location.hash = href; else if (href) location.href = href;
+      }
+      return event;
     }
   }
   const body = new Element('body'), stack = [body];
@@ -213,27 +225,60 @@ async function harness(t: any, initial: any[] = [work()], shell = false, search 
     if (owner && payload === undefined) return { work: structuredClone(owner), runs: [], approvals: structuredClone(server.approvals) };
     throw Object.assign(new Error('No handler for ' + url), { status: 404 });
   };
-  const location = { pathname: '/', hash: '#workspaces', search };
-  const history = { replaceState: (_state: any, _title: string, value: string) => { const next = new URL(value, 'http://fixture.local'); location.pathname = next.pathname; location.hash = next.hash; location.search = next.search; } };
+  const fullNavigations: string[] = [], runtimeVisibility: boolean[] = [], scopeFormRequests: string[] = [];
+  let currentHash = hash;
+  const location = {
+    pathname: '/', search,
+    get hash() { return currentHash; },
+    set hash(value: string) {
+      const next = value && !value.startsWith('#') ? `#${value}` : value;
+      if (next === currentHash) return;
+      currentHash = next;
+      void Promise.resolve().then(async () => { for (const listener of windowListeners.get('hashchange') ?? []) await listener(); });
+    },
+    get href() { return `http://fixture.local${this.pathname}${this.search}${currentHash}`; },
+    set href(value: string) { fullNavigations.push(value); },
+    assign: (value: string) => fullNavigations.push(value), replace: (value: string) => fullNavigations.push(value), reload: () => fullNavigations.push('reload'),
+  };
+  const history = { replaceState: (_state: any, _title: string, value: string) => { const next = new URL(value, location.href); location.pathname = next.pathname; currentHash = next.hash; location.search = next.search; } };
   const code = (await source('public/workspace.js')).replace(/^import[\s\S]*?from '[^']+';\r?\n/gm, '').replace(/^export /gm, '');
   const create = runInNewContext(code + '\ncreateWorkspaceConsole;', { ...workspaceModel, approvalAvailability, approvalPreview, runtimeErrorMessage, document, location, history, crypto: { randomUUID }, URLSearchParams,
     setTimeout: (callback: Function, delay: number) => { const id = nextTimer++; timers.set(id, { callback, delay }); return id; }, clearTimeout: (id: number) => timers.delete(id),
   });
-  document.getElementById('console-view-workspaces').hidden = false; // The entry shell makes the selected panel visible.
-  const controller = create({ api, notify: (...args: any[]) => notifications.push(args) });
-  controller.update({ devices: [{ id: 'device-0', name: 'Development A', online: true, projects: [{ id: 'project', name: 'Project A' }] }, { id: 'device-1', name: 'Development B', online: false, projects: [{ id: 'project', name: 'Project B' }] }] });
-  controller.setVisible(true); await controller.refresh(); await settle();
-  let shellController: any;
+  let controller: any, shellController: any;
   if (shell) {
+    const window = { addEventListener: (name: string, listener: Function) => windowListeners.set(name, [...windowListeners.get(name) ?? [], listener]), scrollTo() {} };
     const code = (await source('public/console.js')).replace(/^import[^\n]+\r?\n/gm, '').replace(/^export /gm, '');
-    const createShell = runInNewContext(code + '\ncreateConsole;', { document, location, history, window: { addEventListener() {} }, setInterval() {} });
-    shellController = createShell({ onDevice() {}, onAuthorization() {}, onJob() {}, onRefresh: () => controller.refresh(), onError() {}, onViewChange: (view: string) => controller.setVisible(view === 'workspaces') });
+    const createShell = runInNewContext(code + '\ncreateConsole;', { ...consoleModel, document, location, history, window, setInterval() {} });
+    const entry = (await source('public/dashboard.js')).replace(/^import[^\n]+\r?\n/gm, '');
+    document.getElementById('runtimeManageScopes').addEventListener('click', () => scopeFormRequests.push('runtimeManageScopes'));
+    runInNewContext(entry, {
+      document, location, history, window, AbortSignal,
+      createConsole: (options: any) => { shellController = createShell(options); return shellController; },
+      createRuntimeConsole: () => ({ setVisible: (visible: boolean) => runtimeVisibility.push(visible), update() {}, refresh: async () => {} }),
+      createWorkspaceConsole: (options: any) => { controller = create({ ...options, api }); return controller; },
+      createAssistControls: () => ({ update() {} }), createPermissionEditors: () => ({ update() {} }), createProjectTargets: () => ({ value: () => ({}) }),
+      setTimeout() {}, clearTimeout() {},
+      fetch: async (url: string) => {
+        assert.equal(url, '/api/state', 'tab navigation only requests the existing same-origin state API');
+        return { ok: true, status: 200, json: async () => ({ csrf: 'fixture-csrf', publicUrl: 'http://fixture.local', version: '2.3.2', clientCount: 0,
+          devices: [], jobs: [], audit: [], authorizations: [], tokens: [], sessions: [], clients: [] }) };
+      },
+    });
+    await settle();
+  } else {
+    document.getElementById('console-view-workspaces').hidden = false; // Standalone controller fixtures select the workspace panel explicitly.
+    controller = create({ api, notify: (...args: any[]) => notifications.push(args) });
+    controller.update({ devices: [{ id: 'device-0', name: 'Development A', online: true, projects: [{ id: 'project', name: 'Project A' }] }, { id: 'device-1', name: 'Development B', online: false, projects: [{ id: 'project', name: 'Project B' }] }] });
+    controller.setVisible(true); await controller.refresh(); await settle();
   }
   t.after(() => controller.setVisible(false));
   const $ = (id: string) => { const item = document.getElementById(id); assert.ok(item, id); return item as Element; };
   const key = (id: string) => { const item = body.querySelector(`[data-ws-key="${id}"]`); assert.ok(item, id); return item; };
   const fill = async (id: string, value: string) => { $(id).value = value; await $(id).emit('input'); };
-  return { $, key, fill, controller, shellController, location, works, handlers, calls, notifications, server, timers, document, visibility: async (hidden: boolean) => { document.hidden = hidden; for (const listener of listeners.get('visibilitychange') ?? []) await listener(); await settle(); } };
+  return { $, key, fill, controller, shellController, location, works, handlers, calls, notifications, server, timers, document, fullNavigations, runtimeVisibility, scopeFormRequests,
+    hashchange: async (value: string) => { location.hash = value; await settle(); },
+    visibility: async (hidden: boolean) => { document.hidden = hidden; for (const listener of listeners.get('visibilitychange') ?? []) await listener(); await settle(); } };
 }
 
 test('workspace overview reads real works and plan progress before there are artifacts', async t => {
@@ -566,20 +611,98 @@ test('initial decision order uses demonstrable downstream dependencies and keeps
   owner.tasks = []; assert.deepEqual(workspaceModel.pendingWorkDecisions(owner).map(item => item.id), [narrow.id, tied.id, broad.id]);
 });
 
-test('workspace shell keeps operational pages reachable through a keyboard-accessible management menu', async t => {
-  const h = await harness(t, [completed()], true), menu = h.$('consoleManageMenu'), summary = menu.querySelector('summary')!;
-  assert.equal(h.shellController.view, 'workspaces'); assert.equal(h.document.body.dataset.consoleView, 'workspaces');
-  assert.equal(h.$('console-view-workspaces').hidden, false); assert.equal(h.$('console-view-devices').hidden, true);
-  summary.focus(); await summary.emit('keydown', { key: 'ArrowDown' });
-  assert.equal(menu.open, true); assert.equal(h.document.activeElement.getAttribute('href'), '#devices');
-  await h.document.activeElement.emit('keydown', { key: 'End' }); assert.equal(h.document.activeElement, h.$('consoleWorkspaceLogout'));
-  await h.document.activeElement.emit('keydown', { key: 'Escape' }); assert.equal(menu.open, false); assert.equal(h.document.activeElement, summary);
-  await summary.emit('keydown', { key: 'ArrowDown' }); await h.document.activeElement.click();
-  assert.equal(h.shellController.view, 'devices'); assert.equal(menu.open, false); assert.equal(h.$('console-view-workspaces').hidden, true); assert.equal(h.$('console-view-devices').hidden, false);
-  assert.equal(h.$('consoleWorkspaceHome').textContent, '← 返回我的工作');
-  await h.$('consoleWorkspaceHome').click(); assert.equal(h.shellController.view, 'workspaces'); assert.equal(h.$('consoleWorkspaceHome').getAttribute('aria-current'), 'page');
-  await h.controller.openWorkspace([...h.works.keys()][0], scopeA); h.$('wsTitle').focus();
-  h.shellController.showView('runtime'); assert.equal(h.document.activeElement, h.$('console-view-runtime'));
+test('all main views use direct same-shell tabs with keyboard navigation, titles and visibility gating', async t => {
+  const h = await harness(t, [completed()], true), nav = h.document.querySelector('.console-nav');
+  const tabs = nav.querySelectorAll('[data-console-view]');
+  const views = ['overview', 'runtime', 'workspaces', 'devices', 'jobs', 'access', 'activity', 'settings'];
+  const titles: Record<string, string> = { overview: '设备总览', runtime: 'Agent', workspaces: '工作空间', devices: '设备与项目', jobs: '执行与输出', access: '客户端访问', activity: '操作记录', settings: '连接与安全' };
+  assert.deepEqual(tabs.map((tab: any) => tab.dataset.consoleView), views);
+  for (const tab of tabs) assert.equal(tab.closest('[role="tablist"]'), tabs[0].closest('[role="tablist"]'));
+  const shell = ['.console-topbar', '.console-kpis', '.console-nav', '.console-view-heading', '.console-footer'].map(selector => ({ selector, element: h.document.querySelector(selector) }));
+  const panels = h.document.querySelectorAll('[data-console-panel]');
+  const selected = (view: string) => {
+    assert.equal(h.shellController.view, view); assert.equal(h.document.body.dataset.consoleView, view); assert.equal(h.location.hash, `#${view}`);
+    assert.equal(h.document.title, `${titles[view]} · HomeAgent`); assert.equal(h.$('viewTitle').textContent, titles[view]);
+    assert.equal(h.runtimeVisibility.at(-1), view === 'runtime', `${view} gates the runtime controller`);
+    for (const panel of panels) {
+      assert.equal(h.$(panel.id), panel, 'navigation retains the existing panel DOM');
+      assert.equal(panel.hidden, panel.dataset.consolePanel !== view);
+      assert.equal(panel.getAttribute('role'), 'tabpanel'); assert.equal(panel.getAttribute('aria-labelledby'), `console-tab-${panel.dataset.consolePanel}`);
+    }
+    for (const tab of tabs) {
+      const active = tab.dataset.consoleView === view;
+      assert.equal(tab.getAttribute('role'), 'tab'); assert.equal(tab.getAttribute('aria-selected'), String(active));
+      assert.equal(tab.classList.contains('is-selected'), active); assert.equal(tab.tabIndex, active ? 0 : -1);
+    }
+    for (const panel of h.document.querySelectorAll('[data-view]')) assert.equal(panel.hidden, panel.dataset.view !== view, `${panel.dataset.view} operational content follows its parent panel`);
+    for (const { selector, element } of shell) {
+      assert.ok(element); assert.equal(h.document.querySelector(selector), element);
+      assert.equal(element.closest('[hidden]'), undefined); assert.equal(element.closest('[data-console-panel]'), undefined);
+    }
+    assert.equal(h.document.querySelectorAll('.console-nav').length, 1); assert.equal(h.document.querySelectorAll('#logout').length, 1);
+    assert.equal(h.location.pathname, '/'); assert.deepEqual(h.fullNavigations, []);
+  };
+  selected('overview'); assert.equal(h.calls.length, 0, 'the default overview does not start workspace polling');
+  for (const view of ['runtime', 'workspaces', 'devices', 'overview', ...views.slice(3), 'overview']) {
+    const tab = tabs.find((item: any) => item.dataset.consoleView === view);
+    const event = await tab.click(); await settle();
+    assert.equal(event.defaultPrevented, true); selected(view);
+    const reads = h.calls.length;
+    await h.controller.refresh();
+    if (view !== 'workspaces') { assert.equal(h.calls.length, reads); assert.equal(h.timers.size, 0); }
+  }
+  for (const id of ['consoleManageMenu', 'consoleWorkspaceHome', 'consoleWorkspaceLogout']) assert.equal(h.document.getElementById(id), undefined);
+  assert.equal(h.document.querySelector('.console-workspace-nav'), undefined);
+  assert.equal(h.document.querySelector('a[data-console-view="runtime"]'), undefined);
+  const createToken = h.$('console-view-settings').querySelector('a[data-view-link]');
+  assert.equal(createToken.getAttribute('href'), '#access');
+  await tabs[7].click(); await settle(); await createToken.click(); await settle(); selected('access');
+  tabs[0].focus();
+  for (const [key, view] of [['ArrowRight', 'runtime'], ['ArrowRight', 'workspaces'], ['End', 'settings'], ['ArrowRight', 'overview'], ['ArrowLeft', 'settings'], ['Home', 'overview']]) {
+    await h.document.activeElement.emit('keydown', { key }); await settle(); selected(view!);
+    assert.equal(h.document.activeElement, tabs.find((tab: any) => tab.dataset.consoleView === view));
+  }
+  await tabs[2].click(); await settle(); await h.controller.openWorkspace([...h.works.keys()][0], scopeA); h.$('wsTitle').focus();
+  h.shellController.showView('runtime'); await settle(); selected('runtime');
+  assert.ok([h.$('console-view-runtime'), h.$('viewTitle')].includes(h.document.activeElement), 'leaving a workspace moves focus into the selected shell view');
+  assert.equal(h.document.activeElement.closest('[hidden]'), undefined);
+});
+
+test('Agent and workspace deep links and legacy hashes stay in-place while missing and unknown hashes select Overview', async t => {
+  for (const [hash, view] of [['', 'overview'], ['#not-a-view', 'overview'], ['#__proto__', 'overview'], ['#constructor', 'overview'], ['#runtime', 'runtime'], ['#console-view-runtime', 'runtime'], ['#workspaces', 'workspaces'], ['#devices-section', 'devices'], ['#jobs-section', 'jobs'], ['#access-section', 'access'], ['#audit-section', 'activity'], ['#audit', 'activity']]) {
+    await t.test(hash || '/', async t => {
+      const h = await harness(t, [work()], true, '', hash);
+      assert.equal(h.shellController.view, view); assert.equal(h.location.hash, `#${view}`); assert.equal(h.$(`console-view-${view}`).hidden, false);
+      assert.equal(h.runtimeVisibility.at(-1), view === 'runtime'); assert.deepEqual(h.fullNavigations, []);
+      await h.hashchange('#runtime');
+      assert.equal(h.shellController.view, 'runtime'); assert.equal(h.document.title, 'Agent · HomeAgent'); assert.equal(h.runtimeVisibility.at(-1), true);
+      await h.hashchange('#unknown');
+      assert.equal(h.shellController.view, 'overview'); assert.equal(h.document.title, '设备总览 · HomeAgent'); assert.equal(h.runtimeVisibility.at(-1), false);
+      assert.deepEqual(h.fullNavigations, []);
+    });
+  }
+});
+
+test('workspace query restoration, opening and scope management remain inside the original shell', async t => {
+  const owner = completed(), search = `?layout=compact&work=${owner.id}`;
+  const h = await harness(t, [owner], true, search);
+  assert.equal(h.shellController.view, 'overview'); assert.equal(h.calls.length, 0);
+  await h.document.querySelector('.console-nav').querySelector('[data-console-view="workspaces"]').click(); await settle();
+  assert.equal(h.location.hash, '#workspaces'); assert.equal(h.$('wsDetail').hidden, false); assert.equal(h.$('wsTitle').textContent, owner.title);
+  assert.equal(new URLSearchParams(h.location.search).get('work'), owner.id); assert.equal(new URLSearchParams(h.location.search).get('layout'), 'compact');
+  const frame = h.$('wsArtifactContent').querySelector('iframe'); assert.ok(frame);
+  await h.document.querySelector('.console-nav').querySelector('[data-console-view="runtime"]').click(); await settle();
+  assert.equal(h.location.search, search); assert.equal(h.runtimeVisibility.at(-1), true);
+  await h.document.querySelector('.console-nav').querySelector('[data-console-view="workspaces"]').click(); await settle();
+  assert.equal(h.$('wsArtifactContent').querySelector('iframe'), frame); assert.equal(h.$('wsDetail').hidden, false);
+  await h.$('wsBack').click(); await settle(); assert.equal(h.location.search, '?layout=compact'); assert.equal(h.location.hash, '#workspaces');
+  await h.key(`open:${owner.id}`).click(); await settle(); assert.equal(new URLSearchParams(h.location.search).get('work'), owner.id);
+  const reloaded = await harness(t, [owner], true, h.location.search, '#workspaces');
+  assert.equal(reloaded.$('wsDetail').hidden, false); assert.equal(reloaded.$('wsTitle').textContent, owner.title); assert.equal(reloaded.location.hash, '#workspaces');
+  await h.$('wsManageScopes').click(); await settle();
+  assert.equal(h.shellController.view, 'runtime'); assert.equal(h.location.hash, '#runtime'); assert.equal(h.document.title, 'Agent · HomeAgent');
+  assert.equal(h.$('console-view-runtime').hidden, false); assert.equal(h.$('console-view-workspaces').hidden, true); assert.equal(h.runtimeVisibility.at(-1), true);
+  assert.deepEqual(h.scopeFormRequests, ['runtimeManageScopes']); assert.deepEqual(h.fullNavigations, []);
 });
 
 test('view and stylesheet provide isolated accessible mobile controls without executable data insertion', async () => {

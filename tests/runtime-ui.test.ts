@@ -16,21 +16,37 @@ import { runtimeView } from '../src/server/runtime-view.js';
 
 const source = (file: string) => readFile(new URL(`../${file}`, import.meta.url), 'utf8');
 
-test('the shipped dashboard defaults to workspaces and retains Agent and operational device controls', () => {
+test('the shipped dashboard defaults to Device Overview and keeps Agent, Workspaces and operational controls in one shell', () => {
+  const viewKeys = ['overview', 'runtime', 'workspaces', 'devices', 'jobs', 'access', 'activity', 'settings'];
   const nav = [...dashboard.matchAll(/<button\b[^>]*class="console-nav-button(?: is-selected)?"[^>]*>[\s\S]*?<\/button>/g)].map(match => match[0]);
-  assert.deepEqual(nav.map(button => /data-console-view="([^"]+)"/.exec(button)![1]), ['workspaces', 'overview', 'runtime', 'devices', 'jobs', 'access', 'activity', 'settings']);
+  assert.deepEqual(nav.map(button => /data-console-view="([^"]+)"/.exec(button)![1]), viewKeys);
   assert.equal(nav.filter(button => button.includes(' is-selected')).length, 1);
   assert.equal(nav.filter(button => button.includes('aria-current="page"')).length, 1);
-  assert.match(nav[0]!, /class="console-nav-button is-selected" data-console-view="workspaces"[^>]*aria-current="page"/);
-  assert.match(nav[2]!, /<span>Agent<\/span>/);
-  assert.match(dashboard, /id="viewTitle"[^>]*>我的工作<\/h2>/);
-  assert.match(dashboard, /id="viewDescription">目标、决定与每一版成果，都留在同一项工作里。<\/p>/);
-  assert.match(dashboard, /id="console-view-overview"[^>]*data-console-panel="overview"[^>]*>/);
-  assert.match(/id="console-view-overview"[^>]*>/.exec(dashboard)![0], /\bhidden\b/);
-  assert.match(dashboard, /id="consoleManageMenu"/);
-  assert.match(dashboard, /id="consoleWorkspaceHome"[^>]*>我的工作<\/button>/);
-  assert.match(dashboard, /id="console-view-runtime"[^>]*data-console-panel="runtime"[^>]*\bhidden\b/);
+  assert.match(nav[0]!, /class="console-nav-button is-selected" data-console-view="overview"[^>]*aria-current="page"/);
+  assert.match(nav[0]!, /<span>设备总览<\/span>/);
+  assert.match(nav[1]!, /<span>Agent<\/span>/);
+  assert.match(nav[2]!, /<span>工作空间<\/span>/);
+  const tablist = /<div\b[^>]*role="tablist"[^>]*>([\s\S]*?)<\/div>/.exec(dashboard)?.[1];
+  assert.ok(tablist);
+  for (const button of nav) assert.ok(tablist.includes(button), 'all main views must be direct tabs in the original tab strip');
+  assert.match(dashboard, /id="viewTitle"[^>]*>设备总览<\/h2>/);
+  assert.match(dashboard, /id="viewDescription">连接你的开发环境，掌握设备、授权和任务的运行状态。<\/p>/);
+  const panels = [...dashboard.matchAll(/<section\b[^>]*data-console-panel="([^"]+)"[^>]*>/g)];
+  assert.deepEqual(panels.map(match => match[1]).sort(), [...viewKeys].sort());
+  for (const key of viewKeys) {
+    const panel = panels.find(match => match[1] === key)![0];
+    assert.match(panel, new RegExp(`id="console-view-${key}"`));
+    assert.equal(/\bhidden\b/.test(panel), key !== 'overview', `${key} initial visibility`);
+  }
+  for (const className of ['console-topbar', 'console-kpis', 'console-nav', 'console-view-heading', 'console-footer']) {
+    const element = new RegExp(`<[^>]+class="[^"]*\\b${className}\\b[^"]*"[^>]*>`).exec(dashboard)?.[0];
+    assert.ok(element, `${className} stays in the shared shell`);
+    assert.doesNotMatch(element, /\bhidden\b/);
+  }
+  assert.doesNotMatch(dashboard, /console-workspace-nav|consoleManageMenu|consoleWorkspaceHome|consoleWorkspaceLogout/);
+  assert.doesNotMatch(runtimeView, /<iframe\b/);
   for (const id of [
+    'consoleRefresh', 'consoleFullscreen', 'logout', 'notice', 'connectionStatus', 'online', 'total', 'runningCount', 'projectCount', 'clientCount', 'calls',
     'runtimeScope', 'runtimeScopeDescription', 'runtimeManageScopes', 'runtimeScopeSetup',
     'runtimeScopeForm', 'runtimeScopeEdit', 'runtimeScopeDevice', 'runtimeScopeProject', 'runtimeScopeSave', 'runtimeScopeFormStatus',
     'runtimeStatus', 'runtimeSynced', 'runtimeError', 'runtimeRetry',
@@ -58,6 +74,21 @@ test('the shipped dashboard defaults to workspaces and retains Agent and operati
   assert.match(dashboard, /Runner 在本机调用/);
   assert.match(dashboard, /无需 Server 模型 API/);
   assert.match(dashboard, /下一次运行会同步到 Runner 本地的 \.homeagent\/MEMORY\.md/);
+});
+
+test('Workspaces retains the shared console chrome and outer canvas at every screen size', async () => {
+  const [css, controller] = await Promise.all(['public/console.css', 'public/console.js'].map(source));
+  for (const contents of [css, controller]) assert.doesNotMatch(contents, /console-workspace-nav|consoleManageMenu|consoleWorkspaceHome|consoleWorkspaceLogout/);
+  for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = rule[1]!, declarations = rule[2]!;
+    if (!/\[data-console-view\s*=\s*['"]workspaces['"]\]/.test(selector)) continue;
+    if (/\.console-(?:topbar|kpis|nav|view-heading|footer)\b/.test(selector)) {
+      assert.doesNotMatch(declarations, /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\s|;|!|$))/, `shared console controls cannot be hidden on Workspaces: ${selector.trim()}`);
+    }
+    if (/\bmain\b/.test(selector) || /body\.console-page/.test(selector)) {
+      assert.doesNotMatch(declarations, /(?:^|;)\s*(?:(?:max-|min-)?width|padding(?:-[\w-]+)?|margin(?:-[\w-]+)?|background(?:-[\w-]+)?)\s*:/, `Workspaces uses the same outer canvas: ${selector.trim()}`);
+    }
+  }
 });
 
 test('controller imports are acyclic and share the existing CSRF-aware API helper', async () => {
@@ -450,7 +481,7 @@ function deferred<T = any>() {
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 
 /** A small DOM contract harness: executes the shipped controller without opening a browser. */
-async function runtimeHarness(t: any, initial: { storage?: Record<string, string>; configure?: (state: any) => void } = {}) {
+async function runtimeHarness(t: any, initial: { storage?: Record<string, string>; visible?: boolean; configure?: (state: any) => void } = {}) {
   let document: any;
   const documentListeners = new Map<string, Function[]>();
   class Element {
@@ -585,22 +616,52 @@ async function runtimeHarness(t: any, initial: { storage?: Record<string, string
   };
   const code = (await source('public/runtime.js')).replace(/^import[\s\S]*?from '[^']+';\r?\n/gm, '').replace(/^export /gm, '');
   const storage = new Map<string, string>(Object.entries(initial.storage ?? {}));
+  const timers = new Map<number, { callback: Function; delay: number }>(), intervals = new Map<number, { callback: Function; delay: number }>();
+  let nextTimer = 1;
   const createConsole = runInNewContext(code + '\ncreateRuntimeConsole;', {
     ...runtimeModel, document, window: { addEventListener() {} }, crypto: { randomUUID }, URLSearchParams,
     localStorage: { getItem: (name: string) => storage.get(name) ?? null, setItem: (name: string, value: string) => storage.set(name, String(value)) },
-    setTimeout: () => 1, setInterval: () => 1, clearTimeout() {}, clearInterval() {},
+    setTimeout: (callback: Function, delay: number) => { const id = nextTimer++; timers.set(id, { callback, delay }); return id; },
+    setInterval: (callback: Function, delay: number) => { const id = nextTimer++; intervals.set(id, { callback, delay }); return id; },
+    clearTimeout: (id: number) => timers.delete(id), clearInterval: (id: number) => intervals.delete(id),
     createPushControls: () => ({ refresh: async () => {} }),
     FormData: class { constructor(private form: Element) {} *[Symbol.iterator]() { for (const item of this.form.querySelectorAll('input,select,textarea')) if (item.name && !item.disabled && (!['checkbox', 'radio'].includes(item.type) || item.checked)) yield [item.name, item.value]; } },
   });
   const controller = createConsole({ api, notify: (...args: any[]) => notifications.push(args), ask: (options: any) => ask(options) });
   controller.update({ devices: [{ id: 'd0', name: 'A', projects: [{ id: 'project' }] }, { id: 'd1', name: 'B', projects: [{ id: 'project' }] }] });
-  controller.setVisible(true); await controller.refresh(); await settle();
+  controller.setVisible(initial.visible ?? true); await controller.refresh(); await settle();
   t.after(() => controller.setVisible(false));
   const $ = (id: string) => { const item = document.getElementById(id) as Element | undefined; assert.ok(item, id); return item; };
   const key = (value: string) => { const item = body.querySelector(`[data-runtime-key="${value}"]`); assert.ok(item, value); return item; };
   const session = (id: string) => { const item = $('agentSessions').querySelector(`[data-agent-session="${id}"]`); assert.ok(item, id); return item; };
-  return { $, key, session, sessionDetails, storage, document, state, a, b, aSession, bSession, controller, calls, handlers, notifications, setAsk: (handler: typeof ask) => { ask = handler; } };
+  return { $, key, session, sessionDetails, storage, document, state, a, b, aSession, bSession, controller, calls, handlers, notifications, timers, intervals,
+    visibility: async (hidden: boolean) => { document.hidden = hidden; for (const listener of documentListeners.get('visibilitychange') ?? []) await listener(); await settle(); },
+    setAsk: (handler: typeof ask) => { ask = handler; } };
 }
+
+test('runtime polling starts only for the visible Agent tab and stops when the tab or document is hidden', async t => {
+  const h = await runtimeHarness(t, { visible: false });
+  const reads = () => h.calls.filter(call => call.url === '/api/runtime/state').length;
+  assert.equal(reads(), 0); assert.equal(h.timers.size, 0); assert.equal(h.intervals.size, 0);
+  h.controller.setVisible(true); await settle();
+  assert.equal(reads(), 1); assert.equal(h.timers.size, 1); assert.equal(h.intervals.size, 1);
+  const [id, timer] = [...h.timers][0]!;
+  assert.equal(timer.delay, 5000);
+  h.timers.delete(id); await timer.callback(); await settle();
+  assert.equal(reads(), 2); assert.equal(h.timers.size, 1);
+  await h.visibility(true);
+  assert.equal(h.timers.size, 0); assert.equal(h.intervals.size, 0);
+  const hiddenReads = reads(); await h.controller.refresh();
+  assert.equal(reads(), hiddenReads, 'a hidden browser document cannot poll Agent');
+  await h.visibility(false);
+  assert.equal(reads(), hiddenReads + 1); assert.equal(h.timers.size, 1);
+  h.controller.setVisible(false); await settle();
+  assert.equal(h.timers.size, 0); assert.equal(h.intervals.size, 0);
+  const inactiveReads = reads(); await h.controller.refresh(); await h.visibility(true); await h.visibility(false);
+  assert.equal(reads(), inactiveReads, 'returning to the document while another tab is selected cannot resume Agent polling');
+  h.controller.setVisible(true); await settle();
+  assert.equal(reads(), inactiveReads + 1); assert.equal(h.timers.size, 1);
+});
 
 test('agent rail selection, search, new chat, suggestions and inspector use the shipped DOM', async t => {
   const h = await runtimeHarness(t), rail = h.$('agentSessions');

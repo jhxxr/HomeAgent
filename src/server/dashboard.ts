@@ -33,11 +33,10 @@ function editor(id: string, titleId: string, title: string, formId: string, cont
   </dialog>`;
 }
 
-const consoleNav = (name: string, label: string, count = '') => `<button type="button" class="console-nav-button${name === 'workspaces' ? ' is-selected' : ''}" data-console-view="${name}" aria-controls="console-view-${name}"${name === 'workspaces' ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span>${count ? `<span id="${count}" class="console-nav-count nav-count">—</span>` : ''}</button>`;
+const consoleNav = (name: string, label: string, count = '') => `<button type="button" class="console-nav-button${name === 'overview' ? ' is-selected' : ''}" data-console-view="${name}" aria-controls="console-view-${name}"${name === 'overview' ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span>${count ? `<span id="${count}" class="console-nav-count nav-count">—</span>` : ''}</button>`;
 
 export const dashboard = `
 <div class="ha-console">
-  <header class="console-workspace-nav" aria-label="HomeAgent 导航"><a class="console-workspace-brand" href="#workspaces" data-console-view="workspaces" aria-label="HomeAgent 我的工作"><span class="console-workspace-mark" aria-hidden="true">H</span>HomeAgent</a><div class="console-workspace-links"><button id="consoleWorkspaceHome" type="button" data-console-view="workspaces" aria-controls="console-view-workspaces">我的工作</button><details id="consoleManageMenu"><summary>管理 <span aria-hidden="true">⌄</span></summary><nav class="console-manage-links" aria-label="管理页面"><a href="#devices" data-console-view="devices">设备与项目</a><a href="#access" data-console-view="access">连接云助手与客户端</a><a href="#runtime" data-console-view="runtime">原有 Agent 对话</a><a href="#jobs" data-console-view="jobs">执行与输出</a><a href="#activity" data-console-view="activity">审计日志</a><a href="#overview" data-console-view="overview">设备总览</a><a href="#settings" data-console-view="settings">连接与安全</a><button id="consoleWorkspaceLogout" type="button">退出登录</button></nav></details></div></header>
   <div class="console-topbar">
     <div class="console-brand">
       <img class="console-brand-mark" src="/assets/icon.png" width="64" height="64" alt="">
@@ -53,15 +52,15 @@ export const dashboard = `
     </div>
   </div>
   <nav class="console-nav" aria-label="控制台视图">
-    <div class="console-view-links" role="tablist" aria-label="控制台视图">${consoleNav('workspaces', '工作空间')}${consoleNav('overview', '设备总览')}${consoleNav('runtime', 'Agent')}${consoleNav('devices', '设备与项目', 'deviceCount')}${consoleNav('jobs', '执行与输出', 'jobCount')}${consoleNav('access', '客户端访问', 'authorizationCount')}${consoleNav('activity', '审计日志')}${consoleNav('settings', '令牌与会话')}</div>
+    <div class="console-view-links" role="tablist" aria-label="控制台视图">${consoleNav('overview', '设备总览')}${consoleNav('runtime', 'Agent')}${consoleNav('workspaces', '工作空间')}${consoleNav('devices', '设备与项目', 'deviceCount')}${consoleNav('jobs', '执行与输出', 'jobCount')}${consoleNav('access', '客户端访问', 'authorizationCount')}${consoleNav('activity', '审计日志')}${consoleNav('settings', '令牌与会话')}</div>
     <div class="console-tools"><button id="consoleRefresh" type="button" class="secondary" aria-label="立即刷新状态">↻ <span>刷新</span></button><button id="consoleFullscreen" type="button" class="secondary" aria-label="进入全屏">⛶ <span>全屏</span></button><button id="logout" type="button" class="secondary">退出</button></div>
   </nav>
-  <div class="console-view-heading"><div><h2 id="viewTitle" tabindex="-1">我的工作</h2><p id="viewDescription">目标、决定与每一版成果，都留在同一项工作里。</p></div></div>
+  <div class="console-view-heading"><div><h2 id="viewTitle" tabindex="-1">设备总览</h2><p id="viewDescription">连接你的开发环境，掌握设备、授权和任务的运行状态。</p></div></div>
   <p id="notice" role="status" aria-live="polite" aria-atomic="true"></p>
   <noscript><p class="error card">请启用 JavaScript，以查看设备并管理工作空间。</p></noscript>
   ${workspaceView}
   ${runtimeView}
-  <section id="console-view-overview" class="console-overview" data-console-panel="overview" aria-labelledby="consoleOverviewTitle" hidden>
+  <section id="console-view-overview" class="console-overview" data-console-panel="overview" aria-labelledby="consoleOverviewTitle">
     <div class="console-network-panel">
       <div class="console-panel-head"><div><h2 id="consoleOverviewTitle">开发网络<span class="console-heading-note">一个入口，连接你的开发环境</span></h2></div><span class="console-route-label">CLIENT → MCP → RUNNER</span></div>
       <div class="console-network-grid">

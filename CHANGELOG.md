@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.3 — Agent and Workspaces in one console
+
+- Restore Device Overview as the default Dashboard page. Open Agent, Workspaces and management panels directly from the same navigation, without replacing the console shell or reloading the page.
+- Preserve Agent conversations, workspace selections and the `/#runtime` and `/#workspaces` deep links. Workspaces still retain their saved goals, decisions and artifacts; this release does not change the Runner protocol or execution policies.
+
 ## 2.3.2 — Workspace delivery and reliable expiry boundaries
 
 - Ship artifact-first workspaces, persistent MCP work handoffs, bounded parallel tasks in isolated Git worktrees, immutable composition and verified final delivery. Preserve requirement revisions, resumable approvals, selectable artifact locations, one-work credentials and per-work automation settings.
