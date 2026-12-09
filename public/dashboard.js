@@ -2,7 +2,7 @@ import { createAssistControls } from './assist.js';
 import { createPermissionEditors } from './permissions.js';
 import { createProjectTargets, rolePermissions } from './ui.js';
 import { createConsole } from './console.js';
-import { createRuntimeConsole } from './runtime.js';
+import { createRuntimeManagement } from './runtime-management.js';
 import { createWorkspaceConsole } from './workspace.js';
 import { versionStatus } from './version.js';
 
@@ -14,7 +14,6 @@ const bytes = value => { const count = value ?? 0; return count < 1024 ? `${coun
 const active = job => ['starting', 'running', 'stopping'].includes(job.state);
 const views = {
   overview: ['设备总览', '连接你的开发环境，掌握设备、授权和任务的运行状态。'],
-  runtime: ['Agent', '与设备上的本地 CLI 对话：提交任务、查看回复、批准高风险操作。'],
   workspaces: ['工作空间', '目标、决定与每一版成果，都留在同一项工作里。'],
   devices: ['设备与项目', '管理连接的机器，为每个项目配置清晰的访问边界。'],
   jobs: ['执行与输出', '查看命令执行状态、读取输出，随时停止运行中的任务。'],
@@ -22,8 +21,8 @@ const views = {
   activity: ['操作记录', '追踪每一次调用的来源、结果和耗时。'],
   settings: ['连接与安全', '管理登录会话、客户端和令牌的生命周期。'],
 };
-let runtimeConsole, workspaceConsole;
-const legacyViews = { 'devices-section': 'devices', 'jobs-section': 'jobs', 'access-section': 'access', 'audit-section': 'activity' };
+let runtimeManagement, workspaceConsole;
+const legacyViews = { runtime: 'workspaces', 'devices-section': 'devices', 'jobs-section': 'jobs', 'access-section': 'access', 'audit-section': 'activity' };
 let csrf = '', state, selectedJob, tokenTargets, deviceChoicesSignature, refreshInFlight;
 let pairing = false, creatingToken = false, noticeTimeout, confirmation, view = '';
 const rendered = new Map(), jobRows = new Map();
@@ -59,7 +58,7 @@ function navigate() {
   }
   setText('viewTitle', views[next][0]); setText('viewDescription', views[next][1]);
   document.title = `${views[next][0]} · HomeAgent`;
-  runtimeConsole?.setVisible(next === 'runtime');
+  runtimeManagement?.setVisible(['devices', 'jobs', 'settings'].includes(next));
   workspaceConsole?.setVisible(next === 'workspaces');
   document.body.classList.remove('sidebar-open'); $('sidebarToggle')?.setAttribute('aria-expanded', 'false');
   document.body.dataset.consoleView = next;
@@ -119,15 +118,15 @@ function action(label, callback, danger = false, { reload = true, message = '操
 }
 const assistControls = createAssistControls({ api, refresh, notify, ask, copy });
 const permissionEditors = createPermissionEditors({ api, refresh, notify, ask });
-runtimeConsole = createRuntimeConsole({ api, notify, ask });
+runtimeManagement = createRuntimeManagement({ api, notify, ask, onOpenHistory: () => consoleView.showView('jobs') });
 workspaceConsole = createWorkspaceConsole({ api, notify, onManageScopes: () => {
-  location.hash = '#runtime'; navigate(); document.getElementById('runtimeManageScopes')?.click();
+  consoleView.showView('devices'); runtimeManagement.openScopes();
 } });
 const consoleView = createConsole({
   onDevice: id => permissionEditors.openDevice(id),
   onAuthorization: id => permissionEditors.openAuthorization(id),
   onJob: job => readJobOutput(job, true),
-  onRefresh: async () => { await refresh(); await Promise.all([runtimeConsole.refresh(), workspaceConsole.refresh()]); },
+  onRefresh: async () => { await refresh(); await Promise.all([runtimeManagement.refresh(), workspaceConsole.refresh()]); },
   onError: notify,
   onViewChange: navigate,
 });
@@ -358,7 +357,7 @@ async function fetchAndRender() {
   state = await api('/api/state'); csrf = state.csrf;
   setText('connectionStatus', '已连接'); $('connectionStatus').className = 'system-status';
   assistControls.update(state);
-  runtimeConsole.update(state);
+  runtimeManagement.update(state);
   workspaceConsole.update(state);
   permissionEditors.update({ ...state, devices: state.devices.filter(device => !device.assistSessionId) });
   setText('online', state.devices.filter(device => device.online && !device.paused).length); setText('total', state.devices.length); setText('clientCount', state.clientCount); setText('calls', state.audit.length);

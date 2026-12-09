@@ -1,8 +1,8 @@
 import { summarizeConsole, auditTimeline, jobLabel } from './console-model.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
-const views = new Set(['overview', 'runtime', 'workspaces', 'devices', 'jobs', 'access', 'activity', 'settings']);
-const hashViews = { 'devices-section': 'devices', 'jobs-section': 'jobs', 'access-section': 'access', 'audit-section': 'activity', audit: 'activity' };
+const views = new Set(['overview', 'workspaces', 'devices', 'jobs', 'access', 'activity', 'settings']);
+const hashViews = { runtime: 'workspaces', 'devices-section': 'devices', 'jobs-section': 'jobs', 'access-section': 'access', 'audit-section': 'activity', audit: 'activity' };
 const time = value => new Date(value).toLocaleTimeString([], { hour12: false });
 const number = value => new Intl.NumberFormat().format(value);
 const duration = value => value === null ? '—' : value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(2)} s`;

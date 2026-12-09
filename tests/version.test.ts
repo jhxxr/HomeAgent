@@ -61,4 +61,11 @@ test('authenticated state and health endpoints expose the Server version', async
   const page = await (await fetch(base + '/', { headers: { cookie } })).text();
   assert.ok(page.includes(`Server v${VERSION}`));
   assert.ok(page.includes('id="versions"'));
+  assert.ok(!page.includes('data-console-panel="runtime"'));
+  for (const asset of ['runtime-management.js', 'runtime-management.css', 'workspace.js', 'workspace-model.js']) {
+    const response = await fetch(`${base}/assets/${asset}`);
+    assert.equal(response.status, 200, asset);
+    assert.ok((await response.text()).length > 0, asset);
+  }
+  for (const asset of ['runtime.js', 'runtime.css']) assert.equal((await fetch(`${base}/assets/${asset}`)).status, 404, `removed Agent asset: ${asset}`);
 });

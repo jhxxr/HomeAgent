@@ -15,11 +15,11 @@ export const accessLabel = value => typeof value === 'string' && Object.hasOwn(a
 
 export function runtimeErrorMessage(error) {
   const messages = {
-    approval_pending: '此会话仍在等待批准，请先处理左侧审批。',
+    approval_pending: '此会话仍在等待批准，请在工作空间或“执行与输出”处理待批准操作。',
     approval_expired: '审批已过期，请重新发起操作以获取新的预览。',
     approval_consumed: '此审批已处理，正在同步最新记录。',
-    scope_disabled: '当前范围已停用，请先在“管理范围”中启用。',
-    scope_reconfirmation: '设备目录或权限已变化，请在“管理范围”中核对并重新保存绑定。',
+    scope_disabled: '当前项目绑定已停用，请在“设备与项目”的执行设置中启用。',
+    scope_reconfirmation: '设备目录或权限已变化，请在“设备与项目”的执行设置中核对并重新保存绑定。',
     device_unavailable: '绑定设备当前不可用，请检查设备连接与权限。',
     scope_unavailable: '绑定项目已不再授权，请核对设备项目设置。',
     scope_forbidden: '当前范围未授权写入或执行，无法使用完全访问。',
@@ -28,7 +28,7 @@ export function runtimeErrorMessage(error) {
     session_scope_mismatch: '会话不属于当前项目，请重新选择会话。',
     worktree_required: '当前范围要求隔离 worktree，请勾选后提交新会话。',
     precheck_required: '每小时内重复执行的计划需要配置变化探测，或将间隔调至至少 3600 秒。',
-    probe_forbidden: '请先在“管理范围”中启用运行程序权限，再配置变化探测。',
+    probe_forbidden: '请先在“设备与项目”的执行设置中启用运行程序权限，再配置变化探测。',
     dedupe_conflict: '此提交标识已用于另一条指令，请核对指令后重新提交。',
   };
   return Object.hasOwn(messages, error?.code) ? messages[error.code] : textValue(error?.message) || '请求未完成，请检查连接后重试。';
@@ -38,7 +38,7 @@ export function runtimeStatus(state) {
   if (!state) return { tone: 'pending', label: '等待同步', description: '正在读取运行时配置与持久化记录。', ready: false };
   if (!state.enabled) return { tone: 'muted', label: '运行时已停用', description: '管理员尚未启用事件运行时。可查看已有记录；启用后才能提交事件。', ready: false };
   if (!state.configured) return { tone: 'warning', label: '等待 Runner 配置', description: '尚未完成 Runner 本地 CLI 执行配置。请检查设备连接、项目绑定和本机 CLI 登录；Server 无需配置模型 API。', ready: false };
-  return { tone: 'success', label: '运行时已就绪', description: 'Server 调度事件，Runner 在绑定项目内调用本地 CLI 执行。请确认设备在线且所选引擎已安装并登录；需要确认的操作会在左侧等待批准。', ready: true };
+  return { tone: 'success', label: '运行时已就绪', description: 'Server 调度事件，Runner 在绑定项目内调用本地 CLI 执行。请确认设备在线且所选引擎已安装并登录；需要确认的操作可在工作空间或“执行与输出”中处理。', ready: true };
 }
 
 export function approvalAvailability(approval, now = Date.now(), busy = false) {

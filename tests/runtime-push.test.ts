@@ -121,7 +121,7 @@ test('WebPush requires a positive ACK, sends minimal notifications and deduplica
   assert.equal(deliveries.length, 1);
   const sent = deliveries[0]!;
   for (const secret of ['secret-tool-output', 'secret-diff', 'secret-credential', 'private-project', 'runtime-session']) assert.ok(!sent.payload.includes(secret));
-  assert.equal(JSON.parse(sent.payload).url, '/#runtime');
+  assert.equal(JSON.parse(sent.payload).url, '/#workspaces');
   assert.match(JSON.parse(sent.payload).tag, /^homeagent-[a-f0-9]{64}$/);
   assert.equal(sent.options.contentEncoding, 'aes128gcm');
   assert.equal(sent.options.TTL, 3600);
@@ -363,7 +363,7 @@ test('the default WebPush transport actually encrypts the payload and signs a ve
   assert.ok(!encrypted.includes(Buffer.from('HomeAgent')));
   const ece = createRequire(import.meta.url)('http_ece') as { decrypt: (data: Buffer, options: object) => Buffer };
   const decrypted = JSON.parse(ece.decrypt(encrypted, { version: 'aes128gcm', privateKey: target.curve, authSecret: target.value.keys.auth }).toString());
-  assert.equal(decrypted.title, 'HomeAgent'); assert.equal(decrypted.url, '/#runtime');
+  assert.equal(decrypted.title, 'HomeAgent'); assert.equal(decrypted.url, '/#workspaces');
   const auth = /^vapid t=([^,]+), k=(.+)$/.exec(headers.Authorization)!;
   assert.ok(auth);
   const [encodedHeader, claims, signature] = auth[1]!.split('.'), publicKey = Buffer.from(auth[2]!, 'base64url');
@@ -419,12 +419,12 @@ test('the notification worker has no fetch cache and ignores hostile payload lin
   assert.equal(shown[0]!.title, 'HomeAgent');
   assert.ok(!shown[0]!.options.body.includes('secret'));
   assert.equal(shown[0]!.options.tag, 'homeagent-runtime');
-  assert.equal(shown[0]!.options.data.url, '/#runtime');
+  assert.equal(shown[0]!.options.data.url, '/#workspaces');
   listeners.get('notificationclick')!({ notification: { close() {}, data: { url: 'https://attacker.example' } }, waitUntil: (promise: Promise<void>) => { pending = promise; } });
   await pending;
-  assert.deepEqual(opened, [publicUrl + '/#runtime']);
+  assert.deepEqual(opened, [publicUrl + '/#workspaces']);
   const manifest = JSON.parse(await readFile(new URL('../public/manifest.webmanifest', import.meta.url), 'utf8'));
-  assert.equal(manifest.start_url, '/#runtime'); assert.equal(manifest.scope, '/'); assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.start_url, '/#workspaces'); assert.equal(manifest.scope, '/'); assert.equal(manifest.display, 'standalone');
   for (const icon of manifest.icons) assert.ok(icon.src.startsWith('/assets/'));
 });
 

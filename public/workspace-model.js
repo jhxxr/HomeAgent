@@ -6,6 +6,9 @@ const positive = value => Number.isSafeInteger(value) && value > 0;
 const uuid = value => typeof value === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 const statuses = ['accepted', 'running', 'blocked', 'stalled', 'budget_exhausted', 'completed'];
 const mediaTypes = ['text/plain', 'text/markdown', 'text/html', 'application/json', 'image/png', 'image/jpeg', 'image/webp'];
+const harnessNames = { codex: 'Codex', claude: 'Claude Code', pi: 'Pi' };
+const thinkingNames = { off: '关', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最大' };
+const modelIdPattern = /^[\w./:@-]{1,128}$/;
 export const workTime = value => typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 8640000000000000 ? value : 0;
 
 function readWork(value, detail = false) {
@@ -143,6 +146,53 @@ function lines(value, label) {
   return result;
 }
 
+/** Only the exact project's current report can supply selectable engines and models. */
+export function workspaceExecutionChoices({ scopeKey, scopeEngines, preference } = {}) {
+  const report = array(scopeEngines).find(item => item?.scopeKey === scopeKey), saved = object(preference);
+  const engines = Object.entries(harnessNames).filter(([id]) => array(report?.harnesses).includes(id)).map(([id, label]) => ({ id, label }));
+  const preferredHarness = engines.some(item => item.id === saved.preferredHarness) ? saved.preferredHarness : '';
+  const seen = new Set(), catalog = array(report?.models).filter(item => {
+    if (!preferredHarness || item?.harness !== preferredHarness || typeof item.id !== 'string' || !modelIdPattern.test(item.id) || preferredHarness === 'codex' && item.id !== 'default' || seen.has(item.id)) return false;
+    seen.add(item.id); return true;
+  });
+  const models = catalog.filter(item => item.id !== 'default').map(item => ({ id: item.id, label: workText(item.label) || item.id }));
+  const model = models.some(item => item.id === saved.model) ? saved.model : '';
+  const metadata = catalog.find(item => item.id === (model || 'default'));
+  // The other CLI adapters currently ignore thinking overrides.
+  const thinkingLevels = preferredHarness === 'pi' ? Object.entries(thinkingNames).filter(([id]) => array(metadata?.thinking).includes(id)).map(([id, label]) => ({ id, label })) : [];
+  const thinking = thinkingLevels.some(item => item.id === saved.thinking) ? saved.thinking : '';
+  const defaultHarness = engines.find(item => item.id === report?.defaultHarness);
+  return { engines, models, thinkingLevels, preference: { preferredHarness, model, thinking }, defaultLabel: defaultHarness ? `项目默认（${defaultHarness.label}）` : '项目默认' };
+}
+
+/** Changing execution choices must retain automation, budgets and module engine allowances. */
+export function workspaceExecutionPreferences(values, existing = {}) {
+  const selection = object(values), preferredHarness = workText(selection.preferredHarness), model = workText(selection.model), thinking = workText(selection.thinking);
+  if (selection.preferredHarness !== undefined && typeof selection.preferredHarness !== 'string' || preferredHarness && !Object.hasOwn(harnessNames, preferredHarness)) throw new Error('请选择当前项目已上报的引擎。');
+  if (selection.model !== undefined && typeof selection.model !== 'string' || model && (!preferredHarness || !modelIdPattern.test(model))) throw new Error('请先选择引擎，再选择有效的模型。');
+  if (selection.thinking !== undefined && typeof selection.thinking !== 'string' || thinking && (preferredHarness !== 'pi' || !Object.hasOwn(thinkingNames, thinking))) throw new Error('请选择当前模型支持的思考等级。');
+  const result = { ...object(existing) };
+  delete result.preferredHarness; delete result.model; delete result.thinking;
+  if (preferredHarness) {
+    result.preferredHarness = preferredHarness;
+    if (Array.isArray(result.allowedHarnesses) && !result.allowedHarnesses.includes(preferredHarness)) result.allowedHarnesses = [...result.allowedHarnesses, preferredHarness];
+  }
+  if (model && model !== 'default') result.model = model;
+  if (thinking) result.thinking = thinking;
+  return result;
+}
+
+export function workspaceExecutionSummary(preference) {
+  const saved = object(preference);
+  return `引擎：${Object.hasOwn(harnessNames, workText(saved.preferredHarness)) ? harnessNames[saved.preferredHarness] : '项目默认'}；模型：${workText(saved.model) || 'CLI 默认'}；思考等级：${Object.hasOwn(thinkingNames, workText(saved.thinking)) ? thinkingNames[saved.thinking] : '默认'}`;
+}
+
+export function workspacePreferencesRevisionInput(values, work) {
+  if (!positive(work?.revision)) throw new Error('请先读取当前要求版本。');
+  const preferences = workspaceExecutionPreferences(values, work.preferences);
+  return { expectedRevision: work.revision, request: `调整执行偏好。${workspaceExecutionSummary(preferences)}。`, preferences };
+}
+
 export function workspaceCreateInput(values) {
   const scopeKey = inputText(values.scopeKey, 180, '设备与项目');
   const goal = inputText(values.goal, 8000, '交付目标');
@@ -153,7 +203,7 @@ export function workspaceCreateInput(values) {
   return {
     scopeKey, title: Array.from(goal.split(/\r\n|\r|\n/)[0]).slice(0, 90).join(''), goal, plan,
     constraints: lines(values.constraints, '约束'), acceptanceConditions,
-    preferences: { automation: { allowFileWrites: values.allowFileWrites === true, allowDeclaredChecks: values.allowDeclaredChecks === true } },
+    preferences: { ...workspaceExecutionPreferences(values.execution), automation: { allowFileWrites: values.allowFileWrites === true, allowDeclaredChecks: values.allowDeclaredChecks === true } },
     tasks: [{ id: 'delivery', title: '完成目标并交回成果与验证记录', instructions: goal, kind: 'implementation', dependsOn: [], conditionIds: acceptanceConditions.map(condition => condition.id) }],
   };
 }
@@ -234,6 +284,7 @@ export function createWorkspaceRequests(makeKey) {
       const payload = { ...input, requestKey: makeKey() };
       tickets.set(channel, { signature, payload }); return payload;
     },
+    pending(channel) { return tickets.has(channel); },
     complete(channel) { tickets.delete(channel); },
     reject(channel, error) { if (error?.status >= 400 && error.status < 500 && error.status !== 408) tickets.delete(channel); },
   };

@@ -1,10 +1,10 @@
 # 云助手与本地 Agent 工作空间：实现与验收
 
-依据[已确认的产品决策](adr/0001-delivery-centered-web.md)与[术语表](../GLOSSARY.md)。本文件保留实现顺序与验收要求；工作空间、MCP 交接、隔离并行执行和成果验证已写入代码，真实云助手账号联调须单独验收。
+依据[产品决策](adr/0001-delivery-centered-web.md)与[术语表](../GLOSSARY.md)。工作空间、MCP 交接、隔离并行执行和成果验证已实现；真实云助手账号联调须单独验收。
 
 ## 实现入口
 
-[运行时入口](../src/server/runtime.ts)保留原有委托能力。[工作存储](../src/runtime/workspace-store.ts)关联目标、要求版本、执行与最终验证；[工作接口](../src/server/workspaces.ts)提供授权交接与成果读取。[工作空间页面](../src/server/workspace-view.ts)以成果和当前动作展开，旧会话页作为次级入口。
+[运行时](../src/server/runtime.ts)保留后端委托，[工作存储](../src/runtime/workspace-store.ts)和[接口](../src/server/workspaces.ts)保存目标、执行与验证。[工作空间](../src/server/workspace-view.ts)统一承接网页交办与追加要求，保存执行偏好。独立 Agent 页已移除；[管理组件](../src/server/runtime-management-view.ts)承接项目设置、旧会话只读记录、审批与通知。旧链接、通知和 PWA 打开工作空间。
 
 ## 实现顺序
 
@@ -21,6 +21,7 @@
 
 ## 验收要求
 
+- 网页交办统一使用工作空间；旧会话仅供查阅和处理已有审批，数据与后端委托保留。原生完全访问的网页入口退役，不并入自主工作流。
 - 关闭云对话、关闭网页或重启服务后，工作及进度仍可恢复；回执重放不会重复派活。
 - 完成一个模块后继续推进剩余工作；等待外部结果时不循环调用模型。
 - 新要求与执行回执同时到达时，保留各自的来源与要求版本，不将旧成果误报为新要求已完成。

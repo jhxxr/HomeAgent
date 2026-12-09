@@ -14,14 +14,14 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification('HomeAgent', {
     body: bodies.has(input?.body) ? input.body : '有新的运行时消息，请打开控制台查看。',
     tag, icon: '/assets/icon.png', badge: '/assets/favicon.svg',
-    data: { url: '/#runtime' },
+    data: { url: '/#workspaces' },
   }));
 });
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   // Ignore payload links, notification data and actions; always open our own console.
-  const destination = new URL('/#runtime', self.location.origin).href;
+  const destination = new URL('/#workspaces', self.location.origin).href;
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {

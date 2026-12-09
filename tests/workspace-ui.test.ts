@@ -11,9 +11,18 @@ import { dashboard } from '../src/server/dashboard.js';
 import { workCreateSchema, workRevisionSchema, workDecisionAnswerSchema, workResumeSchema } from '../src/shared/workspace.js';
 
 const source = (file: string) => readFile(new URL(`../${file}`, import.meta.url), 'utf8');
-const { artifactContentUrl, artifactSelectionLocation, createWorkspaceRequests, workConditions, workState, workspaceCreateInput, workspaceDecisionInput, workspaceDetail, workspaceList, workspaceReceipt, workspaceResumeInput, workspaceRevisionInput } = workspaceModel;
+const { artifactContentUrl, artifactSelectionLocation, createWorkspaceRequests, workConditions, workState, workspaceCreateInput, workspaceDecisionInput, workspaceDetail, workspaceList, workspaceReceipt, workspaceResumeInput, workspaceRevisionInput, workspaceExecutionChoices, workspaceExecutionPreferences, workspacePreferencesRevisionInput } = workspaceModel;
 const scopeA = 'runner-a:project', scopeB = 'runner-b:project';
 const scopes = [scopeA, scopeB].map((scopeKey, index) => ({ scopeKey, deviceId: `device-${index}`, projectId: 'project', enabled: true }));
+const executionReports = [
+  { scopeKey: scopeA, defaultHarness: 'codex', harnesses: ['codex', 'claude', 'pi'], models: [
+    { harness: 'codex', id: 'default' }, { harness: 'codex', id: 'unsupported-override' },
+    { harness: 'claude', id: 'same-model', label: 'Claude model', thinking: ['max'] },
+    { harness: 'pi', id: 'same-model', label: 'Pi <script>literal label</script>', thinking: ['high', 'low', 'unknown'] },
+    { harness: 'pi', id: 'provider/no-thinking' },
+  ] },
+  { scopeKey: scopeB, defaultHarness: 'pi', harnesses: ['pi'], models: [{ harness: 'pi', id: 'remote/model', thinking: ['medium'] }] },
+];
 function work(overrides: Record<string, any> = {}) {
   return {
     id: randomUUID(), scopeKey: scopeA, title: 'Deliver an installation guide', goal: 'Write and verify an installation guide.', plan: 'Read the current installation flow.\nWrite the guide and verify the commands.',
@@ -67,6 +76,42 @@ test('workspace forms produce the real strict backend contract and retain all co
   assert.equal(updated.acceptanceConditions?.[1]?.verification, 'artifact', 'retained conditions keep their verification mode');
   assert.ok(updated.tasks!.some(task => task.conditionIds.includes(updated.acceptanceConditions![2]!.id)));
   assert.throws(() => workspaceRevisionInput({ text: 'change', artifactId: randomUUID() }, owner));
+});
+
+test('execution choices use exact scoped reports and never invent models or ignored thinking overrides', () => {
+  const input = { scopeKey: scopeA, scopeEngines: executionReports, preference: { preferredHarness: 'pi', model: 'same-model', thinking: 'high' } }, before = structuredClone(input);
+  const choices = workspaceExecutionChoices(input);
+  assert.deepEqual(input, before); assert.deepEqual(choices.engines.map(item => item.id), ['codex', 'claude', 'pi']);
+  assert.deepEqual(choices.models.map(item => item.id), ['same-model', 'provider/no-thinking']);
+  assert.deepEqual(choices.thinkingLevels.map(item => item.id), ['low', 'high']); assert.equal(choices.preference.thinking, 'high');
+  assert.equal(choices.models[0].label, 'Pi <script>literal label</script>');
+  assert.deepEqual(workspaceExecutionChoices({ ...input, scopeKey: scopeB }).preference, { preferredHarness: 'pi', model: '', thinking: '' });
+  for (const scopeEngines of [undefined, null, [], [{ scopeKey: scopeA, models: executionReports[0].models }]]) {
+    const fallback = workspaceExecutionChoices({ ...input, scopeEngines });
+    assert.deepEqual(fallback.engines, []); assert.deepEqual(fallback.models, []); assert.deepEqual(fallback.preference, { preferredHarness: '', model: '', thinking: '' });
+  }
+  for (const preferredHarness of ['claude', 'codex']) {
+    const selected = workspaceExecutionChoices({ ...input, preference: { preferredHarness, model: 'same-model', thinking: 'max' } });
+    assert.deepEqual(selected.thinkingLevels, []); assert.equal(selected.preference.thinking, '');
+    if (preferredHarness === 'codex') assert.deepEqual(selected.models, []);
+  }
+  const malformed = workspaceExecutionChoices({ ...input, scopeEngines: [{ ...executionReports[0], models: [...executionReports[0].models, null, { harness: 'pi', id: '<img>' }, { harness: 'pi', id: 'same-model' }, { harness: 'other', id: 'bad' }] }] });
+  assert.deepEqual(malformed.models, choices.models);
+});
+
+test('execution preference revisions preserve automation and budgets and use the existing strict work contract', () => {
+  const owner = work({ preferences: { allowedHarnesses: ['claude'], preferredHarness: 'claude', model: 'old-model', thinking: 'high', automation: { allowFileWrites: true, allowDeclaredChecks: true }, maxRuns: 27, maxWallTimeMs: 700000, maxConcurrentTasks: 3 } });
+  const original = structuredClone(owner.preferences);
+  const selection = { preferredHarness: 'pi', model: 'same-model', thinking: 'low' };
+  const payload = workspacePreferencesRevisionInput(selection, owner), parsed = workRevisionSchema.parse({ ...payload, requestKey: randomUUID() });
+  assert.equal(parsed.expectedRevision, 1); assert.equal(parsed.preferences?.preferredHarness, 'pi'); assert.equal(parsed.preferences?.model, 'same-model'); assert.equal(parsed.preferences?.thinking, 'low');
+  assert.deepEqual(parsed.preferences?.allowedHarnesses, ['claude', 'pi']); assert.deepEqual(parsed.preferences?.automation, original.automation);
+  assert.equal(parsed.preferences?.maxRuns, 27); assert.equal(parsed.preferences?.maxWallTimeMs, 700000); assert.equal(parsed.preferences?.maxConcurrentTasks, 3); assert.deepEqual(owner.preferences, original);
+  const defaults = workspaceExecutionPreferences({}, original);
+  assert.equal(Object.hasOwn(defaults, 'preferredHarness'), false); assert.equal(Object.hasOwn(defaults, 'model'), false); assert.equal(Object.hasOwn(defaults, 'thinking'), false); assert.deepEqual(defaults.automation, original.automation);
+  const created = workCreateSchema.parse({ ...workspaceCreateInput({ scopeKey: scopeA, goal: 'Goal', acceptanceCriteria: 'Check', execution: selection, allowFileWrites: true }), requestKey: randomUUID() });
+  assert.equal(created.preferences.preferredHarness, 'pi'); assert.equal(created.preferences.model, 'same-model'); assert.equal(created.preferences.thinking, 'low'); assert.equal(created.preferences.automation.allowFileWrites, true);
+  for (const values of [{ preferredHarness: 'constructor' }, { preferredHarness: 'pi', model: 'bad model' }, { model: 'same-model' }, { preferredHarness: 'pi', thinking: 'turbo' }, { preferredHarness: 'claude', thinking: 'high' }]) assert.throws(() => workspaceExecutionPreferences(values));
 });
 
 test('only current revision evidence of the correct verification kind can complete a work', () => {
@@ -213,9 +258,11 @@ async function harness(t: any, initial: any[] = [work()], shell = false, search 
   const works = new Map<string, any>(initial.map(item => [item.id, item])), handlers = new Map<string, Function>(), calls: any[] = [], notifications: any[] = [], timers = new Map<number, { callback: Function; delay: number }>();
   let nextTimer = 1;
   const server: any = { scopes: structuredClone(scopes), enabled: true, configured: true, localCli: true, approvals: [] };
+  const runtime: any = { scopeEngines: structuredClone(executionReports), models: [{ harness: 'pi', id: 'global/stale-model', thinking: ['max'] }] };
   const api = async (url: string, payload?: any, options?: any) => {
     calls.push({ url, payload: payload === undefined ? undefined : structuredClone(payload), options });
     if (handlers.has(url)) return handlers.get(url)!(payload, options);
+    if (url === '/api/runtime/state' && payload === undefined) return structuredClone(runtime);
     const [path, query = ''] = url.split('?');
     if (path === '/api/workspaces' && payload === undefined) { const scopeKey = new URLSearchParams(query).get('scopeKey'); return structuredClone({ ...server, works: [...works.values()].filter(item => !scopeKey || item.scopeKey === scopeKey) }); }
     if (path === '/api/workspaces' && payload) {
@@ -225,7 +272,7 @@ async function harness(t: any, initial: any[] = [work()], shell = false, search 
     if (owner && payload === undefined) return { work: structuredClone(owner), runs: [], approvals: structuredClone(server.approvals) };
     throw Object.assign(new Error('No handler for ' + url), { status: 404 });
   };
-  const fullNavigations: string[] = [], runtimeVisibility: boolean[] = [], scopeFormRequests: string[] = [];
+  const fullNavigations: string[] = [], managementVisibility: boolean[] = [], scopeFormRequests: string[] = [];
   let currentHash = hash;
   const location = {
     pathname: '/', search,
@@ -251,11 +298,11 @@ async function harness(t: any, initial: any[] = [work()], shell = false, search 
     const code = (await source('public/console.js')).replace(/^import[^\n]+\r?\n/gm, '').replace(/^export /gm, '');
     const createShell = runInNewContext(code + '\ncreateConsole;', { ...consoleModel, document, location, history, window, setInterval() {} });
     const entry = (await source('public/dashboard.js')).replace(/^import[^\n]+\r?\n/gm, '');
-    document.getElementById('runtimeManageScopes').addEventListener('click', () => scopeFormRequests.push('runtimeManageScopes'));
+    document.getElementById('runtimeManageScopes')?.addEventListener('click', () => scopeFormRequests.push('runtimeManageScopes'));
     runInNewContext(entry, {
       document, location, history, window, AbortSignal,
       createConsole: (options: any) => { shellController = createShell(options); return shellController; },
-      createRuntimeConsole: () => ({ setVisible: (visible: boolean) => runtimeVisibility.push(visible), update() {}, refresh: async () => {} }),
+      createRuntimeManagement: () => ({ setVisible: (visible: boolean) => managementVisibility.push(visible), update() {}, refresh: async () => {}, openScopes: () => document.getElementById('runtimeManageScopes')?.click() }),
       createWorkspaceConsole: (options: any) => { controller = create({ ...options, api }); return controller; },
       createAssistControls: () => ({ update() {} }), createPermissionEditors: () => ({ update() {} }), createProjectTargets: () => ({ value: () => ({}) }),
       setTimeout() {}, clearTimeout() {},
@@ -276,7 +323,7 @@ async function harness(t: any, initial: any[] = [work()], shell = false, search 
   const $ = (id: string) => { const item = document.getElementById(id); assert.ok(item, id); return item as Element; };
   const key = (id: string) => { const item = body.querySelector(`[data-ws-key="${id}"]`); assert.ok(item, id); return item; };
   const fill = async (id: string, value: string) => { $(id).value = value; await $(id).emit('input'); };
-  return { $, key, fill, controller, shellController, location, works, handlers, calls, notifications, server, timers, document, fullNavigations, runtimeVisibility, scopeFormRequests,
+  return { $, key, fill, controller, shellController, location, works, handlers, calls, notifications, server, runtime, timers, document, fullNavigations, managementVisibility, scopeFormRequests,
     hashchange: async (value: string) => { location.hash = value; await settle(); },
     visibility: async (hidden: boolean) => { document.hidden = hidden; for (const listener of listeners.get('visibilitychange') ?? []) await listener(); await settle(); } };
 }
@@ -354,8 +401,144 @@ test('creation and scope switching preserve separate structured drafts through r
   assert.equal(workCreateSchema.safeParse(call.payload).success, true); assert.equal(h.$('wsDetail').hidden, false);
 });
 
+test('creation execution settings stay with their project and reset dependent choices when the engine changes', async t => {
+  const h = await harness(t, []);
+  const choose = async (id: string, value: string) => { h.$(id).value = value; await h.$(id).emit('change'); };
+  await h.$('wsNew').click(); await h.fill('wsGoal', 'Goal A'); await h.$('wsStartForm').emit('submit'); await h.fill('wsAcceptance', 'Check A');
+  assert.equal(h.$('wsStartHarness').value, ''); assert.equal(h.$('wsStartModel').value, ''); assert.equal(h.$('wsStartThinking').value, '');
+  assert.equal(h.$('wsStartModel').disabled, true); assert.match(h.$('wsStartHarness').options[0].textContent, /项目默认.*Codex/);
+  await choose('wsStartHarness', 'pi'); await choose('wsStartModel', 'same-model'); await choose('wsStartThinking', 'high');
+  assert.deepEqual(h.$('wsStartModel').options.map(item => item.value), ['', 'same-model', 'provider/no-thinking']);
+  assert.equal(h.$('wsStartModel').querySelectorAll('script').length, 0); assert.match(h.$('wsStartModel').textContent, /Pi <script>literal label<\/script>/);
+  h.$('wsAllowFileWrites').checked = true; await h.$('wsAllowFileWrites').emit('change'); h.$('wsStartModel').focus();
+  await h.controller.refresh(); assert.equal(h.$('wsStartThinking').value, 'high'); assert.equal(h.document.activeElement, h.$('wsStartModel'));
+  await choose('wsStartScope', scopeB); await settle(); assert.equal(h.$('wsStartHarness').value, ''); assert.equal(h.$('wsGoal').value, '');
+  await h.fill('wsGoal', 'Goal B'); await h.$('wsStartForm').emit('submit'); await h.fill('wsAcceptance', 'Check B'); await choose('wsStartHarness', 'pi');
+  assert.deepEqual(h.$('wsStartModel').options.map(item => item.value), ['', 'remote/model']); await choose('wsStartModel', 'remote/model'); await choose('wsStartThinking', 'medium');
+  await choose('wsStartScope', scopeA); await settle();
+  assert.equal(h.$('wsGoal').value, 'Goal A'); assert.equal(h.$('wsStartHarness').value, 'pi'); assert.equal(h.$('wsStartModel').value, 'same-model'); assert.equal(h.$('wsStartThinking').value, 'high'); assert.equal(h.$('wsAllowFileWrites').checked, true);
+  await choose('wsStartHarness', 'claude'); assert.equal(h.$('wsStartModel').value, ''); assert.equal(h.$('wsStartThinking').value, '');
+  await choose('wsStartModel', 'same-model'); assert.equal(h.$('wsStartThinking').disabled, true);
+  await choose('wsStartHarness', 'pi'); assert.equal(h.$('wsStartModel').value, ''); await choose('wsStartModel', 'same-model'); await choose('wsStartThinking', 'low');
+  await h.$('wsStartForm').emit('submit'); await settle();
+  const posted = h.calls.find(call => call.url === '/api/workspaces' && call.payload), preferences = workCreateSchema.parse(posted.payload).preferences;
+  assert.equal(preferences.preferredHarness, 'pi'); assert.equal(preferences.model, 'same-model'); assert.equal(preferences.thinking, 'low'); assert.equal(preferences.automation.allowFileWrites, true);
+  assert.match(h.$('wsExecutionSummary').textContent, /Pi.*same-model.*低/);
+  assert.ok(h.calls.every(call => call.url !== '/api/runtime/events' && !call.url.includes('/runtime/sessions')));
+});
+
+test('capability changes clear unsupported execution drafts and missing reports use only CLI defaults', async t => {
+  const h = await harness(t, []);
+  const choose = async (id: string, value: string) => { h.$(id).value = value; await h.$(id).emit('change'); };
+  await h.$('wsNew').click(); await h.fill('wsGoal', 'Preserve the plan'); await h.$('wsStartForm').emit('submit'); await h.fill('wsAcceptance', 'Check');
+  await choose('wsStartHarness', 'pi'); await choose('wsStartModel', 'same-model'); await choose('wsStartThinking', 'high');
+  h.runtime.scopeEngines[0].models.find((item: any) => item.harness === 'pi' && item.id === 'same-model').thinking = ['low']; await h.controller.refresh();
+  assert.equal(h.$('wsStartModel').value, 'same-model'); assert.equal(h.$('wsStartThinking').value, ''); assert.deepEqual(h.$('wsStartThinking').options.map(item => item.value), ['', 'low']);
+  assert.match(h.$('wsStartExecutionNote').textContent, /未上报原选择/);
+  h.runtime.scopeEngines[0].harnesses = ['claude']; await h.controller.refresh();
+  assert.equal(h.$('wsStartHarness').value, ''); assert.equal(h.$('wsStartModel').value, ''); assert.equal(h.$('wsStartThinking').value, '');
+  assert.deepEqual(h.$('wsStartHarness').options.map(item => item.value), ['', 'claude']);
+  h.runtime.scopeEngines = structuredClone(executionReports); await h.controller.refresh();
+  assert.equal(h.$('wsStartHarness').value, ''); assert.equal(h.$('wsStartModel').value, '', 'restoring a report cannot revive a stale engine selection');
+  await choose('wsStartHarness', 'pi'); await choose('wsStartModel', 'same-model');
+  h.handlers.set('/api/runtime/state', () => { throw new Error('No capability report'); }); await h.controller.refresh();
+  assert.equal(h.$('wsStartHarness').value, 'pi'); assert.equal(h.$('wsStartModel').value, 'same-model');
+  assert.equal(h.$('wsStartSubmit').disabled, true);
+  assert.match(h.$('wsStartExecutionNote').textContent, /暂时无法读取.*保留选择与草稿/); assert.equal(h.$('wsGoal').value, 'Preserve the plan');
+  await h.$('wsStartForm').emit('submit'); assert.equal(h.calls.filter(call => call.payload).length, 0);
+  h.handlers.delete('/api/runtime/state'); await h.controller.refresh();
+  assert.equal(h.$('wsStartHarness').value, 'pi'); assert.equal(h.$('wsStartModel').value, 'same-model'); assert.equal(h.$('wsStartSubmit').disabled, false);
+  delete h.runtime.scopeEngines; await h.controller.refresh();
+  assert.equal(h.$('wsStartHarness').value, ''); assert.equal(h.$('wsStartModel').options.length, 1); assert.match(h.$('wsStartExecutionNote').textContent, /尚未上报/);
+  await h.$('wsStartForm').emit('submit'); await settle();
+  const posted = h.calls.find(call => call.url === '/api/workspaces' && call.payload);
+  assert.equal(Object.hasOwn(posted.payload.preferences, 'preferredHarness'), false); assert.equal(Object.hasOwn(posted.payload.preferences, 'model'), false); assert.equal(Object.hasOwn(posted.payload.preferences, 'thinking'), false);
+});
+
+test('temporary execution report failures preserve edited and saved work preferences until a successful reread', async t => {
+  const owner = completed(); owner.preferences = { ...owner.preferences, preferredHarness: 'pi', model: 'same-model', thinking: 'low' };
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
+  h.$('wsPreferencesThinking').value = 'high'; await h.$('wsPreferencesThinking').emit('change');
+  h.handlers.set('/api/runtime/state', () => { throw Object.assign(new Error('Temporary capability outage'), { status: 503 }); });
+  await h.controller.refresh();
+  assert.equal(h.$('wsPreferencesHarness').value, 'pi'); assert.equal(h.$('wsPreferencesModel').value, 'same-model'); assert.equal(h.$('wsPreferencesThinking').value, 'high');
+  assert.equal(h.$('wsPreferencesSubmit').disabled, true); assert.equal(h.$('wsPreferencesReset').disabled, true);
+  await h.$('wsPreferencesForm').emit('submit'); assert.equal(h.calls.filter(call => call.payload).length, 0);
+  assert.equal(owner.preferences.thinking, 'low');
+  h.handlers.delete('/api/runtime/state'); await h.controller.refresh();
+  assert.equal(h.$('wsPreferencesThinking').value, 'high'); assert.equal(h.$('wsPreferencesSubmit').disabled, false);
+  const route = `/api/workspaces/${owner.id}/revisions`;
+  h.handlers.set(route, (payload: any) => { owner.revision++; owner.updatedAt += 10; owner.preferences = payload.preferences; return { work: structuredClone(owner), inserted: true }; });
+  await h.$('wsPreferencesForm').emit('submit'); await settle();
+  const saved = h.calls.find(call => call.url === route && call.payload).payload.preferences;
+  assert.equal(saved.preferredHarness, 'pi'); assert.equal(saved.model, 'same-model'); assert.equal(saved.thinking, 'high');
+});
+
+test('detail execution settings create one guarded work revision and retain automation, allowances and a requirement draft', async t => {
+  const owner = completed(); owner.preferences = { allowedHarnesses: ['claude'], preferredHarness: 'claude', model: 'same-model', automation: { allowFileWrites: true, allowDeclaredChecks: true }, maxRuns: 29, maxWallTimeMs: 700000, maxConcurrentTasks: 3 };
+  const h = await harness(t, [owner]), choose = async (id: string, value: string) => { h.$(id).value = value; await h.$(id).emit('change'); };
+  await h.controller.openWorkspace(owner.id, scopeA); await h.$('wsReviseArtifact').click(); await h.fill('wsRevisionText', 'Keep this requirement draft');
+  const frame = h.$('wsArtifactContent').querySelector('iframe'); await h.$('wsOpenContext').click(); h.$('wsExecutionSettings').open = true;
+  assert.equal(h.$('wsPreferencesHarness').value, 'claude'); assert.equal(h.$('wsPreferencesModel').value, 'same-model'); assert.equal(h.$('wsPreferencesSubmit').disabled, true);
+  await choose('wsPreferencesHarness', 'pi'); await choose('wsPreferencesModel', 'same-model'); await choose('wsPreferencesThinking', 'high'); h.$('wsPreferencesModel').focus(); await h.controller.refresh();
+  assert.equal(h.document.activeElement, h.$('wsPreferencesModel')); assert.equal(h.$('wsPreferencesThinking').value, 'high');
+  const route = `/api/workspaces/${owner.id}/revisions`, pending = deferred(); let sent: any;
+  h.handlers.set(route, (payload: any) => { sent = workRevisionSchema.parse(payload); return pending.promise; });
+  const saving = h.$('wsPreferencesForm').emit('submit'); await settle(); await h.$('wsPreferencesForm').emit('submit');
+  const posts = h.calls.filter(call => call.url === route && call.payload); assert.equal(posts.length, 1); assert.equal(sent.expectedRevision, 1); assert.ok(sent.requestKey);
+  assert.equal(h.$('wsPreferencesSubmit').disabled, true); assert.equal(h.$('wsRevisionSubmit').disabled, true);
+  assert.deepEqual(sent.preferences.automation, owner.preferences.automation); assert.deepEqual(sent.preferences.allowedHarnesses, ['claude', 'pi']); assert.equal(sent.preferences.maxRuns, 29); assert.equal(sent.preferences.maxWallTimeMs, 700000); assert.equal(sent.preferences.maxConcurrentTasks, 3);
+  owner.revision = 2; owner.updatedAt = 600; owner.preferences = sent.preferences; pending.resolve({ work: structuredClone(owner), inserted: true }); await saving; await settle();
+  assert.equal(h.$('wsRevisionText').value, 'Keep this requirement draft'); assert.equal(h.$('wsArtifactContent').querySelector('iframe'), frame); assert.equal(h.$('wsContextDrawer').open, true);
+  assert.match(h.$('wsExecutionSummary').textContent, /Pi.*same-model.*高/); assert.match(h.$('wsDetailStatus').textContent, /第 2 版/);
+  await h.$('wsPreferencesReset').click();
+  h.handlers.set(route, (payload: any) => { workRevisionSchema.parse(payload); owner.revision = 3; owner.updatedAt = 700; owner.preferences = payload.preferences; return { work: structuredClone(owner), inserted: true }; });
+  await h.$('wsPreferencesForm').emit('submit'); await settle();
+  const last = h.calls.filter(call => call.url === route && call.payload).at(-1).payload;
+  assert.equal(last.expectedRevision, 2); assert.equal(Object.hasOwn(last.preferences, 'preferredHarness'), false); assert.equal(Object.hasOwn(last.preferences, 'model'), false); assert.equal(Object.hasOwn(last.preferences, 'thinking'), false);
+  assert.deepEqual(last.preferences.automation, { allowFileWrites: true, allowDeclaredChecks: true }); assert.equal(last.preferences.maxRuns, 29); assert.equal(h.$('wsRevisionText').value, 'Keep this requirement draft');
+  assert.ok(h.calls.every(call => call.url !== '/api/runtime/events' && !call.url.includes('/runtime/sessions')));
+});
+
+test('execution preference conflicts retain the draft and merge the latest other preferences before retrying', async t => {
+  const owner = work({ preferences: { allowedHarnesses: ['pi'], preferredHarness: 'pi', model: 'same-model', thinking: 'low', automation: { allowFileWrites: true, allowDeclaredChecks: false }, maxRuns: 12, maxWallTimeMs: 3600000 } });
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
+  h.$('wsPreferencesThinking').value = 'high'; await h.$('wsPreferencesThinking').emit('change');
+  const route = `/api/workspaces/${owner.id}/revisions`; let attempts = 0;
+  h.handlers.set(route, (payload: any) => {
+    workRevisionSchema.parse(payload);
+    if (++attempts === 1) { owner.revision = 2; owner.updatedAt = 600; owner.preferences.automation = { allowFileWrites: false, allowDeclaredChecks: true }; owner.preferences.maxRuns = 41; throw Object.assign(new Error('A newer requirement'), { status: 409, code: 'revision_conflict' }); }
+    owner.revision = 3; owner.updatedAt = 700; owner.preferences = payload.preferences; return { work: structuredClone(owner), inserted: true };
+  });
+  await h.$('wsPreferencesForm').emit('submit'); await settle();
+  assert.equal(h.$('wsPreferencesThinking').value, 'high'); assert.match(h.$('wsPreferencesStatus').textContent, /草稿已保留/); assert.match(h.$('wsPreferencesRevision').textContent, /第 1 版.*第 2 版/);
+  await h.$('wsPreferencesForm').emit('submit'); await settle();
+  const posts = h.calls.filter(call => call.url === route && call.payload);
+  assert.equal(posts.length, 2); assert.equal(posts[0].payload.expectedRevision, 1); assert.equal(posts[1].payload.expectedRevision, 2); assert.notEqual(posts[0].payload.requestKey, posts[1].payload.requestKey);
+  assert.deepEqual(posts[1].payload.preferences.automation, { allowFileWrites: false, allowDeclaredChecks: true }); assert.equal(posts[1].payload.preferences.maxRuns, 41); assert.equal(posts[1].payload.preferences.thinking, 'high');
+});
+
+test('an ambiguous preference save retains its full original request across newer work and capability reports', async t => {
+  const owner = work({ preferences: { allowedHarnesses: ['pi'], preferredHarness: 'pi', model: 'same-model', thinking: 'low', automation: { allowFileWrites: true, allowDeclaredChecks: false }, maxRuns: 12, maxWallTimeMs: 3600000 } });
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
+  h.$('wsPreferencesThinking').value = 'high'; await h.$('wsPreferencesThinking').emit('change');
+  const route = `/api/workspaces/${owner.id}/revisions`; let attempts = 0;
+  h.handlers.set(route, (payload: any) => {
+    if (++attempts === 1) { owner.revision = 2; owner.updatedAt = 600; owner.preferences = { ...payload.preferences, maxRuns: 44 }; throw new Error('Response lost after saving'); }
+    return { work: structuredClone(owner), inserted: false };
+  });
+  await h.$('wsPreferencesForm').emit('submit'); assert.match(h.$('wsPreferencesStatus').textContent, /沿用原版本/);
+  for (const thinking of ['low', 'high']) { h.$('wsPreferencesThinking').value = thinking; await h.$('wsPreferencesThinking').emit('change'); }
+  h.runtime.scopeEngines = []; await h.controller.refresh();
+  assert.equal(h.$('wsPreferencesHarness').value, ''); assert.equal(h.$('wsPreferencesModel').value, '');
+  await h.$('wsPreferencesForm').emit('submit'); await settle();
+  const posts = h.calls.filter(call => call.url === route && call.payload); assert.equal(posts.length, 2); assert.deepEqual(posts[0].payload, posts[1].payload);
+  assert.equal(posts[1].payload.expectedRevision, 1); assert.equal(posts[1].payload.preferences.maxRuns, 12); assert.equal(posts[1].payload.preferences.preferredHarness, 'pi'); assert.equal(posts[1].payload.preferences.thinking, 'high');
+});
+
 test('an uncertain create retries the exact saved request instead of duplicating work', async t => {
   const h = await harness(t, []); await h.$('wsNew').click(); await h.fill('wsGoal', 'A goal'); await h.$('wsStartForm').emit('submit'); await h.fill('wsAcceptance', 'Verified check');
+  for (const [id, value] of [['wsStartHarness', 'pi'], ['wsStartModel', 'same-model'], ['wsStartThinking', 'high']]) { h.$(id!).value = value!; await h.$(id!).emit('change'); }
   let attempts = 0, accepted: any;
   h.handlers.set('/api/workspaces', (payload: any) => {
     if (!payload) return { ...h.server, works: [...h.works.values()] };
@@ -364,9 +547,9 @@ test('an uncertain create retries the exact saved request instead of duplicating
   });
   await h.$('wsStartForm').emit('submit');
   assert.equal(h.$('wsGoal').value, 'A goal'); assert.equal(h.$('wsStartSubmit').disabled, false);
-  await h.controller.refresh(); await h.$('wsStartForm').emit('submit'); await settle();
+  h.runtime.scopeEngines = []; await h.controller.refresh(); assert.equal(h.$('wsStartHarness').value, ''); await h.$('wsStartForm').emit('submit'); await settle();
   const submissions = h.calls.filter(call => call.url === '/api/workspaces' && call.payload);
-  assert.equal(submissions.length, 2); assert.deepEqual(submissions[0].payload, submissions[1].payload); assert.equal(h.works.size, 1);
+  assert.equal(submissions.length, 2); assert.deepEqual(submissions[0].payload, submissions[1].payload); assert.equal(h.works.size, 1); assert.equal(submissions[1].payload.preferences.thinking, 'high');
 });
 
 test('revision drafts survive an external update and conflicts, and the retry targets the current revision', async t => {
@@ -614,8 +797,8 @@ test('initial decision order uses demonstrable downstream dependencies and keeps
 test('all main views use direct same-shell tabs with keyboard navigation, titles and visibility gating', async t => {
   const h = await harness(t, [completed()], true), nav = h.document.querySelector('.console-nav');
   const tabs = nav.querySelectorAll('[data-console-view]');
-  const views = ['overview', 'runtime', 'workspaces', 'devices', 'jobs', 'access', 'activity', 'settings'];
-  const titles: Record<string, string> = { overview: '设备总览', runtime: 'Agent', workspaces: '工作空间', devices: '设备与项目', jobs: '执行与输出', access: '客户端访问', activity: '操作记录', settings: '连接与安全' };
+  const views = ['overview', 'workspaces', 'devices', 'jobs', 'access', 'activity', 'settings'];
+  const titles: Record<string, string> = { overview: '设备总览', workspaces: '工作空间', devices: '设备与项目', jobs: '执行与输出', access: '客户端访问', activity: '操作记录', settings: '连接与安全' };
   assert.deepEqual(tabs.map((tab: any) => tab.dataset.consoleView), views);
   for (const tab of tabs) assert.equal(tab.closest('[role="tablist"]'), tabs[0].closest('[role="tablist"]'));
   const shell = ['.console-topbar', '.console-kpis', '.console-nav', '.console-view-heading', '.console-footer'].map(selector => ({ selector, element: h.document.querySelector(selector) }));
@@ -623,7 +806,7 @@ test('all main views use direct same-shell tabs with keyboard navigation, titles
   const selected = (view: string) => {
     assert.equal(h.shellController.view, view); assert.equal(h.document.body.dataset.consoleView, view); assert.equal(h.location.hash, `#${view}`);
     assert.equal(h.document.title, `${titles[view]} · HomeAgent`); assert.equal(h.$('viewTitle').textContent, titles[view]);
-    assert.equal(h.runtimeVisibility.at(-1), view === 'runtime', `${view} gates the runtime controller`);
+    assert.equal(h.managementVisibility.at(-1), ['devices', 'jobs', 'settings'].includes(view), `${view} gates project administration and history`);
     for (const panel of panels) {
       assert.equal(h.$(panel.id), panel, 'navigation retains the existing panel DOM');
       assert.equal(panel.hidden, panel.dataset.consolePanel !== view);
@@ -643,7 +826,7 @@ test('all main views use direct same-shell tabs with keyboard navigation, titles
     assert.equal(h.location.pathname, '/'); assert.deepEqual(h.fullNavigations, []);
   };
   selected('overview'); assert.equal(h.calls.length, 0, 'the default overview does not start workspace polling');
-  for (const view of ['runtime', 'workspaces', 'devices', 'overview', ...views.slice(3), 'overview']) {
+  for (const view of ['workspaces', 'devices', 'overview', ...views.slice(2), 'overview']) {
     const tab = tabs.find((item: any) => item.dataset.consoleView === view);
     const event = await tab.click(); await settle();
     assert.equal(event.defaultPrevented, true); selected(view);
@@ -656,28 +839,28 @@ test('all main views use direct same-shell tabs with keyboard navigation, titles
   assert.equal(h.document.querySelector('a[data-console-view="runtime"]'), undefined);
   const createToken = h.$('console-view-settings').querySelector('a[data-view-link]');
   assert.equal(createToken.getAttribute('href'), '#access');
-  await tabs[7].click(); await settle(); await createToken.click(); await settle(); selected('access');
+  await tabs.at(-1).click(); await settle(); await createToken.click(); await settle(); selected('access');
   tabs[0].focus();
-  for (const [key, view] of [['ArrowRight', 'runtime'], ['ArrowRight', 'workspaces'], ['End', 'settings'], ['ArrowRight', 'overview'], ['ArrowLeft', 'settings'], ['Home', 'overview']]) {
+  for (const [key, view] of [['ArrowRight', 'workspaces'], ['ArrowRight', 'devices'], ['End', 'settings'], ['ArrowRight', 'overview'], ['ArrowLeft', 'settings'], ['Home', 'overview']]) {
     await h.document.activeElement.emit('keydown', { key }); await settle(); selected(view!);
     assert.equal(h.document.activeElement, tabs.find((tab: any) => tab.dataset.consoleView === view));
   }
-  await tabs[2].click(); await settle(); await h.controller.openWorkspace([...h.works.keys()][0], scopeA); h.$('wsTitle').focus();
-  h.shellController.showView('runtime'); await settle(); selected('runtime');
-  assert.ok([h.$('console-view-runtime'), h.$('viewTitle')].includes(h.document.activeElement), 'leaving a workspace moves focus into the selected shell view');
+  await tabs[1].click(); await settle(); await h.controller.openWorkspace([...h.works.keys()][0], scopeA); h.$('wsTitle').focus();
+  h.shellController.showView('jobs'); await settle(); selected('jobs');
+  assert.ok([h.$('console-view-jobs'), h.$('viewTitle')].includes(h.document.activeElement), 'leaving a workspace moves focus into the selected shell view');
   assert.equal(h.document.activeElement.closest('[hidden]'), undefined);
 });
 
-test('Agent and workspace deep links and legacy hashes stay in-place while missing and unknown hashes select Overview', async t => {
-  for (const [hash, view] of [['', 'overview'], ['#not-a-view', 'overview'], ['#__proto__', 'overview'], ['#constructor', 'overview'], ['#runtime', 'runtime'], ['#console-view-runtime', 'runtime'], ['#workspaces', 'workspaces'], ['#devices-section', 'devices'], ['#jobs-section', 'jobs'], ['#access-section', 'access'], ['#audit-section', 'activity'], ['#audit', 'activity']]) {
+test('old Agent links redirect to Workspaces while management aliases and Overview defaults remain available', async t => {
+  for (const [hash, view] of [['', 'overview'], ['#not-a-view', 'overview'], ['#__proto__', 'overview'], ['#constructor', 'overview'], ['#runtime', 'workspaces'], ['#console-view-runtime', 'workspaces'], ['#workspaces', 'workspaces'], ['#devices-section', 'devices'], ['#jobs-section', 'jobs'], ['#access-section', 'access'], ['#audit-section', 'activity'], ['#audit', 'activity']]) {
     await t.test(hash || '/', async t => {
       const h = await harness(t, [work()], true, '', hash);
       assert.equal(h.shellController.view, view); assert.equal(h.location.hash, `#${view}`); assert.equal(h.$(`console-view-${view}`).hidden, false);
-      assert.equal(h.runtimeVisibility.at(-1), view === 'runtime'); assert.deepEqual(h.fullNavigations, []);
+      assert.equal(h.managementVisibility.at(-1), ['devices', 'jobs', 'settings'].includes(view!)); assert.deepEqual(h.fullNavigations, []);
       await h.hashchange('#runtime');
-      assert.equal(h.shellController.view, 'runtime'); assert.equal(h.document.title, 'Agent · HomeAgent'); assert.equal(h.runtimeVisibility.at(-1), true);
+      assert.equal(h.shellController.view, 'workspaces'); assert.equal(h.document.title, '工作空间 · HomeAgent'); assert.equal(h.managementVisibility.at(-1), false);
       await h.hashchange('#unknown');
-      assert.equal(h.shellController.view, 'overview'); assert.equal(h.document.title, '设备总览 · HomeAgent'); assert.equal(h.runtimeVisibility.at(-1), false);
+      assert.equal(h.shellController.view, 'overview'); assert.equal(h.document.title, '设备总览 · HomeAgent'); assert.equal(h.managementVisibility.at(-1), false);
       assert.deepEqual(h.fullNavigations, []);
     });
   }
@@ -691,8 +874,8 @@ test('workspace query restoration, opening and scope management remain inside th
   assert.equal(h.location.hash, '#workspaces'); assert.equal(h.$('wsDetail').hidden, false); assert.equal(h.$('wsTitle').textContent, owner.title);
   assert.equal(new URLSearchParams(h.location.search).get('work'), owner.id); assert.equal(new URLSearchParams(h.location.search).get('layout'), 'compact');
   const frame = h.$('wsArtifactContent').querySelector('iframe'); assert.ok(frame);
-  await h.document.querySelector('.console-nav').querySelector('[data-console-view="runtime"]').click(); await settle();
-  assert.equal(h.location.search, search); assert.equal(h.runtimeVisibility.at(-1), true);
+  await h.document.querySelector('.console-nav').querySelector('[data-console-view="jobs"]').click(); await settle();
+  assert.equal(h.location.search, search); assert.equal(h.managementVisibility.at(-1), true);
   await h.document.querySelector('.console-nav').querySelector('[data-console-view="workspaces"]').click(); await settle();
   assert.equal(h.$('wsArtifactContent').querySelector('iframe'), frame); assert.equal(h.$('wsDetail').hidden, false);
   await h.$('wsBack').click(); await settle(); assert.equal(h.location.search, '?layout=compact'); assert.equal(h.location.hash, '#workspaces');
@@ -700,8 +883,8 @@ test('workspace query restoration, opening and scope management remain inside th
   const reloaded = await harness(t, [owner], true, h.location.search, '#workspaces');
   assert.equal(reloaded.$('wsDetail').hidden, false); assert.equal(reloaded.$('wsTitle').textContent, owner.title); assert.equal(reloaded.location.hash, '#workspaces');
   await h.$('wsManageScopes').click(); await settle();
-  assert.equal(h.shellController.view, 'runtime'); assert.equal(h.location.hash, '#runtime'); assert.equal(h.document.title, 'Agent · HomeAgent');
-  assert.equal(h.$('console-view-runtime').hidden, false); assert.equal(h.$('console-view-workspaces').hidden, true); assert.equal(h.runtimeVisibility.at(-1), true);
+  assert.equal(h.shellController.view, 'devices'); assert.equal(h.location.hash, '#devices'); assert.equal(h.document.title, '设备与项目 · HomeAgent');
+  assert.equal(h.$('console-view-devices').hidden, false); assert.equal(h.$('console-view-workspaces').hidden, true); assert.equal(h.managementVisibility.at(-1), true);
   assert.deepEqual(h.scopeFormRequests, ['runtimeManageScopes']); assert.deepEqual(h.fullNavigations, []);
 });
 

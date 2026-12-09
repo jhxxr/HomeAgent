@@ -1,6 +1,6 @@
 {
   "name": "homeagent-server",
-  "version": "2.3.3",
+  "version": "2.4.0",
   "type": "module",
   "description": "Event-driven self-hosted agent runtime, MCP access and outbound Runner dashboard",
   "license": "MIT",

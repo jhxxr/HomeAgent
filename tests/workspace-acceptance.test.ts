@@ -213,7 +213,7 @@ test('workspace acceptance: a handoff credential remains confined to one work ev
 
 // A deterministic protocol peer tests the real Server/HTTP/MCP receipt path.
 // It does not invoke a model, execute verification commands or claim live-client acceptance.
-async function protocolPeer(t: TestContext, h: Awaited<ReturnType<typeof harness>>) {
+async function protocolPeer(t: TestContext, h: Awaited<ReturnType<typeof harness>>, harnesses: Array<'claude' | 'codex' | 'pi'> = ['codex']) {
   const deviceId = h.devices[0]!, token = randomUUID();
   const device = h.server.store.get<Device>('devices', deviceId)!;
   device.tokenHash = hash(token); h.server.store.put('devices', deviceId, device);
@@ -247,8 +247,8 @@ async function protocolPeer(t: TestContext, h: Awaited<ReturnType<typeof harness
   await waitFor(() => all.some(frame => frame.type === 'welcome'));
   await waitFor(() => h.server.store.get<Device>('devices', deviceId)?.permissionAppliedRevision === 0);
   send({ type: 'runner.hello', runnerId: deviceId, platform: process.platform,
-    harnesses: [{ kind: 'codex', executablePath: process.execPath, version: 'acceptance-fixture' }], workspaces: { workspace: h.root } });
-  await waitFor(() => h.server.hub.localHarnessInfo(deviceId)?.harnesses.includes('codex'));
+    harnesses: harnesses.map(kind => ({ kind, executablePath: process.execPath, version: 'acceptance-fixture' })), workspaces: { workspace: h.root } });
+  await waitFor(() => harnesses.every(kind => h.server.hub.localHarnessInfo(deviceId)?.harnesses.includes(kind)));
   const complete = (frame: RunExecute, result: WorkResult, outcome: 'completed' | 'failed' | 'cancelled' = 'completed') => send({
     type: 'run.finished', eventId: frame.eventId, sessionId: frame.sessionId,
     outcome, finalText: 'Structured acceptance fixture receipt', workResult: result,
@@ -319,6 +319,24 @@ async function settled(h: Awaited<ReturnType<typeof harness>>, id: string, statu
     return detail.work.status === status ? detail.work : undefined;
   }, 15_000);
 }
+
+test('workspace acceptance: fixed module engines never inherit another preferred engine model or thinking settings', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h, ['claude', 'pi']);
+  const response = await h.request('/api/workspaces', {
+    ...h.plan('Mixed engine preferences'),
+    tasks: [{ id: 'implement', title: 'Fixed Claude module', instructions: 'Preserve the explicit module engine', harness: 'claude', conditionIds: ['preview'] }],
+    preferences: { allowedHarnesses: ['claude', 'pi'], preferredHarness: 'pi', model: 'fixture/pi-model', thinking: 'high', maxRuns: 4 },
+  });
+  assert.equal(response.status, 201, await response.clone().text());
+  const work = (await response.json() as WorkResponse).work;
+  const module = await waitFor(() => peer.runs.find(run => run.work?.workId === work.id && run.work.taskId === 'implement'));
+  assert.equal(module.harness, 'claude'); assert.equal(module.model, undefined); assert.equal(module.thinking, undefined);
+  peer.complete(module, verifiedResult(module, '<p>Claude module result</p>'));
+  const delivery = await waitFor(() => peer.runs.find(run => run.work?.workId === work.id && run.work.delivery));
+  assert.equal(delivery.harness, 'pi'); assert.equal(delivery.model, 'fixture/pi-model'); assert.equal(delivery.thinking, 'high');
+  peer.complete(delivery, verifiedResult(delivery, '<p>Verified final result</p>'));
+  assert.equal((await settled(h, work.id, 'completed')).tasks.find(task => task.id === 'implement')?.harness, 'claude');
+});
 
 test('workspace acceptance: an obsolete Runner result cannot finish revised work; captured artifacts are confined', async t => {
   const h = await harness(t), peer = await protocolPeer(t, h), cloud = await h.connect();

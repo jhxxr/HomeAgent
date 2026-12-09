@@ -38,13 +38,13 @@
 
 An outbound **Runner** connects to your **HomeAgent Server** and launches locally installed, signed-in Claude Code, Codex, or Pi. The Server queues work and keeps session pointers, approvals, timers, shared memory, and delivery records. In local CLI mode, the Server needs no model API key; the CLI's own model provider still receives the prompts and tool results it is sent.
 
-> **In v2.3.3:** The Dashboard opens on **Device Overview**. **Agent** and **Workspaces** are direct tabs in the same console. Use Workspaces to hand off a complete plan, inspect artifacts, select a location to request a change, and handle one decision at a time. Independent modules run in isolated worktrees; a combined result must pass its saved acceptance conditions before completion. See the [release notes](CHANGELOG.md) and [cloud-client workflow](docs/CLIENTS.md).
+> **Workspace entry:** The Dashboard opens on **Device Overview**, with **Workspaces** as the browser entry for new work and revisions. The standalone Agent page has been removed. Manage project bindings, shared memory and schedules under **Devices & Projects**, and inspect old conversations or pending approvals under **Execution & Output**. Workspaces retain plans, artifacts and decisions; final results must satisfy their saved acceptance conditions. See the [release notes](CHANGELOG.md) and [cloud-client workflow](docs/CLIENTS.md).
 
 ## Key Features
 
 | Your Infrastructure, Your Control | Built for Real-World Development |
 | --- | --- |
-| **Self-Hosted Control Plane**: Run the Server, embedded SQLite database, and audit trail on your own VPS, homelab, or local network. | **Agent Conversations**: Start or resume a conversation, choose a supported model and thinking level, and review replies, tool output, and approvals in one thread. |
+| **Self-Hosted Control Plane**: Run the Server, embedded SQLite database, and audit trail on your own VPS, homelab, or local network. | **Persistent Workspaces**: Save goals, plans and acceptance conditions, choose execution preferences, review artifacts and approvals, and request revisions under the same work. |
 | **Outbound-Only Runners**: Connect trusted development machines over authenticated `WSS` on public deployments without port forwarding on them. | **Local CLI Orchestration**: Run Claude Code, Codex, or Pi under the Runner's account; start in an isolated Git worktree and resume or hand off the same workspace. |
 | **Two-Layer Permissions**: Limit device projects and capabilities, then grant each MCP client only the devices, projects, and tools it needs. | **Exact-Action Approvals**: Review the particular command, arguments, worktree, or diff before approving. The approval applies to that action, not every future command. |
 | **Observable Work**: See Runner status, execution records, bounded command output, and audit events in the Dashboard. | **Event-Driven Follow-Ups**: Use timers, shared memory, and delivery receipts for recurring work without keeping a model running to poll for tasks. |
@@ -67,7 +67,7 @@ flowchart TB
 
 ## Interface Preview
 
-**Device Overview** is the home page. The main navigation opens **Agent** conversations (`/#runtime`), **Workspaces** for persistent goals, artifacts and decisions (`/#workspaces`), and management panels without leaving the console.
+**Device Overview** is the home page. The main navigation opens **Workspaces** for persistent goals, artifacts and decisions (`/#workspaces`), plus the management panels. Old `/#runtime` links redirect to Workspaces.
 
 ![HomeAgent widescreen Dashboard: client-to-MCP-to-Runner topology, jobs, permissions, and audit activity](docs/screenshots/dashboard.png)
 
@@ -117,7 +117,7 @@ The basic sequence is **deploy the Server → pair a Runner → start a workspac
 Requires Docker Engine, Docker Compose v2, and Git. Point your domain at the server and allow inbound TCP `80` and `443`. The example pins a released tag; see [GitHub Releases](https://github.com/jhxxr/HomeAgent/releases) for newer versions.
 
 ```sh
-git clone --branch v2.3.3 --depth 1 https://github.com/jhxxr/HomeAgent.git
+git clone --branch v2.4.0 --depth 1 https://github.com/jhxxr/HomeAgent.git
 cd HomeAgent
 
 # Generate the administrator password and session secret without installing Node.js on the host.
@@ -174,11 +174,11 @@ homeagent
 
 Use `?` for TUI help and the Settings screen for connection diagnostics and autostart. `homeagent run --plain` produces line-based logs for scripts and services. Keep the Runner connection file outside shared projects.
 
-### 3. Connect an AI Client (Optional for the Web Agent)
+### 3. Connect an AI Client (Optional for Browser Workspaces)
 
 | Endpoint | Public Example | Purpose |
 | --- | --- | --- |
-| **Web Dashboard** | `https://mcp.example.com` | Operator login, Device Overview, Agent conversations, and policies |
+| **Web Dashboard** | `https://mcp.example.com` | Operator login, Device Overview, Workspaces, and policies |
 | **MCP Client URL** | `https://mcp.example.com/mcp` | Streamable HTTP delegation endpoint |
 | **Runner Server URL** | `https://mcp.example.com` | Base origin for enrollment and the outbound connection |
 | **Health Check** | `https://mcp.example.com/health` | Service health, `version`, and `runnerProtocol` |
@@ -187,18 +187,17 @@ Add the MCP URL to your client and use OAuth for browser consent, or issue a sco
 
 ### 4. Start a Persistent Workspace
 
-1. Set `HOMEAGENT_RUNTIME_ENABLED=true` and restart the Server. Install and sign into a supported local CLI on the Runner, then bind its device and project through **Manage → Agent → Bind Device & Project**.
+1. Set `HOMEAGENT_RUNTIME_ENABLED=true` and restart the Server. Install and sign into a supported local CLI on the Runner, then save its binding through **Devices & Projects → Project Execution Settings → Connect Device & Project**.
 2. In **My Work**, choose **Start work**, select the project, and enter a goal or paste the agreed plan. Review the plan and completion conditions before starting. Optional automation grants apply only to this work and remain subject to project permissions.
 3. Open the delivered artifact, select a position to request a revision, or answer the current decision. Plan, evidence and history stay available in the detail drawer. Cloud clients can use `handoff_work` and retain the same work ID; see [Connecting AI Clients](docs/CLIENTS.md).
 
-### Existing Agent Conversations
+### Project Management and History
 
-1. Set `HOMEAGENT_RUNTIME_ENABLED=true` in the Server environment and restart or recreate the service so it reads the new setting. The default execution mode, `local_cli`, does not require a Server model API key.
-2. Install and sign into Claude Code, Codex, or Pi under the account that runs the Runner. Pair the Runner and configure a device project.
-3. In **Agent**, choose **Bind Device & Project** (绑定设备与项目), save the scope, and send a task. New conversations default to an isolated worktree; continuing a session keeps its existing working directory.
-4. Select an engine and the model or thinking options it reports. Read-only is suitable for inspection; approval mode allows scope-authorized work and asks for approval when needed. Handle pending approvals in the conversation or operations panel.
+Manage project bindings, autonomous permissions, shared memory and schedules in **Devices & Projects → Project Execution Settings**. Choose engine, model and thinking preferences in the workspace's expandable settings; available models come from the target Runner's report.
 
-**Native full access is off by default.** It requires an explicit local Runner opt-in, the matching device and scope policy, and operator confirmation for each turn. Native CLI tools use the OS account's privileges without HomeAgent per-tool approval. This mode is not a workspace toggle and does not carry over to ordinary follow-ups. See [Runtime Operations](docs/RUNTIME.md) before using it.
+**Execution & Output** provides read-only access to old conversations and controls for pending operation approvals. New work and revisions use Workspaces. Existing conversation data remains intact and is not automatically converted into a work with an invented plan or acceptance conditions.
+
+**Connection & Security** holds browser notification controls and runtime limits. Notifications and the PWA open Workspaces; pending operations from old sessions remain accessible in **Execution & Output**. The native full-access browser entry has been removed, while backend compatibility remains. Workspaces continue to use isolated execution and operation approvals. See [Runtime Operations](docs/RUNTIME.md).
 
 ## AI Prompting Guide
 
@@ -223,7 +222,7 @@ or execution grants. Find the likely cause, point to the relevant files, and
 recommend a fix. Do not modify files, run programs, or use Git network operations.
 ```
 
-A read-only MCP grant can inspect existing runs; dispatching a new analysis still needs the dispatch tool's `write` grant. In the Web Agent, select **Read-only** for a read-only turn.
+A read-only MCP grant can inspect existing runs; dispatching a new analysis still needs the dispatch tool's `write` grant. For browser analysis, choose a project binding that allows reading without write or execution grants.
 
 #### 3. Resume Work from a Previous Session
 

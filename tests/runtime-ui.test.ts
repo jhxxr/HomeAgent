@@ -12,68 +12,40 @@ import {
 } from '../public/runtime-model.js';
 import { dashboard } from '../src/server/dashboard.js';
 import { consentFormView } from '../src/server/consent-views.js';
-import { runtimeView } from '../src/server/runtime-view.js';
+import { runtimeManagementStatusView, projectExecutionView, executionHistoryView, notificationSettingsView } from '../src/server/runtime-management-view.js';
+const runtimeView = runtimeManagementStatusView + projectExecutionView + executionHistoryView + notificationSettingsView;
+const nativeModelId = 'provider/alpha-v3';
 
 const source = (file: string) => readFile(new URL(`../${file}`, import.meta.url), 'utf8');
 
-test('the shipped dashboard defaults to Device Overview and keeps Agent, Workspaces and operational controls in one shell', () => {
-  const viewKeys = ['overview', 'runtime', 'workspaces', 'devices', 'jobs', 'access', 'activity', 'settings'];
+
+test('the dashboard removes Agent and keeps project management, history and notifications in their destination panels', async () => {
+  const views = ['overview', 'workspaces', 'devices', 'jobs', 'access', 'activity', 'settings'];
   const nav = [...dashboard.matchAll(/<button\b[^>]*class="console-nav-button(?: is-selected)?"[^>]*>[\s\S]*?<\/button>/g)].map(match => match[0]);
-  assert.deepEqual(nav.map(button => /data-console-view="([^"]+)"/.exec(button)![1]), viewKeys);
-  assert.equal(nav.filter(button => button.includes(' is-selected')).length, 1);
-  assert.equal(nav.filter(button => button.includes('aria-current="page"')).length, 1);
-  assert.match(nav[0]!, /class="console-nav-button is-selected" data-console-view="overview"[^>]*aria-current="page"/);
-  assert.match(nav[0]!, /<span>设备总览<\/span>/);
-  assert.match(nav[1]!, /<span>Agent<\/span>/);
-  assert.match(nav[2]!, /<span>工作空间<\/span>/);
-  const tablist = /<div\b[^>]*role="tablist"[^>]*>([\s\S]*?)<\/div>/.exec(dashboard)?.[1];
-  assert.ok(tablist);
-  for (const button of nav) assert.ok(tablist.includes(button), 'all main views must be direct tabs in the original tab strip');
-  assert.match(dashboard, /id="viewTitle"[^>]*>设备总览<\/h2>/);
-  assert.match(dashboard, /id="viewDescription">连接你的开发环境，掌握设备、授权和任务的运行状态。<\/p>/);
-  const panels = [...dashboard.matchAll(/<section\b[^>]*data-console-panel="([^"]+)"[^>]*>/g)];
-  assert.deepEqual(panels.map(match => match[1]).sort(), [...viewKeys].sort());
-  for (const key of viewKeys) {
-    const panel = panels.find(match => match[1] === key)![0];
-    assert.match(panel, new RegExp(`id="console-view-${key}"`));
-    assert.equal(/\bhidden\b/.test(panel), key !== 'overview', `${key} initial visibility`);
+  assert.deepEqual(nav.map(button => /data-console-view="([^"]+)"/.exec(button)![1]), views);
+  assert.match(nav[0]!, /is-selected.*data-console-view="overview"/);
+  assert.match(nav[1]!, /工作空间/);
+  assert.doesNotMatch(dashboard, /data-console-(?:view|panel)="runtime"|id="(?:agentNewChat|runtimeEventForm|runtimeAccessFull)"|\/assets\/runtime\.css/);
+  for (const [panel, id] of [['devices', 'runtimeProjectSettings'], ['jobs', 'runtimeExecutionHistory'], ['settings', 'runtimePushControls']]) {
+    const start = dashboard.indexOf('id="console-view-' + panel + '"');
+    const end = dashboard.indexOf('id="console-view-', start + 1);
+    const fragment = dashboard.slice(start, end < 0 ? undefined : end);
+    assert.ok(fragment.includes('id="' + id + '"'), id);
   }
-  for (const className of ['console-topbar', 'console-kpis', 'console-nav', 'console-view-heading', 'console-footer']) {
-    const element = new RegExp(`<[^>]+class="[^"]*\\b${className}\\b[^"]*"[^>]*>`).exec(dashboard)?.[0];
-    assert.ok(element, `${className} stays in the shared shell`);
-    assert.doesNotMatch(element, /\bhidden\b/);
-  }
-  assert.doesNotMatch(dashboard, /console-workspace-nav|consoleManageMenu|consoleWorkspaceHome|consoleWorkspaceLogout/);
-  assert.doesNotMatch(runtimeView, /<iframe\b/);
-  for (const id of [
-    'consoleRefresh', 'consoleFullscreen', 'logout', 'notice', 'connectionStatus', 'online', 'total', 'runningCount', 'projectCount', 'clientCount', 'calls',
-    'runtimeScope', 'runtimeScopeDescription', 'runtimeManageScopes', 'runtimeScopeSetup',
-    'runtimeScopeForm', 'runtimeScopeEdit', 'runtimeScopeDevice', 'runtimeScopeProject', 'runtimeScopeSave', 'runtimeScopeFormStatus',
-    'runtimeStatus', 'runtimeSynced', 'runtimeError', 'runtimeRetry',
-    'runtimeEventForm', 'runtimeEventText', 'runtimeEventHarness', 'runtimeEventSession', 'runtimeEventIsolated', 'runtimeEventSubmit', 'runtimeEventStatus', 'runtimeEventHint',
-    'runtimeEventModel', 'runtimeEventThinking', 'runtimeAccessReadonly', 'runtimeAccessWorktree', 'runtimeAccessFull', 'agentAccessPill',
-    'runtimeApprovals', 'runtimeApprovalCount',
-    'runtimeMemoryOrigin', 'runtimeMemoryFiles', 'runtimeMemoryOpen', 'runtimeMemoryPath', 'runtimeMemoryNew', 'runtimeMemoryContent', 'runtimeMemoryStats', 'runtimeMemoryStatus', 'runtimeMemorySave', 'runtimeMemoryReload', 'runtimeMemoryDirty',
-    'runtimeTimers', 'runtimeTimerForm', 'runtimeTimerMode', 'runtimeTimerSubmit', 'runtimeTimerStatus', 'runtimePushControls', 'runtimeOutbox', 'runtimeLimits',
-    'agentNewChat', 'agentSearch', 'agentSessions', 'agentRailStatus', 'agentTitle', 'agentSubtitle', 'agentThread', 'agentInspector', 'agentInspectorToggle', 'agentSuggestions',
-    'devices', 'pair', 'devicePermissionForm', 'authorizationPermissionForm', 'assistInviteForm', 'assistSessions', 'jobs', 'jobOutput', 'authorizations', 'tokens', 'sessions', 'audit', 'oauthClients',
-  ]) assert.ok(dashboard.includes(`id="${id}"`), id);
-  for (const id of ['runtimeConfiguration', 'runtimeTimeline', 'runtimeTimelineFilter', 'runtimeEventCount', 'runtimeSessionPanel', 'runtimeSessionTitle', 'runtimeSessionMeta', 'runtimeSessionMessages', 'runtimeSessionReload', 'runtimeSessionReply', 'runtimeSessionClose']) assert.ok(!dashboard.includes(`id="${id}"`), `${id} must be removed`);
-  assert.match(dashboard, /\/assets\/runtime.css/);
-  assert.match(dashboard, /\/assets\/dashboard.js/);
-  assert.doesNotMatch(dashboard, /kanban|tasks:|calendar:|name="(?:agentRole|bindingMode|taskScopes)"/);
-  assert.doesNotMatch(dashboard, /\son[a-z]+\s*=|<script(?![^>]*\bsrc=)|\sstyle\s*=/i);
   const ids = [...dashboard.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
-  assert.equal(new Set(ids).size, ids.length, 'all dashboard controls need unique IDs');
-  const pattern = /name="scopeKey"[^>]*pattern="([^"]+)"/.exec(dashboard)![1]!;
-  const accepts = new RegExp(`^(?:${pattern})$`, 'v');
-  for (const scopeKey of ['taishi:homeagent', 'runner-id:project_slug', 'proj:device-id:project-id', 'dev:device-id']) assert.equal(accepts.test(scopeKey), true, scopeKey);
-  for (const scopeKey of ['project', '../runner:project', 'runner:', ':project', 'runner:project with spaces']) assert.equal(accepts.test(scopeKey), false, scopeKey);
-  assert.match(dashboard, /name="isolatedWorktree"[^>]*type="checkbox"[^>]*\bchecked\b/);
-  for (const harness of ['claude', 'codex', 'pi']) assert.ok(dashboard.includes(`value="${harness}"`));
-  assert.match(dashboard, /Runner 在本机调用/);
-  assert.match(dashboard, /无需 Server 模型 API/);
-  assert.match(dashboard, /下一次运行会同步到 Runner 本地的 \.homeagent\/MEMORY\.md/);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.doesNotMatch(dashboard, /\son[a-z]+\s*=|<script(?![^>]*\bsrc=)|\sstyle\s*=/i);
+  const [controller, entry, css] = await Promise.all(['public/runtime-management.js', 'public/dashboard.js', 'public/runtime-management.css'].map(source));
+  assert.match(entry, /createRuntimeManagement/);
+  assert.match(entry, /consoleView\.showView\('devices'\); runtimeManagement\.openScopes\(\)/);
+  assert.match(entry, /'x-csrf-token': csrf/);
+  assert.doesNotMatch(controller, /\bfetch\(|\binnerHTML\b|\bouterHTML\b|insertAdjacentHTML|document\.write|api\('\/api\/runtime\/events'/);
+  assert.doesNotMatch(entry, /createRuntimeConsole|from '\.\/runtime\.js'/);
+  for (const contents of [controller, entry]) for (const match of contents.matchAll(/from '(\.\/[^']+)'/g)) await source('public/' + match[1]!.slice(2));
+  assert.match(css, /@media \(max-width: 700px\)/);
+  assert.match(css, /min-height: 44px/);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /prefers-reduced-motion/);
 });
 
 test('Workspaces retains the shared console chrome and outer canvas at every screen size', async () => {
@@ -89,43 +61,6 @@ test('Workspaces retains the shared console chrome and outer canvas at every scr
       assert.doesNotMatch(declarations, /(?:^|;)\s*(?:(?:max-|min-)?width|padding(?:-[\w-]+)?|margin(?:-[\w-]+)?|background(?:-[\w-]+)?)\s*:/, `Workspaces uses the same outer canvas: ${selector.trim()}`);
     }
   }
-});
-
-test('controller imports are acyclic and share the existing CSRF-aware API helper', async () => {
-  assert.equal(typeof (await import('../public/runtime.js')).createRuntimeConsole, 'function');
-  const [controller, entry, consoleSource, permissionSource, consentSource] = await Promise.all(['public/runtime.js', 'public/dashboard.js', 'public/console.js', 'public/permissions.js', 'public/consent.js'].map(source));
-  assert.match(entry, /import \{ createRuntimeConsole \} from '\.\/runtime.js'/);
-  assert.match(entry, /createRuntimeConsole\(\{ api, notify, ask \}\)/);
-  assert.match(controller, /import \{ createPushControls \} from /);
-  assert.match(controller, /createPushControls\(\{ api, notify \}\)/);
-  assert.match(entry, /'x-csrf-token': csrf/);
-  assert.match(entry, /credentials: 'same-origin'/);
-  assert.match(entry, /\['GET', 'POST', 'DELETE'\]/);
-  assert.doesNotMatch(controller, /from '\.\/(?:dashboard|console)\.js'|\bfetch\(/);
-  for (const contents of [entry, consoleSource, permissionSource, consentSource]) assert.doesNotMatch(contents, /kanban|tasks:|calendar:|agentRole|bindingMode|taskScopes/);
-  for (const contents of [controller, entry, consoleSource]) for (const match of contents.matchAll(/from '(\.\/[^']+)'/g)) await source(`public/${match[1]!.slice(2)}`);
-  assert.match(controller, /visible && !document.hidden && initialized/);
-  assert.match(controller, /setTimeout\([^\n]*5000\)/);
-  assert.match(controller, /resolving\.has\(id\)/);
-  assert.match(controller, /method: 'DELETE'/);
-  assert.doesNotMatch(controller, /\binnerHTML\b|\bouterHTML\b|insertAdjacentHTML|document\.write|会话消息格式无效/);
-  for (const id of ['agentNewChat', 'agentSearch', 'agentSessions', 'agentRailStatus', 'agentTitle', 'agentSubtitle', 'agentThread', 'agentInspectorToggle']) assert.ok(controller.includes(`'${id}'`), id);
-  assert.match(controller, /api\('\/api\/runtime\/state'(?:,|\))/);
-  assert.match(controller, /api\(`\/api\/runtime\/sessions\//);
-  assert.match(controller, /sessionPointer\(await api\(/);
-  assert.match(controller, /eventInput\(\{[^\n]*harness:[^\n]*isolatedWorktree:/);
-  assert.match(controller, /api\('\/api\/runtime\/events', \{ \.\.\.payload, dedupeKey:/);
-  assert.match(controller, /api\(`\/api\/runtime\/approvals\/\$\{encodeURIComponent\(id\)\}\/resolve`, \{ decision \}\)/);
-});
-
-test('runtime styles include narrow-screen layout, usable touch targets, and reduced motion', async () => {
-  const css = await source('public/runtime.css');
-  assert.match(css, /\.ha-console \.agent-shell\s*\{[^}]*grid-template-columns:/);
-  assert.match(css, /@media \(max-width: 700px\)/);
-  assert.match(css, /min-height: 44px/);
-  assert.match(css, /:focus-visible/);
-  assert.match(css, /prefers-reduced-motion/);
-  assert.doesNotMatch(css, /https?:|@import|url\(/);
 });
 
 test('console status and runner text meet WCAG AA (restoring #188568 fails)', async () => {
@@ -473,6 +408,7 @@ test('timer validation keeps the route contract and surfaces actionable server p
   assert.match(runtimeView, /每小时内重复执行的计划必须配置变化探测/);
 });
 
+
 function deferred<T = any>() {
   let resolve!: (value: T) => void, reject!: (error: unknown) => void;
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
@@ -578,7 +514,7 @@ async function runtimeHarness(t: any, initial: { storage?: Record<string, string
     if (!['input', 'link', 'br', 'hr', 'meta', 'img'].includes(tag)) stack.push(item);
   }
   for (const input of body.querySelectorAll('input,select,textarea')) { input.defaultValue = input.value; input.defaultChecked = input.checked; }
-  document = { hidden: false, activeElement: body, getElementById: (id: string) => body.querySelector(`#${id}`), createElement: (tag: string) => new Element(tag),
+  document = { body, hidden: false, activeElement: body, getElementById: (id: string) => body.querySelector(`#${id}`), createElement: (tag: string) => new Element(tag),
     addEventListener: (name: string, listener: Function) => documentListeners.set(name, [...documentListeners.get(name) ?? [], listener]) };
   const a = 'runner-a:project', b = 'runner-b:project', aSession = randomUUID(), bSession = randomUUID();
   const state: any = {
@@ -614,11 +550,11 @@ async function runtimeHarness(t: any, initial: { storage?: Record<string, string
     if (url === '/api/runtime/events') { const event = { id: randomUUID(), scopeKey: payload.scopeKey, sessionId: payload.sessionId ?? null, status: 'pending' }; acceptedEvents.set(event.id, event); return { event, inserted: true }; }
     return {};
   };
-  const code = (await source('public/runtime.js')).replace(/^import[\s\S]*?from '[^']+';\r?\n/gm, '').replace(/^export /gm, '');
+  const code = (await source('public/runtime-management.js')).replace(/^import[\s\S]*?from '[^']+';\r?\n/gm, '').replace(/^export /gm, '');
   const storage = new Map<string, string>(Object.entries(initial.storage ?? {}));
   const timers = new Map<number, { callback: Function; delay: number }>(), intervals = new Map<number, { callback: Function; delay: number }>();
   let nextTimer = 1;
-  const createConsole = runInNewContext(code + '\ncreateRuntimeConsole;', {
+  const createConsole = runInNewContext(code + '\ncreateRuntimeManagement;', {
     ...runtimeModel, document, window: { addEventListener() {} }, crypto: { randomUUID }, URLSearchParams,
     localStorage: { getItem: (name: string) => storage.get(name) ?? null, setItem: (name: string, value: string) => storage.set(name, String(value)) },
     setTimeout: (callback: Function, delay: number) => { const id = nextTimer++; timers.set(id, { callback, delay }); return id; },
@@ -633,13 +569,14 @@ async function runtimeHarness(t: any, initial: { storage?: Record<string, string
   t.after(() => controller.setVisible(false));
   const $ = (id: string) => { const item = document.getElementById(id) as Element | undefined; assert.ok(item, id); return item; };
   const key = (value: string) => { const item = body.querySelector(`[data-runtime-key="${value}"]`); assert.ok(item, value); return item; };
-  const session = (id: string) => { const item = $('agentSessions').querySelector(`[data-agent-session="${id}"]`); assert.ok(item, id); return item; };
+  const session = (id: string) => { const item = $('runtimeHistorySessions').querySelector(`[data-history-session="${id}"]`); assert.ok(item, id); return item; };
   return { $, key, session, sessionDetails, storage, document, state, a, b, aSession, bSession, controller, calls, handlers, notifications, timers, intervals,
     visibility: async (hidden: boolean) => { document.hidden = hidden; for (const listener of documentListeners.get('visibilitychange') ?? []) await listener(); await settle(); },
     setAsk: (handler: typeof ask) => { ask = handler; } };
 }
 
-test('runtime polling starts only for the visible Agent tab and stops when the tab or document is hidden', async t => {
+
+test('runtime polling starts only for the visible management panel and stops when the tab or document is hidden', async t => {
   const h = await runtimeHarness(t, { visible: false });
   const reads = () => h.calls.filter(call => call.url === '/api/runtime/state').length;
   assert.equal(reads(), 0); assert.equal(h.timers.size, 0); assert.equal(h.intervals.size, 0);
@@ -652,222 +589,15 @@ test('runtime polling starts only for the visible Agent tab and stops when the t
   await h.visibility(true);
   assert.equal(h.timers.size, 0); assert.equal(h.intervals.size, 0);
   const hiddenReads = reads(); await h.controller.refresh();
-  assert.equal(reads(), hiddenReads, 'a hidden browser document cannot poll Agent');
+  assert.equal(reads(), hiddenReads, 'a hidden browser document cannot poll management');
   await h.visibility(false);
   assert.equal(reads(), hiddenReads + 1); assert.equal(h.timers.size, 1);
   h.controller.setVisible(false); await settle();
   assert.equal(h.timers.size, 0); assert.equal(h.intervals.size, 0);
   const inactiveReads = reads(); await h.controller.refresh(); await h.visibility(true); await h.visibility(false);
-  assert.equal(reads(), inactiveReads, 'returning to the document while another tab is selected cannot resume Agent polling');
+  assert.equal(reads(), inactiveReads, 'returning to the document while another tab is selected cannot resume management polling');
   h.controller.setVisible(true); await settle();
   assert.equal(reads(), inactiveReads + 1); assert.equal(h.timers.size, 1);
-});
-
-test('agent rail selection, search, new chat, suggestions and inspector use the shipped DOM', async t => {
-  const h = await runtimeHarness(t), rail = h.$('agentSessions');
-  assert.equal(rail.querySelectorAll('.agent-session-group-title').length, 1);
-  assert.equal(rail.querySelectorAll('.agent-session-button[data-agent-session]').length, 2);
-  const selected = h.session(h.bSession);
-  assert.equal(selected.closest('.agent-session-group')?.querySelector('.agent-session-group-title')?.textContent, '更早');
-  assert.equal(h.$('console-view-runtime').querySelector('#agentSessions'), rail);
-  assert.equal(rail.querySelectorAll('.agent-session-title, .agent-session-meta').length, 4);
-  h.$('agentSearch').value = h.bSession; await h.$('agentSearch').emit('input');
-  assert.deepEqual(rail.querySelectorAll('[data-agent-session]').map(item => item.dataset.agentSession), [h.bSession]);
-  await h.session(h.bSession).emit('click'); await settle();
-  assert.equal(h.$('runtimeScope').value, h.b);
-  assert.equal(h.$('agentThread').dataset.agentSession, h.bSession);
-  assert.equal(h.$('runtimeEventSession').value, h.bSession);
-  assert.equal(h.$('runtimeEventIsolated').disabled, true);
-  h.$('runtimeEventText').value = 'Keep this draft'; h.$('runtimeEventIsolated').checked = false;
-  await h.$('agentNewChat').emit('click');
-  assert.equal(h.$('runtimeEventSession').value, '');
-  assert.equal(h.$('runtimeEventIsolated').checked, true);
-  assert.equal(h.$('runtimeEventIsolated').disabled, false);
-  assert.equal(h.$('runtimeEventText').value, 'Keep this draft');
-  assert.equal(h.document.activeElement, h.$('runtimeEventText'));
-  assert.ok(h.$('agentThread').querySelector('.agent-hero'));
-  const suggestion = h.$('agentSuggestions').querySelector('[data-agent-suggestion="检查测试结果，只在失败时告诉我。"]');
-  assert.ok(suggestion); await suggestion.emit('click');
-  assert.equal(h.$('runtimeEventText').value, suggestion.dataset.agentSuggestion);
-  assert.equal(h.document.activeElement, h.$('runtimeEventText'));
-  assert.equal(h.calls.some(call => call.url === '/api/runtime/events'), false, 'a suggestion only fills the draft');
-  const shell = h.$('agentInspector').closest('.agent-shell'); assert.ok(shell);
-  for (const [expanded, stored] of [['false', 'hidden'], ['true', 'visible']] as const) {
-    await h.$('agentInspectorToggle').emit('click');
-    assert.equal(h.$('agentInspectorToggle').getAttribute('aria-expanded'), expanded);
-    assert.equal(shell.classList.contains('is-inspector-hidden'), stored === 'hidden');
-    assert.equal(h.storage.get('homeagent.agent.inspector'), stored);
-  }
-});
-
-test('session detail GETs render literal history, tool disclosures and persisted outcomes in the thread', async t => {
-  const h = await runtimeHarness(t), eventId = randomUUID();
-  h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => ({ session: { ...h.state.sessions[0], messages: [
-    { role: 'user', content: '<img src=x onerror=alert(1)>' },
-    { role: 'assistant', content: 'Reading the file', toolCalls: [{ id: 'call-one', name: 'read_file', args: { path: '<literal>.txt' } }] },
-    { role: 'tool', content: '</pre><script>literal output</script>', toolCallId: 'call-one' },
-  ] } }));
-  h.state.events = [{ id: eventId, scopeKey: h.a, sessionId: h.aSession, status: 'done', createdAt: 100, payload: { text: 'Run the tests' } }];
-  h.state.outbox = [{ id: randomUUID(), scopeKey: h.a, sessionId: h.aSession, kind: 'outcome', status: 'sent', dedupeKey: `outcome:${eventId}`, createdAt: 110,
-    payload: { text: '<svg>Tests passed</svg>', harness: 'codex', diffStat: '1 file changed, 2 insertions(+)' } }];
-  await h.controller.refresh(); await h.session(h.aSession).emit('click'); await settle();
-  const thread = h.$('agentThread'), turns = thread.querySelectorAll('article.agent-turn');
-  assert.equal(turns.length, 5);
-  assert.deepEqual(turns.map(turn => turn.className), ['agent-turn is-user', 'agent-turn is-assistant', 'agent-turn is-tool', 'agent-turn is-user', 'agent-turn is-assistant']);
-  assert.equal(turns[0]!.querySelector('.agent-turn-text')?.textContent, '<img src=x onerror=alert(1)>');
-  assert.equal(turns[1]!.querySelector('details')?.querySelector('summary')?.textContent, '工具调用 · read_file');
-  assert.equal(turns[1]!.querySelector('pre')?.textContent, '{\n  "path": "<literal>.txt"\n}');
-  assert.equal(turns[2]!.querySelector('.agent-turn-text')?.querySelector('details')?.querySelector('pre')?.textContent, '</pre><script>literal output</script>');
-  assert.ok(turns[2]!.textContent.includes('调用 ID · call-one'));
-  assert.equal(turns[3]!.querySelector('.agent-turn-text')?.textContent, 'Run the tests');
-  assert.ok(turns[3]!.querySelector('.agent-turn-meta')?.textContent.includes('已完成'));
-  assert.equal(turns[4]!.querySelector('.agent-turn-text')?.textContent, '<svg>Tests passed</svg>');
-  assert.ok(turns[4]!.querySelector('.agent-turn-meta')?.textContent.includes('Codex'));
-  assert.equal(turns[4]!.querySelector('details')?.querySelector('summary')?.textContent, '变更统计');
-  assert.equal(turns[4]!.querySelector('pre')?.textContent, '1 file changed, 2 insertions(+)');
-  assert.equal(thread.querySelectorAll('img,script,svg').length, 0);
-  assert.equal(h.calls.filter(call => call.url === `/api/runtime/sessions/${h.aSession}`).length, 1);
-  await h.controller.refresh(); await settle();
-  assert.deepEqual(thread.querySelectorAll('.agent-turn').map(turn => turn.textContent), turns.map(turn => turn.textContent), 'polls retain the inspected history and tool disclosures');
-  assert.equal(h.calls.filter(call => call.url === `/api/runtime/sessions/${h.aSession}`).length, 1);
-});
-
-test('session detail facts always show a model row with the reported value or 尚未上报', async t => {
-  const h = await runtimeHarness(t), session = h.state.sessions[0];
-  Object.assign(session, { harness: 'claude', vendorSessionId: 'claude-session', worktreePath: 'E:/repo/worktree', branchName: 'homeagent/run', turnCount: 2 });
-  const cases = [
-    ['reported', { model: 'claude/opus-4.5' }, 'claude/opus-4.5'],
-    ['absent', {}, '尚未上报'],
-    ['empty', { model: '' }, '尚未上报'],
-    ['null', { model: null }, '尚未上报'],
-    ['non-string', { model: true }, '尚未上报'],
-  ] as const;
-  for (const [label, fields, expectedModel] of cases) {
-    h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => ({ ...session, ...fields }));
-    await h.$('agentNewChat').emit('click');
-    await h.session(h.aSession).emit('click'); await settle();
-    assert.equal(h.$('agentThread').dataset.agentSession, h.aSession, label);
-    assert.equal(h.session(h.aSession).getAttribute('aria-current'), 'true', label);
-    assert.equal(h.$('runtimeEventSession').value, h.aSession, label);
-    const details = h.$('agentThread').querySelector('details.agent-session-details');
-    assert.ok(details, label);
-    const lists = details.querySelectorAll('dl');
-    assert.equal(lists.length, 1, label);
-    const facts = lists[0]!.querySelectorAll('dt,dd').map(item => [item.tagName, item.textContent]);
-    assert.deepEqual(facts, [
-      ['dt', '本地引擎'], ['dd', 'Claude Code'], ['dt', '模型'], ['dd', expectedModel],
-      ['dt', 'Runner 会话 ID'], ['dd', 'claude-session'], ['dt', '工作树 / 目录'], ['dd', 'E:/repo/worktree'],
-      ['dt', '分支'], ['dd', 'homeagent/run'], ['dt', '累计轮数'], ['dd', '2'],
-    ], label);
-  }
-});
-
-test('session option labels include a reported model and refresh when only the model changes', async t => {
-  const h = await runtimeHarness(t), session = h.state.sessions[0];
-  const caption = () => {
-    const option = h.$('runtimeEventSession').options.find(item => item.value === h.aSession);
-    assert.ok(option);
-    return option.textContent;
-  };
-  assert.equal(caption(), `${h.aSession} · Codex · 空闲`);
-  for (const model of ['openai/gpt-5.4', 'openai/gpt-5.4-mini']) {
-    session.model = model; await h.controller.refresh(); await settle();
-    assert.equal(caption(), `${h.aSession} · Codex · ${model} · 空闲`);
-  }
-  for (const model of ['', null, undefined]) {
-    session.model = model; await h.controller.refresh(); await settle();
-    assert.equal(caption(), `${h.aSession} · Codex · 空闲`, `model: ${String(model)}`);
-  }
-  delete session.model; await h.controller.refresh(); await settle();
-  assert.equal(caption(), `${h.aSession} · Codex · 空闲`);
-});
-
-test('late session reads and scope saves cannot change the project selected while they were pending', async t => {
-  const h = await runtimeHarness(t), reading = deferred(), saving = deferred();
-  h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => reading.promise);
-  await h.session(h.aSession).emit('click');
-  assert.equal(h.$('agentThread').getAttribute('aria-busy'), 'true');
-  assert.equal(h.$('runtimeEventSubmit').disabled, true);
-  h.$('runtimeScope').value = h.b; await h.$('runtimeScope').emit('change');
-  reading.resolve(h.state.sessions[0]); await settle();
-  assert.equal(h.$('runtimeScope').value, h.b);
-  assert.equal(h.$('runtimeEventSession').value, '');
-  assert.equal(h.$('agentThread').dataset.agentSession, '');
-  assert.equal(h.$('agentThread').querySelector('details.agent-session-details'), undefined);
-  assert.ok(h.$('agentThread').querySelector('.agent-hero'));
-
-  const form = h.$('runtimeScopeForm');
-  form.elements.namedItem('scopeKey')!.value = h.a; form.elements.namedItem('deviceId')!.value = 'd0'; form.elements.namedItem('projectId')!.value = 'project';
-  h.handlers.set('/api/runtime/scopes', () => saving.promise);
-  const save = form.emit('submit');
-  h.$('runtimeScope').value = h.a; await h.$('runtimeScope').emit('change');
-  h.$('runtimeScope').value = h.b; await h.$('runtimeScope').emit('change');
-  saving.resolve({}); await save;
-  assert.equal(h.$('runtimeScope').value, h.b, 'an old save must not reselect its scope');
-});
-
-test('new session inspection overrides stale approval status and replies retain the selected engine', async t => {
-  const h = await runtimeHarness(t), session = h.state.sessions[0];
-  session.status = 'waiting_approval'; await h.controller.refresh();
-  h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => ({ ...session, status: 'idle', updatedAt: 30 }));
-  await h.session(h.aSession).emit('click'); await settle();
-  assert.equal(h.$('runtimeEventSession').value, h.aSession);
-  assert.equal(h.$('runtimeEventSubmit').disabled, false);
-  const reads = h.calls.filter(call => call.url === `/api/runtime/sessions/${h.aSession}`).length;
-  await h.controller.refresh(); await settle();
-  assert.equal(h.calls.filter(call => call.url === `/api/runtime/sessions/${h.aSession}`).length, reads, 'an older poll must not reload a newer inspected pointer');
-  assert.equal(h.$('runtimeEventSubmit').disabled, false);
-  h.$('runtimeEventHarness').value = 'claude'; h.$('runtimeEventText').value = 'Continue in Claude';
-  await h.$('runtimeEventSubmit').emit('click');
-  const posted = h.calls.find(call => call.url === '/api/runtime/events');
-  assert.equal(posted.payload.sessionId, h.aSession); assert.equal(posted.payload.harness, 'claude');
-
-  h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => ({ ...session, status: 'waiting_approval', updatedAt: 40 }));
-  await h.$('agentNewChat').emit('click');
-  await h.session(h.aSession).emit('click'); await settle();
-  assert.equal(h.$('runtimeEventSession').value, h.aSession);
-  assert.equal(h.$('runtimeEventSubmit').disabled, true);
-  assert.match(h.$('runtimeEventHint').textContent, /待批准/);
-});
-
-test('queue acceptance releases the composer before a poll finishes and follows the assigned session', { timeout: 2000 }, async t => {
-  const h = await runtimeHarness(t), poll = deferred(), eventId = randomUUID(), sessionId = randomUUID();
-  h.handlers.set('/api/runtime/events', () => ({ event: { id: eventId, scopeKey: h.a, sessionId: null, status: 'pending' }, inserted: true }));
-  h.handlers.set('/api/runtime/state', () => poll.promise);
-  h.$('runtimeEventText').value = 'A queued run';
-  await h.$('runtimeEventForm').emit('submit');
-  assert.equal(h.$('runtimeEventText').disabled, false); assert.equal(h.$('runtimeScope').disabled, false);
-  assert.match(h.$('runtimeEventStatus').textContent, new RegExp(eventId));
-  assert.equal(h.$('runtimeEventSession').value, `queued:${eventId}`); assert.equal(h.$('runtimeEventSubmit').disabled, true);
-  h.state.events.push({ id: eventId, scopeKey: h.a, sessionId, status: 'running', createdAt: 100 });
-  h.state.sessions.push({ id: sessionId, scopeKey: h.a, harness: 'codex', status: 'running', updatedAt: 100 });
-  poll.resolve(structuredClone(h.state)); await settle();
-  assert.equal(h.$('runtimeEventSession').value, sessionId); assert.equal(h.$('runtimeEventSubmit').disabled, false);
-  assert.equal(h.$('agentThread').dataset.agentSession, sessionId);
-  assert.ok(h.calls.some(call => call.url === `/api/runtime/sessions/${sessionId}`));
-});
-
-test('late event acceptance keeps the newly selected project and its draft intact', async t => {
-  const h = await runtimeHarness(t), accepted = deferred(), eventId = randomUUID();
-  h.handlers.set('/api/runtime/events', () => accepted.promise);
-  h.$('runtimeEventText').value = 'A instruction'; const posting = h.$('runtimeEventForm').emit('submit');
-  await h.session(h.bSession).emit('click'); await settle();
-  await h.$('agentNewChat').emit('click'); h.$('runtimeEventText').value = 'B draft';
-  accepted.resolve({ event: { id: eventId, scopeKey: h.a, status: 'pending', sessionId: null }, inserted: true }); await posting; await settle();
-  assert.equal(h.$('runtimeScope').value, h.b); assert.equal(h.$('runtimeEventText').value, 'B draft');
-  assert.equal(h.$('runtimeEventSession').value, ''); assert.equal(h.$('runtimeEventStatus').textContent, '');
-  assert.ok(h.notifications.some(args => args[0].includes(h.a) && args[0].includes(eventId)));
-});
-
-test('network retries reuse the same delivery ID and do not label an already completed event as queued', async t => {
-  const h = await runtimeHarness(t), eventId = randomUUID(); let attempts = 0;
-  h.handlers.set('/api/runtime/events', () => { if (!attempts++) throw new Error('Connection lost'); return { event: { id: eventId, scopeKey: h.a, status: 'done', sessionId: h.aSession }, inserted: false }; });
-  h.$('runtimeEventText').value = 'One delivery'; await h.$('runtimeEventForm').emit('submit');
-  assert.match(h.$('runtimeEventStatus').textContent, /Connection lost/); assert.equal(h.$('runtimeEventText').value, 'One delivery');
-  await h.$('runtimeEventForm').emit('submit');
-  const deliveries = h.calls.filter(call => call.url === '/api/runtime/events');
-  assert.equal(deliveries.length, 2); assert.equal(deliveries[0].payload.dedupeKey, deliveries[1].payload.dedupeKey);
-  assert.match(h.$('runtimeEventStatus').textContent, /无需重复提交.*已完成/); assert.doesNotMatch(h.$('runtimeEventStatus').textContent, /排队/);
 });
 
 test('memory reload confirmation cannot discard edits made while the confirmation was open', async t => {
@@ -892,21 +622,6 @@ test('missing scopes do not become writable memory drafts, while a missing file 
   await h.$('runtimeMemorySave').emit('click'); await settle();
   const saved = h.calls.find(call => call.url === '/api/runtime/memory');
   assert.equal(saved.payload.path, 'empty.md'); assert.equal(saved.payload.content, '');
-});
-
-test('a failed session read leaves continuation disabled and keeps the server error visible', async t => {
-  const h = await runtimeHarness(t);
-  h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => { throw new Error('Session no longer exists'); });
-  await h.session(h.aSession).emit('click'); await settle();
-  const error = h.$('agentThread').querySelector('.runtime-error[role="alert"]');
-  assert.ok(error);
-  assert.match(error.textContent, /Session no longer exists/);
-  assert.equal(h.$('runtimeEventSubmit').disabled, true);
-  h.$('runtimeEventText').value = 'Cannot continue yet';
-  await h.$('runtimeEventForm').emit('submit');
-  assert.equal(h.$('runtimeEventSession').value, h.aSession);
-  assert.equal(h.$('runtimeEventText').value, 'Cannot continue yet');
-  assert.equal(h.calls.some(call => call.url === '/api/runtime/events'), false);
 });
 
 test('late memory loads and saves stay attached to their original scope and file', async t => {
@@ -935,11 +650,11 @@ test('approval cards show command, diff and TTL, and duplicate clicks cannot sub
     toolName: 'Bash', toolArgs: { command: 'git push origin HEAD' }, preview: { harness: 'codex', localHarness: true, worktreePath: 'E:/worktree', cmdDigest: 'a'.repeat(64), diffPreview: '--- a/file\n+++ b/file\n+<literal>' } }];
   h.state.approvals.push({ ...h.state.approvals[0], id: randomUUID(), sessionId: randomUUID(), toolName: 'Other session approval' });
   await h.controller.refresh(); await h.session(h.aSession).emit('click'); await settle();
-  const inline = h.$('agentThread').querySelector('.agent-turn.is-approval'); assert.ok(inline);
+  const inline = h.$('runtimeHistoryThread').querySelector('.runtime-history-turn.is-approval'); assert.ok(inline);
   assert.ok(inline.querySelector('.runtime-approval-card[data-approval-id]'));
   assert.equal(h.$('runtimeApprovals').querySelectorAll('.runtime-approval-card').length, 2);
-  assert.equal(h.$('agentThread').querySelectorAll('.runtime-approval-card').length, 1);
-  assert.equal(h.$('agentThread').textContent.includes('Other session approval'), false);
+  assert.equal(h.$('runtimeHistoryThread').querySelectorAll('.runtime-approval-card').length, 1);
+  assert.equal(h.$('runtimeHistoryThread').textContent.includes('Other session approval'), false);
   for (const surface of [h.$('runtimeApprovals'), inline]) {
     for (const text of ['git push origin HEAD', 'E:/worktree', '单次命令摘要', '+<literal>', 'TTL']) assert.ok(surface.textContent.includes(text), text);
     assert.equal(surface.querySelectorAll('[id]').length, 0, 'approval surfaces must not introduce duplicate IDs');
@@ -963,100 +678,10 @@ test('timer inspection retains probe receipts and a late create response cannot 
   for (const text of ['计划时间（已暂停）', '上次探测指纹', 'a'.repeat(64), '连续后续唤醒']) assert.ok(h.$('runtimeTimers').textContent.includes(text), text);
   const prompt = h.$('runtimeTimerForm').elements.namedItem('prompt')!; prompt.value = 'A timer';
   h.handlers.set('/api/runtime/timers', () => creating.promise); const posting = h.$('runtimeTimerForm').emit('submit');
-  await h.session(h.bSession).emit('click'); await settle();
+  h.$('runtimeScope').value = h.b; await h.$('runtimeScope').emit('change'); await settle();
   prompt.value = 'B timer draft'; creating.resolve({}); await posting; await settle();
   assert.equal(h.$('runtimeScope').value, h.b); assert.equal(prompt.value, 'B timer draft');
   assert.equal(h.$('runtimeTimerStatus').textContent, ''); assert.ok(h.notifications.some(args => args[0].includes(h.a)));
-});
-
-test('approval recovery and engine handoff refresh an inspected pointer even within the same millisecond', async t => {
-  const h = await runtimeHarness(t), session = h.state.sessions[0];
-  session.status = 'waiting_approval'; session.vendorSessionId = 'codex-before-approval';
-  await h.controller.refresh(); await h.session(h.aSession).emit('click'); await settle();
-  assert.equal(h.$('runtimeEventSubmit').disabled, true);
-  Object.assign(session, { status: 'idle', harness: 'claude', vendorSessionId: 'claude-after-approval' });
-  await h.controller.refresh(); await settle();
-  assert.equal(h.$('runtimeEventSubmit').disabled, false);
-  const details = h.$('agentThread').querySelector('details.agent-session-details');
-  assert.ok(details);
-  assert.ok(details.textContent.includes('claude-after-approval'));
-  assert.equal(details.textContent.includes('codex-before-approval'), false);
-  assert.equal(h.$('runtimeEventSession').value, h.aSession);
-});
-
-test('a poll started before session inspection cannot restore an older approval pointer with the same timestamp', async t => {
-  const h = await runtimeHarness(t), polling = deferred(), stale = structuredClone(h.state);
-  stale.sessions[0].status = 'waiting_approval';
-  h.handlers.set('/api/runtime/state', () => polling.promise);
-  const poll = h.controller.refresh();
-  h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => ({ ...h.state.sessions[0], status: 'idle', harness: 'claude', vendorSessionId: 'new-pointer' }));
-  await h.session(h.aSession).emit('click'); await settle();
-  polling.resolve(stale); await poll; await settle();
-  assert.equal(h.$('runtimeEventSubmit').disabled, false);
-  assert.equal(h.$('runtimeEventSession').value, h.aSession);
-  const details = h.$('agentThread').querySelector('details.agent-session-details');
-  assert.ok(details?.textContent.includes('new-pointer'));
-});
-
-test('a session read started before a newer poll cannot replace the recovered engine pointer', async t => {
-  const h = await runtimeHarness(t), reading = deferred(), old = structuredClone(h.state.sessions[0]);
-  h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => reading.promise);
-  await h.session(h.aSession).emit('click');
-  Object.assign(h.state.sessions[0], { harness: 'claude', vendorSessionId: 'newer-claude-pointer' });
-  await h.controller.refresh();
-  reading.resolve(old); await settle();
-  const details = h.$('agentThread').querySelector('details.agent-session-details');
-  assert.ok(details?.textContent.includes('newer-claude-pointer'));
-  assert.equal(h.$('runtimeEventSubmit').disabled, false);
-});
-
-test('an engine handoff pointer without a native ID cannot inherit the previous engine session ID', async t => {
-  const h = await runtimeHarness(t), session = h.state.sessions[0];
-  session.vendorSessionId = 'old-codex-thread'; await h.controller.refresh();
-  h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => ({ id: h.aSession, scopeKey: h.a, status: 'running', harness: 'claude', updatedAt: 30 }));
-  await h.session(h.aSession).emit('click'); await settle();
-  const details = h.$('agentThread').querySelector('details.agent-session-details');
-  assert.ok(details);
-  assert.ok(details.textContent.includes('Claude Code'));
-  assert.equal(details.textContent.includes('old-codex-thread'), false);
-  const facts = details.querySelectorAll('dt,dd').map(item => item.textContent);
-  assert.equal(facts[facts.indexOf('Runner 会话 ID') + 1], '尚未上报');
-});
-
-test('a failed state read has an explicit retry that preserves drafts and restores write controls', async t => {
-  const h = await runtimeHarness(t);
-  h.$('runtimeEventText').value = 'Keep this event draft';
-  h.$('runtimeMemoryContent').value = 'Keep this memory draft'; await h.$('runtimeMemoryContent').emit('input');
-  h.handlers.set('/api/runtime/state', () => { throw Object.assign(new Error('Authorization no longer valid'), { status: 401 }); });
-  await assert.rejects(h.controller.refresh());
-  assert.equal(h.$('runtimeEventSubmit').disabled, true);
-  assert.equal(h.$('runtimeMemorySave').disabled, true);
-  assert.equal(h.$('runtimeRetry').hidden, false);
-  assert.match(h.$('runtimeError').textContent, /Authorization no longer valid/);
-  h.handlers.delete('/api/runtime/state');
-  await h.$('runtimeRetry').emit('click'); await settle();
-  assert.equal(h.$('runtimeError').hidden, true); assert.equal(h.$('runtimeRetry').hidden, true);
-  assert.equal(h.$('runtimeEventSubmit').disabled, false); assert.equal(h.$('runtimeMemorySave').disabled, false);
-  assert.equal(h.$('runtimeEventText').value, 'Keep this event draft');
-  assert.equal(h.$('runtimeMemoryContent').value, 'Keep this memory draft');
-});
-
-test('session read failures can be retried from the thread without losing the composer draft', async t => {
-  const h = await runtimeHarness(t);
-  h.$('runtimeEventText').value = 'Continue after retry';
-  h.handlers.set(`/api/runtime/sessions/${h.aSession}`, () => { throw new Error('Temporary pointer read failure'); });
-  await h.session(h.aSession).emit('click'); await settle();
-  assert.equal(h.$('runtimeEventSubmit').disabled, true);
-  const retry = h.key(`agent-session-retry:${h.aSession}`);
-  assert.ok(h.$('agentThread').contains(retry)); assert.equal(retry.disabled, false);
-  assert.match(h.$('agentThread').textContent, /Temporary pointer read failure/);
-  h.handlers.delete(`/api/runtime/sessions/${h.aSession}`);
-  await retry.emit('click'); await settle();
-  assert.equal(h.$('runtimeEventSubmit').disabled, false);
-  assert.equal(h.$('runtimeEventSession').value, h.aSession);
-  assert.equal(h.$('runtimeEventText').value, 'Continue after retry');
-  assert.doesNotMatch(h.$('agentThread').textContent, /Temporary pointer read failure/);
-  assert.equal(h.calls.filter(call => call.url === `/api/runtime/sessions/${h.aSession}`).length, 2);
 });
 
 test('a poll captured before timer deletion cannot resurrect its card while the next read is pending', async t => {
@@ -1098,378 +723,83 @@ test('an accepted approval releases its request indicator before the next state 
   h.state.approvals = []; polling.resolve(structuredClone(h.state)); await settle();
 });
 
-test('exact event lookup recovers a queued session after it leaves the bounded timelines', async t => {
-  const h = await runtimeHarness(t), eventId = randomUUID(), sessionId = randomUUID();
-  h.handlers.set('/api/runtime/events', () => ({ event: { id: eventId, scopeKey: h.a, sessionId: null, status: 'pending' }, inserted: true }));
-  const url = `/api/runtime/events/${eventId}?${new URLSearchParams({ scopeKey: h.a })}`;
-  h.handlers.set(url, () => ({ event: { id: eventId, scopeKey: h.a, sessionId, status: 'running', createdAt: 100 } }));
-  h.sessionDetails.set(sessionId, { id: sessionId, scopeKey: h.a, harness: 'codex', status: 'running', updatedAt: 100, messages: [] });
-  h.$('runtimeEventText').value = 'Recover this queued conversation';
-  await h.$('runtimeEventForm').emit('submit'); await settle();
-  assert.ok(h.calls.some(call => call.url === url));
-  assert.ok(h.calls.some(call => call.url === `/api/runtime/sessions/${sessionId}`));
-  assert.equal(h.$('agentThread').dataset.agentSession, sessionId);
-  assert.equal(h.$('agentThread').getAttribute('aria-busy'), 'false');
-  assert.equal(h.$('agentThread').querySelector('.runtime-error'), undefined);
-  assert.equal(h.$('runtimeEventSession').value, sessionId);
-  assert.equal(h.$('runtimeEventSubmit').disabled, false);
-  h.$('runtimeEventText').value = 'Continue in Claude'; h.$('runtimeEventHarness').value = 'claude';
-  await h.$('runtimeEventForm').emit('submit'); await settle();
-  const follow = h.calls.filter(call => call.url === '/api/runtime/events').at(-1);
-  assert.equal(follow.payload.sessionId, sessionId); assert.equal(follow.payload.harness, 'claude');
-});
-
-test('scoped queue recovery ignores a matching event ID returned for another project', async t => {
+test('history search and reads are read-only and retain literal messages, tool calls and outcomes', async t => {
   const h = await runtimeHarness(t), eventId = randomUUID();
-  h.handlers.set('/api/runtime/events', () => ({ event: { id: eventId, scopeKey: h.a, sessionId: null, status: 'pending' }, inserted: true }));
-  h.handlers.set(`/api/runtime/events/${eventId}?${new URLSearchParams({ scopeKey: h.a })}`, () => ({ event: { id: eventId, scopeKey: h.b, sessionId: h.bSession, status: 'running' } }));
-  h.$('runtimeEventText').value = 'Stay in this project';
-  await h.$('runtimeEventForm').emit('submit'); await settle();
-  assert.equal(h.$('runtimeEventSession').value, `queued:${eventId}`);
-  assert.equal(h.$('runtimeEventSubmit').disabled, true);
-  assert.equal(h.$('runtimeScope').value, h.a);
-  assert.equal(h.calls.some(call => call.url === `/api/runtime/sessions/${h.bSession}`), false);
-});
-
-type RuntimeHarness = Awaited<ReturnType<typeof runtimeHarness>>;
-const composerStorageKey = (scopeKey: string) => `homeagent.agent.composer.${scopeKey}`;
-const nativeModelId = 'provider/alpha-v3';
-const postedEvents = (h: RuntimeHarness) => h.calls.filter(call => call.url === '/api/runtime/events');
-
-async function composerHarness(t: any, storage: Record<string, string> = {}) {
-  return runtimeHarness(t, { storage, configure(state) {
-    for (const binding of state.scopes) Object.assign(binding, { allowWrites: true, allowExecution: true, allowGit: true, worktreeOnly: false });
-    state.scopeAccess = state.scopes.map((binding: any) => ({ scopeKey: binding.scopeKey, access: ['readonly', 'worktree', 'full', 'native_full'] }));
-    state.scopeEngines = [
-      { scopeKey: state.scopes[0].scopeKey, defaultHarness: 'pi', harnesses: ['claude', 'codex', 'pi'], nativeFull: ['claude', 'pi'], models: [
-        { harness: 'pi', id: nativeModelId, label: 'Alpha <img src=x onerror=bad()>', thinking: ['low', 'high'] },
-        { harness: 'pi', id: 'other/beta-v3', label: 'Beta model', thinking: ['off', 'medium'] },
-        { harness: 'claude', id: 'sonnet', label: 'Claude Sonnet', thinking: [] },
-        { harness: 'codex', id: 'default', label: 'CLI 默认', thinking: [] },
-      ] },
-      { scopeKey: state.scopes[1].scopeKey, defaultHarness: 'pi', harnesses: ['pi'], nativeFull: [], nativeFullReason: 'Runner 未启用本机完全访问', models: [
-        { harness: 'pi', id: 'remote/runner-b-only', label: 'Runner B model', thinking: ['minimal'] },
-      ] },
-    ];
-    // A legacy aggregate must never contaminate the selected Runner's scoped catalog.
-    state.models = [{ harness: 'pi', id: 'stale/global-only', label: 'Stale global model', thinking: ['max'] }];
-  } });
-}
-
-function uiChoice(h: RuntimeHarness, kind: 'engine' | 'model' | 'thinking', value: string) {
-  const container = h.$({ engine: 'agentEngineChoices', model: 'agentModelChoices', thinking: 'agentThinkingChoices' }[kind]);
-  const button = container.querySelector(`[data-agent-${kind}="${value}"]`);
-  assert.ok(button, `${kind} choice ${JSON.stringify(value)} must be present`);
-  assert.equal(button.tagName, 'button'); assert.equal(button.type, 'button', 'picker choices cannot submit the composer');
-  return button;
-}
-
-async function selectAccess(h: RuntimeHarness, mode: 'readonly' | 'worktree' | 'native_full') {
-  const selected = h.$({ readonly: 'runtimeAccessReadonly', worktree: 'runtimeAccessWorktree', native_full: 'runtimeAccessFull' }[mode]);
-  assert.equal(selected.value, mode); assert.equal(selected.disabled, false, `${mode} must be eligible before selection`);
-  for (const id of ['runtimeAccessReadonly', 'runtimeAccessWorktree', 'runtimeAccessFull']) h.$(id).checked = h.$(id) === selected;
-  await selected.emit('change');
-  assert.equal(selected.checked, true, `${mode} selection must survive controller rendering`);
-}
-
-async function selectNativeModel(h: RuntimeHarness) {
-  await h.$('agentModelToggle').emit('click');
-  await uiChoice(h, 'engine', 'pi').emit('click');
-  await uiChoice(h, 'model', nativeModelId).emit('click');
-  if (h.$('agentModelPicker').hidden) await h.$('agentModelToggle').emit('click');
-  await uiChoice(h, 'thinking', 'high').emit('click');
-  if (!h.$('agentModelPicker').hidden) await h.$('agentModelToggle').emit('click');
-  await h.$('agentAccessToggle').emit('click'); await selectAccess(h, 'native_full');
-  h.$('runtimeEventText').value = 'Summarize this native turn';
-  await h.$('runtimeEventText').emit('input');
-}
-
-function assertNotNative(h: RuntimeHarness) {
-  assert.equal(h.$('runtimeAccessFull').checked, false, 'native access requires a fresh operator selection');
-  assert.equal(h.$('agentAccessToggle').classList.contains('is-native-full'), false);
-}
-
-test('composer markup uses labelled popups, hidden backing selects and a separate workspace disclosure', async t => {
-  const h = await runtimeHarness(t), view = h.$('console-view-runtime'), form = h.$('runtimeEventForm');
-  for (const id of ['runtimeEventHarness', 'runtimeEventModel', 'runtimeEventThinking', 'runtimeAccessReadonly', 'runtimeAccessWorktree', 'runtimeAccessFull', 'agentAccessPill',
-    'agentModelToggle', 'agentModelPicker', 'agentEngineChoices', 'agentModelSearch', 'agentModelChoices', 'agentThinkingChoices', 'agentAccessToggle', 'agentAccessPicker', 'agentAccessReason', 'agentWorkspaceSettings']) {
-    assert.equal(view.querySelectorAll(`#${id}`).length, 1, `${id} must occur exactly once in the runtime view`);
-  }
-  const bar = form.querySelector('.agent-composer-bar'); assert.ok(bar);
-  for (const [toggleId, pickerId] of [['agentModelToggle', 'agentModelPicker'], ['agentAccessToggle', 'agentAccessPicker']]) {
-    const toggle = h.$(toggleId!), picker = h.$(pickerId!);
-    assert.equal(toggle.tagName, 'button'); assert.equal(toggle.type, 'button'); assert.ok(bar.contains(toggle));
-    assert.equal(toggle.getAttribute('aria-controls'), pickerId); assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-    assert.equal(picker.hidden, true); assert.equal(picker.getAttribute('role'), 'region');
-    assert.ok(picker.getAttribute('aria-label') || picker.getAttribute('aria-labelledby'), `${pickerId} needs a label`);
-  }
-  for (const id of ['runtimeEventHarness', 'runtimeEventModel', 'runtimeEventThinking']) assert.ok(h.$(id).closest('[hidden]'), `${id} cannot add a second focus stop`);
-  assert.equal(h.$('agentModelSearch').type, 'search');
-  assert.ok(h.$('agentModelSearch').getAttribute('aria-label') || view.querySelector('label[for="agentModelSearch"]'));
-  const picker = h.$('agentAccessPicker'), group = picker.querySelector('[role="radiogroup"]') ?? picker;
-  assert.deepEqual(group.querySelectorAll('input[type="radio"]').map(radio => [radio.id, radio.name, radio.value, radio.defaultChecked]), [
-    ['runtimeAccessReadonly', 'access', 'readonly', false], ['runtimeAccessWorktree', 'access', 'worktree', true], ['runtimeAccessFull', 'access', 'native_full', false],
-  ]);
-  for (const id of ['runtimeAccessReadonly', 'runtimeAccessWorktree', 'runtimeAccessFull']) assert.ok(h.$(id).closest('label') || view.querySelector(`label[for="${id}"]`));
-  assert.ok(picker.contains(h.$('agentAccessReason')));
-  const workspace = h.$('agentWorkspaceSettings'); assert.equal(workspace.tagName, 'details');
-  assert.ok(workspace.querySelector('summary')); assert.ok(workspace.contains(h.$('runtimeEventIsolated'))); assert.ok(workspace.contains(h.$('runtimeEventSession')));
-  assert.equal(bar.contains(workspace), false); assert.equal(h.$('runtimeEventIsolated').defaultChecked, true);
-  assert.match(runtimeView, /审批模式/);
-  assert.doesNotMatch(runtimeView, /完全访问会取消 worktree 隔离|完全访问时不隔离 worktree/);
-  const harnessMarkup = /<select\b[^>]*\bid="runtimeEventHarness"[^>]*>([\s\S]*?)<\/select>/.exec(runtimeView)?.[1] ?? '';
-  assert.equal(/<option\b[^>]*\bvalue="pi"[^>]*>([^<]*)<\/option>/.exec(harnessMarkup)?.[1], 'Pi');
-});
-
-test('composer enforces readonly scope access and requires scoped engine entitlement for native', async t => {
-  const h = await composerHarness(t);
-  h.state.scopeAccess[0].access = ['readonly']; h.state.scopeEngines[0].nativeFull = []; await h.controller.refresh();
-  assert.deepEqual(['runtimeAccessReadonly', 'runtimeAccessWorktree', 'runtimeAccessFull'].map(id => [h.$(id).disabled, h.$(id).checked]), [[false, true], [true, false], [true, false]]);
-  assert.equal(h.$('agentAccessPill').hidden, false); assert.match(h.$('agentAccessPill').textContent, /只读/);
-  h.$('runtimeScope').value = h.b; await h.$('runtimeScope').emit('change');
-  assert.equal(h.$('runtimeAccessWorktree').disabled, false);
-  assert.equal(h.$('runtimeAccessFull').disabled, true, 'scopeAccess alone cannot authorize native');
-  assert.match(h.$('agentAccessReason').textContent, /Runner 未启用本机完全访问/);
-  h.state.scopes = []; h.state.sessions = []; h.state.scopeAccess = []; h.state.scopeEngines = []; await h.controller.refresh();
-  assert.equal(h.$('runtimeScope').value, ''); assert.equal(h.$('agentAccessPill').hidden, true);
-});
-
-test('composer pickers open, close with Escape, restore trigger focus and close outside without submitting', async t => {
-  const h = await composerHarness(t), count = h.calls.length;
-  h.$('runtimeEventText').value = 'Keep this draft';
-  for (const [toggleId, pickerId] of [['agentModelToggle', 'agentModelPicker'], ['agentAccessToggle', 'agentAccessPicker']]) {
-    const toggle = h.$(toggleId!), picker = h.$(pickerId!); toggle.focus(); await toggle.emit('click');
-    assert.equal(picker.hidden, false); assert.equal(toggle.getAttribute('aria-expanded'), 'true');
-    assert.ok(picker.contains(h.document.activeElement), 'opening places focus in the popup');
-    if (pickerId === 'agentModelPicker') assert.equal(h.document.activeElement, h.$('agentModelSearch'));
-    await h.document.activeElement.emit('keydown', { key: 'Escape' });
-    assert.equal(picker.hidden, true); assert.equal(toggle.getAttribute('aria-expanded'), 'false'); assert.equal(h.document.activeElement, toggle);
-    await toggle.emit('click'); await toggle.emit('click'); assert.equal(picker.hidden, true);
-    await toggle.emit('click'); h.$('runtimeEventText').focus();
-    await h.$('runtimeEventText').emit('pointerdown'); await h.$('runtimeEventText').emit('click');
-    assert.equal(picker.hidden, true); assert.equal(h.document.activeElement, h.$('runtimeEventText'), 'outside interaction keeps its own focus');
-  }
-  assert.equal(h.$('runtimeEventText').value, 'Keep this draft'); assert.equal(h.calls.length, count, 'picker interactions are local');
-  await h.$('agentModelToggle').emit('click'); await h.$('agentAccessToggle').emit('click');
-  assert.equal(h.$('agentModelPicker').hidden, true, 'opening permissions closes the model popup');
-  assert.equal(postedEvents(h).length, 0);
-});
-
-test('composer model search matches labels, IDs and provider details without HTML or network requests', async t => {
-  const h = await composerHarness(t); await h.$('agentModelToggle').emit('click');
-  const choices = h.$('agentModelChoices'), search = h.$('agentModelSearch'), count = h.calls.length;
-  const alpha = uiChoice(h, 'model', nativeModelId), provider = alpha.querySelector('.agent-model-provider');
-  assert.equal(alpha.classList.contains('agent-model-choice'), true);
-  assert.equal(alpha.querySelector('.agent-model-name')?.textContent, 'Alpha <img src=x onerror=bad()>');
-  assert.ok(provider?.textContent.trim(), 'each model shows provider details'); assert.equal(choices.querySelectorAll('img,script').length, 0);
-  assert.equal(choices.textContent.includes('Stale global model'), false); assert.equal(choices.textContent.includes('Runner B model'), false);
-  const providerName = provider.textContent.split(' · ').at(-1)!.trim();
-  for (const query of ['ALPHA', 'ALPHA-V3', providerName.toUpperCase()]) {
-    search.value = query; await search.emit('input'); assert.ok(uiChoice(h, 'model', nativeModelId), query);
-  }
-  search.value = 'no-such-model-v3'; await search.emit('input');
-  assert.equal(choices.querySelectorAll('[data-agent-model]').filter(item => item.dataset.agentModel).length, 0);
-  search.value = ''; await search.emit('input'); await uiChoice(h, 'model', nativeModelId).emit('click');
-  assert.equal(h.$('runtimeEventModel').value, nativeModelId); assert.match(h.$('agentModelToggle').textContent, /Alpha/);
-  if (h.$('agentModelPicker').hidden) await h.$('agentModelToggle').emit('click');
-  assert.equal(uiChoice(h, 'model', nativeModelId).getAttribute('aria-pressed'), 'true');
-  await uiChoice(h, 'thinking', 'high').emit('click');
-  assert.equal(h.$('runtimeEventThinking').value, 'high'); assert.match(h.$('agentModelToggle').textContent, /高/);
-  if (h.$('agentModelPicker').hidden) await h.$('agentModelToggle').emit('click');
-  assert.equal(uiChoice(h, 'thinking', 'high').getAttribute('aria-pressed'), 'true');
-  assert.equal(uiChoice(h, 'thinking', 'high').classList.contains('agent-thinking-choice'), true);
-  assert.equal(h.calls.length, count); assert.equal(postedEvents(h).length, 0);
-});
-
-test('composer engine rail filters scoped models and exposes only supported thinking levels', async t => {
-  const h = await composerHarness(t); await h.$('agentModelToggle').emit('click');
-  for (const engine of ['', 'claude', 'codex', 'pi']) assert.ok(uiChoice(h, 'engine', engine));
-  await uiChoice(h, 'engine', 'pi').emit('click'); assert.equal(h.$('runtimeEventHarness').value, 'pi');
-  assert.equal(h.$('agentModelChoices').querySelector('[data-agent-model="sonnet"]'), undefined);
-  await uiChoice(h, 'model', nativeModelId).emit('click');
-  if (h.$('agentModelPicker').hidden) await h.$('agentModelToggle').emit('click');
-  assert.deepEqual(h.$('agentThinkingChoices').querySelectorAll('[data-agent-thinking]').map(item => item.dataset.agentThinking), ['', 'low', 'high']);
-  await uiChoice(h, 'thinking', 'high').emit('click');
-  if (h.$('agentModelPicker').hidden) await h.$('agentModelToggle').emit('click');
-  await uiChoice(h, 'engine', 'claude').emit('click'); await uiChoice(h, 'model', 'sonnet').emit('click');
-  assert.equal(h.$('runtimeEventThinking').value, '');
-  assert.deepEqual(h.$('agentThinkingChoices').querySelectorAll('[data-agent-thinking]').filter(item => !item.disabled).map(item => item.dataset.agentThinking).filter(Boolean), []);
-  assert.equal(postedEvents(h).length, 0);
-});
-
-test('composer uses the newly bound Runner catalog and drops a revoked native selection', async t => {
-  const h = await composerHarness(t); await selectNativeModel(h);
-  Object.assign(h.state.scopes[0], { deviceId: 'd1' });
-  h.state.scopeEngines[0] = { ...h.state.scopeEngines[1], scopeKey: h.a }; await h.controller.refresh();
-  assertNotNative(h); assert.equal(h.$('runtimeAccessFull').disabled, true);
-  assert.equal(h.$('runtimeEventModel').value, ''); assert.equal(h.$('runtimeEventThinking').value, '');
-  await h.$('agentModelToggle').emit('click'); assert.ok(uiChoice(h, 'model', 'remote/runner-b-only'));
-  assert.equal(h.$('agentModelChoices').textContent.includes('Alpha'), false);
-  assert.equal(h.$('agentModelChoices').textContent.includes('Stale global model'), false);
-  h.state.scopeEngines[0].nativeFull = ['pi']; await h.controller.refresh(); assertNotNative(h);
-  h.state.scopeAccess[0].access = ['readonly']; h.state.scopeEngines[0].nativeFull = []; await h.controller.refresh();
-  assert.equal(h.$('runtimeAccessReadonly').checked, true); assert.equal(h.$('runtimeAccessWorktree').disabled, true);
-});
-
-test('composer changing engine, session or scope resets native without restoring it on return', async t => {
-  for (const change of ['engine', 'session', 'scope'] as const) await t.test(change, async t => {
-    const h = await composerHarness(t); await selectNativeModel(h);
-    if (change === 'engine') { await h.$('agentModelToggle').emit('click'); await uiChoice(h, 'engine', 'claude').emit('click'); }
-    if (change === 'session') { await h.session(h.aSession).emit('click'); await settle(); }
-    if (change === 'scope') { h.$('runtimeScope').value = h.b; await h.$('runtimeScope').emit('change'); h.$('runtimeScope').value = h.a; await h.$('runtimeScope').emit('change'); }
-    assertNotNative(h); assert.equal(postedEvents(h).length, 0);
-  });
-});
-
-test('composer retains scoped model and thinking preferences while never persisting native access', async t => {
-  const h = await composerHarness(t); await selectNativeModel(h);
-  const saved = JSON.parse(h.storage.get(composerStorageKey(h.a)) ?? '{}');
-  assert.equal(saved.model, nativeModelId); assert.equal(saved.thinking, 'high'); assert.notEqual(saved.access, 'native_full');
-  h.$('runtimeScope').value = h.b; await h.$('runtimeScope').emit('change');
-  assert.equal(h.$('runtimeEventModel').value, ''); assert.equal(h.$('runtimeEventThinking').value, ''); assertNotNative(h);
-  h.$('runtimeScope').value = h.a; await h.$('runtimeScope').emit('change');
-  assert.equal(h.$('runtimeEventModel').value, nativeModelId); assert.equal(h.$('runtimeEventThinking').value, 'high'); assertNotNative(h);
-});
-
-test('composer old or absent scoped engine fields never authorize native access', async t => {
-  for (const shape of ['absent', 'unknown default', 'empty native engines'] as const) await t.test(shape, async t => {
-    const h = await composerHarness(t);
-    if (shape === 'absent') delete h.state.scopeEngines;
-    else if (shape === 'unknown default') Object.assign(h.state.scopeEngines[0], { defaultHarness: 'unrecognized', models: [], nativeFull: ['pi'] });
-    else h.state.scopeEngines[0].nativeFull = [];
-    await h.controller.refresh(); assert.equal(h.$('runtimeAccessFull').disabled, true); assertNotNative(h);
-    assert.equal(postedEvents(h).length, 0);
-  });
-});
-
-test('composer without a catalog offers CLI default without claiming discovered models', async t => {
-  const h = await composerHarness(t); h.state.scopeEngines[0].models = []; h.state.models = []; await h.controller.refresh();
-  await h.$('agentModelToggle').emit('click');
-  assert.equal(h.$('agentModelChoices').querySelectorAll('[data-agent-model]').filter(item => item.dataset.agentModel && item.dataset.agentModel !== 'default').length, 0);
-  assert.match(h.$('agentModelToggle').textContent + h.$('agentModelChoices').textContent, /CLI 默认|继续/);
-  assert.equal(postedEvents(h).length, 0);
-});
-
-test('composer native confirmation cancel makes no API call or optimistic turn and keeps the draft', async t => {
-  const h = await composerHarness(t), confirming = deferred<boolean>(), asks: any[] = []; await selectNativeModel(h);
-  const before = h.$('agentThread').textContent, count = h.calls.length;
-  h.setAsk(async options => { asks.push(options); return confirming.promise; });
-  const sending = h.$('runtimeEventForm').emit('submit'); await settle();
-  assert.equal(asks.length, 1); assert.equal(asks[0].danger, true);
-  for (const key of ['title', 'description', 'confirmLabel']) assert.equal(typeof asks[0][key], 'string');
-  assert.match(asks[0].description, /Pi/); assert.match(asks[0].description, /runner-a:project|A\s*\/\s*project/);
-  assert.match(asks[0].description, /逐工具|每[次个项].*审批|无需.*审批|不.*审批/); assert.match(asks[0].description, /沙箱/);
-  assert.equal(h.calls.length, count); assert.equal(h.$('agentThread').textContent, before);
-  confirming.resolve(false); await sending; await settle();
-  assert.equal(h.calls.length, count); assert.equal(postedEvents(h).length, 0); assert.equal(h.$('agentThread').textContent, before);
-  assert.equal(h.$('runtimeEventText').value, 'Summarize this native turn');
-});
-
-test('composer native accept posts the exact explicit engine, model, thinking and independent new workspace', async t => {
-  for (const isolatedWorktree of [true, false]) await t.test(`isolatedWorktree=${isolatedWorktree}`, async t => {
-    const h = await composerHarness(t), asks: any[] = []; await selectNativeModel(h);
-    const isolated = h.$('runtimeEventIsolated'); assert.equal(isolated.checked, true); assert.equal(isolated.disabled, false);
-    isolated.checked = isolatedWorktree; await isolated.emit('change');
-    assert.equal(isolated.checked, isolatedWorktree, 'native permission selection cannot dictate cwd isolation');
-    const eventId = randomUUID(); h.handlers.set('/api/runtime/events', () => ({ event: { id: eventId, scopeKey: h.a, sessionId: h.aSession, status: 'done' }, inserted: true }));
-    h.setAsk(async options => { asks.push(options); return true; }); await h.$('runtimeEventSubmit').emit('click'); await settle();
-    assert.equal(asks.length, 1); const posts = postedEvents(h); assert.equal(posts.length, 1);
-    const { dedupeKey, ...payload } = posts[0].payload; assert.match(dedupeKey, /^[0-9a-f-]{36}$/i);
-    assert.deepEqual(payload, { scopeKey: h.a, text: 'Summarize this native turn', harness: 'pi', model: nativeModelId, thinking: 'high', access: 'native_full', isolatedWorktree });
-    assertNotNative(h); assert.equal(h.$('runtimeEventText').value, '');
-    h.$('runtimeEventText').value = 'An ordinary next turn'; await h.$('runtimeEventForm').emit('submit'); await settle();
-    assert.equal(postedEvents(h).length, 2); assert.notEqual(postedEvents(h)[1].payload.access, 'native_full'); assert.equal(asks.length, 1, 'the next turn has no implicit native elevation');
-  });
-});
-
-test('composer native continuation retains the existing workspace and resolves the continued engine explicitly', async t => {
-  const h = await composerHarness(t), asks: any[] = [];
-  h.state.sessions[0].harness = 'pi'; h.state.sessions[0].worktreePath = 'E:/already-existing-worktree'; await h.controller.refresh();
+  h.handlers.set('/api/runtime/sessions/' + h.aSession, () => ({ ...h.state.sessions[0], messages: [
+    { role: 'user', content: '<img src=x onerror=bad()>' },
+    { role: 'assistant', content: 'Inspecting', toolCalls: [{ id: 'call', name: 'read_file', args: { path: '<literal>.txt' } }] },
+    { role: 'tool', content: '</pre><script>output</script>', toolCallId: 'call' },
+  ] }));
+  h.state.events = [{ id: eventId, scopeKey: h.a, sessionId: h.aSession, status: 'done', createdAt: 100, payload: { text: 'Check tests', access: 'native_full' } }];
+  h.state.outbox = [{ id: randomUUID(), scopeKey: h.a, sessionId: h.aSession, kind: 'outcome', status: 'sent', dedupeKey: 'outcome:' + eventId, createdAt: 110, payload: { text: '<svg>Passed</svg>' } }];
+  await h.controller.refresh();
+  h.$('runtimeHistorySearch').value = h.aSession; await h.$('runtimeHistorySearch').emit('input');
+  assert.deepEqual(h.$('runtimeHistorySessions').querySelectorAll('[data-history-session]').map(item => item.dataset.historySession), [h.aSession]);
   await h.session(h.aSession).emit('click'); await settle();
-  assert.equal(h.$('runtimeEventHarness').value, '', 'continue uses the actual session engine');
-  await h.$('agentAccessToggle').emit('click'); await selectAccess(h, 'native_full');
-  assert.equal(h.$('runtimeEventIsolated').disabled, true);
-  h.setAsk(async options => { asks.push(options); return true; }); h.$('runtimeEventText').value = 'Continue explicitly';
-  await h.$('runtimeEventForm').emit('submit'); await settle();
-  const posts = postedEvents(h); assert.equal(posts.length, 1); const { dedupeKey, ...payload } = posts[0].payload;
-  assert.match(dedupeKey, /^[0-9a-f-]{36}$/i);
-  assert.deepEqual(payload, { scopeKey: h.a, sessionId: h.aSession, text: 'Continue explicitly', harness: 'pi', access: 'native_full' });
-  assert.equal(asks.length, 1); assert.match(asks[0].description, /Pi/); assertNotNative(h);
+  const thread = h.$('runtimeHistoryThread');
+  assert.equal(thread.dataset.historySession, h.aSession);
+  assert.equal(thread.querySelectorAll('.runtime-history-turn').length, 5);
+  for (const text of ['<img src=x onerror=bad()>', '<literal>.txt', '</pre><script>output</script>', '<svg>Passed</svg>', '完全访问', '尚未上报']) assert.ok(thread.textContent.includes(text), text);
+  assert.equal(thread.querySelectorAll('img,script,svg,textarea,input').length, 0);
+  assert.equal(h.document.getElementById('runtimeEventForm'), undefined);
+  assert.equal(h.calls.some(call => call.url === '/api/runtime/events'), false);
 });
 
-test('composer native retry reconfirms and reuses the original delivery ID after uncertain acceptance', async t => {
-  const h = await composerHarness(t); await selectNativeModel(h); let attempts = 0, asks = 0;
-  h.setAsk(async () => { asks++; return true; });
-  h.handlers.set('/api/runtime/events', () => { if (!attempts++) throw new Error('Connection lost'); return { event: { id: randomUUID(), scopeKey: h.a, sessionId: h.aSession, status: 'done' }, inserted: false }; });
-  await h.$('runtimeEventForm').emit('submit'); assert.match(h.$('runtimeEventStatus').textContent, /Connection lost/);
-  if (!h.$('runtimeAccessFull').checked) await selectAccess(h, 'native_full');
-  await h.$('runtimeEventForm').emit('submit'); await settle();
-  const posts = postedEvents(h); assert.equal(posts.length, 2); assert.equal(asks, 2);
-  assert.equal(posts[0].payload.dedupeKey, posts[1].payload.dedupeKey); assertNotNative(h);
+test('late history reads cannot replace a more recently selected session', async t => {
+  const h = await runtimeHarness(t), reading = deferred();
+  h.handlers.set('/api/runtime/sessions/' + h.aSession, () => reading.promise);
+  await h.session(h.aSession).emit('click');
+  await h.session(h.bSession).emit('click'); await settle();
+  reading.resolve(h.state.sessions[0]); await settle();
+  assert.equal(h.$('runtimeHistoryThread').dataset.historySession, h.bSession);
+  assert.match(h.$('runtimeHistoryThread').textContent, /Claude Code/);
+  assert.equal(h.calls.some(call => call.url === '/api/runtime/events'), false);
 });
 
-test('composer rejects native confirmation after the captured draft, selection or permissions change', async t => {
-  for (const change of ['draft', 'engine', 'model', 'thinking', 'workspace', 'session', 'scope', 'binding', 'permissions', 'runtime disabled', 'sync failed'] as const) await t.test(change, async t => {
-    const h = await composerHarness(t), confirming = deferred<boolean>(); await selectNativeModel(h);
-    h.setAsk(async () => confirming.promise); const sending = h.$('runtimeEventForm').emit('submit'); await settle();
-    assert.equal(postedEvents(h).length, 0, 'no dispatch before confirmation');
-    if (change === 'draft') { h.$('runtimeEventText').value = 'A newer draft'; await h.$('runtimeEventText').emit('input'); }
-    if (change === 'engine') { h.$('runtimeEventHarness').value = 'claude'; await h.$('runtimeEventHarness').emit('change'); }
-    if (change === 'model') { h.$('runtimeEventModel').value = 'other/beta-v3'; await h.$('runtimeEventModel').emit('change'); }
-    if (change === 'thinking') { h.$('runtimeEventThinking').value = 'low'; await h.$('runtimeEventThinking').emit('change'); }
-    if (change === 'workspace') { h.$('runtimeEventIsolated').checked = false; await h.$('runtimeEventIsolated').emit('change'); }
-    if (change === 'session') { await h.session(h.aSession).emit('click'); await settle(); }
-    if (change === 'scope') { h.$('runtimeScope').value = h.b; await h.$('runtimeScope').emit('change'); }
-    if (change === 'binding') { h.state.scopes[0].deviceId = 'd1'; await h.controller.refresh(); }
-    if (change === 'permissions') { h.state.scopeAccess[0].access = ['readonly']; h.state.scopeEngines[0].nativeFull = []; await h.controller.refresh(); }
-    if (change === 'runtime disabled') { h.state.enabled = false; await h.controller.refresh(); }
-    if (change === 'sync failed') { h.handlers.set('/api/runtime/state', () => { throw new Error('Disconnected during confirmation'); }); await assert.rejects(h.controller.refresh()); }
-    const before = h.$('agentThread').textContent; confirming.resolve(true); await sending; await settle();
-    assert.equal(postedEvents(h).length, 0, `${change} invalidates the captured native request`);
-    assert.equal(h.$('agentThread').textContent, before, 'a stale confirmation adds no optimistic event');
-    if (change === 'draft') assert.equal(h.$('runtimeEventText').value, 'A newer draft');
-  });
+test('history failures have a retry and a mismatched scope cannot be rendered', async t => {
+  const h = await runtimeHarness(t);
+  h.handlers.set('/api/runtime/sessions/' + h.aSession, () => ({ ...h.state.sessions[0], scopeKey: h.b, messages: [{ role: 'user', content: 'wrong scope' }] }));
+  await h.session(h.aSession).emit('click'); await settle();
+  assert.match(h.$('runtimeHistoryThread').textContent, /不匹配/);
+  assert.equal(h.$('runtimeHistoryThread').textContent.includes('wrong scope'), false);
+  h.handlers.delete('/api/runtime/sessions/' + h.aSession);
+  await h.key('history-session-retry:' + h.aSession).emit('click'); await settle();
+  assert.doesNotMatch(h.$('runtimeHistoryThread').textContent, /不匹配/);
 });
 
-test('composer a selected model supplies the exact native engine instead of the advertised default', async t => {
-  const h = await composerHarness(t); h.state.scopeEngines[0].defaultHarness = 'claude'; await h.controller.refresh();
-  await h.$('agentModelToggle').emit('click'); await uiChoice(h, 'model', nativeModelId).emit('click');
-  assert.equal(h.$('runtimeEventHarness').value, '', 'the default engine choice stays implicit in the backing control');
-  await h.$('agentAccessToggle').emit('click'); await selectAccess(h, 'native_full');
-  let description = ''; h.setAsk(async options => { description = options.description; return true; });
-  h.$('runtimeEventText').value = 'Use the model engine'; await h.$('runtimeEventForm').emit('submit'); await settle();
-  assert.equal(postedEvents(h).length, 1); assert.equal(postedEvents(h)[0].payload.harness, 'pi');
-  assert.equal(postedEvents(h)[0].payload.access, 'native_full'); assert.match(description, /Pi/);
+test('scope setup opens from management and saves the exact bound project without stealing a later selection', async t => {
+  const h = await runtimeHarness(t), saving = deferred();
+  h.controller.openScopes(); assert.equal((h.$('runtimeScopeSetup') as any).open, true);
+  const form = h.$('runtimeScopeForm');
+  form.elements.namedItem('scopeKey')!.value = h.a; form.elements.namedItem('deviceId')!.value = 'd0';
+  await h.$('runtimeScopeDevice').emit('change'); form.elements.namedItem('projectId')!.value = 'project';
+  h.handlers.set('/api/runtime/scopes', () => saving.promise);
+  const save = form.emit('submit');
+  h.$('runtimeScope').value = h.b; await h.$('runtimeScope').emit('change');
+  saving.resolve({}); await save; await settle();
+  assert.equal(h.$('runtimeScope').value, h.b);
+  assert.deepEqual(h.calls.find(call => call.url === '/api/runtime/scopes').payload, { scopeKey: h.a, deviceId: 'd0', projectId: 'project', enabled: true, allowWrites: false, allowExecution: false, allowGit: false, worktreeOnly: true });
 });
 
-test('composer historic legacy and native session turns never elevate a subsequent reply', async t => {
-  for (const access of ['full', 'native_full']) await t.test(access, async t => {
-    const h = await composerHarness(t); h.state.sessions[0].harness = 'pi';
-    h.state.events = [{ id: randomUUID(), scopeKey: h.a, sessionId: h.aSession, status: 'done', createdAt: 10, payload: { text: 'A previous elevated turn', harness: 'pi', access } }];
-    await h.controller.refresh(); await h.session(h.aSession).emit('click'); await settle(); assertNotNative(h);
-    assert.ok(h.$('agentThread').textContent.includes(runtimeModel.accessLabel(access)));
-    let asks = 0; h.setAsk(async () => { asks++; return true; }); h.$('runtimeEventText').value = 'Ordinary follow-up';
-    await h.$('runtimeEventForm').emit('submit'); await settle();
-    assert.equal(postedEvents(h).length, 1); assert.notEqual(postedEvents(h)[0].payload.access, 'native_full'); assert.equal(asks, 0);
-  });
+test('failed state reads disable mutations and a retry preserves project memory drafts', async t => {
+  const h = await runtimeHarness(t);
+  h.$('runtimeMemoryContent').value = 'Keep this draft'; await h.$('runtimeMemoryContent').emit('input');
+  h.handlers.set('/api/runtime/state', () => { throw new Error('Offline'); });
+  await assert.rejects(h.controller.refresh());
+  assert.equal(h.$('runtimeScopeSave').disabled, true); assert.equal(h.$('runtimeMemorySave').disabled, true);
+  assert.equal(h.$('runtimeRetry').hidden, false);
+  h.handlers.delete('/api/runtime/state'); await h.$('runtimeRetry').emit('click'); await settle();
+  assert.equal(h.$('runtimeMemoryContent').value, 'Keep this draft'); assert.equal(h.$('runtimeMemorySave').disabled, false);
+  assert.equal(h.$('runtimeError').hidden, true);
 });
 
-test('composer duplicate submits during native confirmation cannot issue duplicate confirmations or events', async t => {
-  const h = await composerHarness(t), confirming = deferred<boolean>(); await selectNativeModel(h); let asks = 0;
-  h.setAsk(async () => { asks++; return confirming.promise; });
-  const first = h.$('runtimeEventForm').emit('submit'), second = h.$('runtimeEventForm').emit('submit'); await settle();
-  assert.equal(asks, 1); assert.equal(postedEvents(h).length, 0);
-  confirming.resolve(true); await Promise.all([first, second]); await settle(); assert.equal(postedEvents(h).length, 1);
-});
-
-test('composer never restores persisted legacy full or native_full preferences as native', async t => {
-  for (const access of ['full', 'native_full']) await t.test(access, async t => {
-    const h = await composerHarness(t, { [composerStorageKey('runner-a:project')]: JSON.stringify({ harness: 'pi', model: nativeModelId, thinking: 'high', access }) });
-    assertNotNative(h); assert.equal(h.$('runtimeEventModel').value, nativeModelId); assert.equal(h.$('runtimeEventThinking').value, 'high');
-    let asks = 0; h.setAsk(async () => { asks++; return true; }); h.$('runtimeEventText').value = 'Restored ordinary draft';
-    await h.$('runtimeEventForm').emit('submit'); await settle();
-    assert.equal(postedEvents(h).length, 1); assert.notEqual(postedEvents(h)[0].payload.access, 'native_full'); assert.equal(asks, 0);
-  });
+test('approvals from every project remain accessible after removing the conversation page', async t => {
+  const h = await runtimeHarness(t), id = randomUUID();
+  h.state.approvals = [{ id, scopeKey: h.b, sessionId: h.bSession, state: 'pending', decision: null, expiresAt: Date.now() + 60000, toolName: 'Bash', preview: { command: 'git status' } }];
+  await h.controller.refresh();
+  assert.equal(h.$('runtimeScope').value, h.a); assert.ok(h.$('runtimeApprovals').textContent.includes('B / project'));
+  await h.key('approval:' + id + ':approved').emit('click'); await settle();
+  assert.equal(h.calls.filter(call => call.url === '/api/runtime/approvals/' + id + '/resolve').length, 1);
 });
 
 test('legacy full remains project-directory approval mode while native_full has its own payload and history facts', () => {

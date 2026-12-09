@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.0 — Workspaces as the sole browser entry
+
+- Remove the standalone Agent browser page. Workspaces now carry the whole browser delivery flow: new work, requirement revisions and the engine, model and thinking preferences saved with each work. Model and thinking settings stay with their preferred engine when a module pins another one, and a temporary capability-read failure keeps the current selections and drafts instead of quietly clearing them.
+- Move project bindings, shared memory and schedules to **Devices & Projects**, keep read-only conversation history and pending operation approvals in **Execution & Output**, and put browser notification settings and runtime limits in **Connection & Security**. Existing conversation records stay intact and are not converted into works.
+- Redirect old Agent links, WebPush destinations, the Service Worker click target and the PWA start URL to Workspaces. Retire the native full-access browser entry while keeping backend `native_full` contracts, stored records and the old session APIs; workspaces continue to run in isolated Git worktrees with operation approvals.
+- Upgrade Server and Runner together. Existing works, sessions, approvals, timers and notification settings keep their stored data; no Runner protocol or execution policy changes in this release.
+
 ## 2.3.3 — Agent and Workspaces in one console
 
 - Restore Device Overview as the default Dashboard page. Open Agent, Workspaces and management panels directly from the same navigation, without replacing the console shell or reloading the page.

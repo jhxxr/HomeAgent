@@ -205,7 +205,7 @@ export class WebPushService {
     }
     // Never place raw model text, tool output, patches or credentials on a lock screen.
     const body = item.kind === 'approval_card' ? '有一项操作等待你批准，请打开控制台核对。' : item.kind === 'alert' ? '有一项运行时提醒，请打开控制台查看。' : '有一项任务结果已更新，请打开控制台查看。';
-    const payload = JSON.stringify({ title: 'HomeAgent', body, tag: `homeagent-${hash(item.id)}`, url: '/#runtime' });
+    const payload = JSON.stringify({ title: 'HomeAgent', body, tag: `homeagent-${hash(item.id)}`, url: '/#workspaces' });
     const options: RequestOptions = { TTL: 3600, timeout: SOCKET_TIMEOUT_MS, contentEncoding: 'aes128gcm',
       urgency: item.kind === 'approval_card' ? 'high' : 'normal', topic: hash(item.id).slice(0, 32),
       vapidDetails: { subject: this.subject, publicKey: this.vapid.publicKey, privateKey: this.vapid.privateKey } };

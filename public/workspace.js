@@ -2,7 +2,8 @@ import {
   artifactContentUrl, artifactSelectionLocation, createWorkspaceRequests, pendingWorkDecisions, workArtifacts, workConditions,
   workScopeLabel, workState, workText, workTime, workEvidenceMatches, workspaceCreateInput, workspaceDecisionInput,
   workspaceDetail, workspaceErrorMessage, workspaceGroups, workspaceList, workspaceReceipt,
-  workspaceResumeInput, workspaceRevisionInput, workspaceWorkIdFromSearch,
+  workspaceResumeInput, workspaceRevisionInput, workspaceWorkIdFromSearch, workspaceExecutionChoices, workspaceExecutionSummary,
+  workspacePreferencesRevisionInput,
 } from './workspace-model.js';
 import { approvalAvailability, approvalPreview, runtimeErrorMessage } from './runtime-model.js';
 
@@ -16,9 +17,9 @@ const array = value => Array.isArray(value) ? value : [];
 export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes } = {}) {
   const $ = id => document.getElementById(id), root = $('console-view-workspaces');
   if (!root) return { update() {}, setVisible() {}, refresh: async () => {}, openWorkspace: async () => {} };
-  const signatures = new Map(), cache = new Map(), startDrafts = new Map(), revisionDrafts = new Map(), decisionDrafts = new Map(), recoveryDrafts = new Map();
+  const signatures = new Map(), cache = new Map(), startDrafts = new Map(), revisionDrafts = new Map(), decisionDrafts = new Map(), recoveryDrafts = new Map(), preferenceDrafts = new Map();
   const requests = createWorkspaceRequests(() => crypto.randomUUID()), approvalBusy = new Set(), approvalErrors = new Map(), approvalSettled = new Set();
-  let devices = [], list, detail, activeScope = '', selectedId = '', mode = 'overview', selectedArtifactId = '', artifactPinned = false;
+  let devices = [], scopeEngines = [], executionFailed = false, list, detail, activeScope = '', selectedId = '', mode = 'overview', selectedArtifactId = '', artifactPinned = false;
   let initialized = false, visible = false, syncFailed = false, detailFailed = false, selection = 0, mutation = 0, inFlight, timer;
   let startBusy = false, detailLoading = false, startRenderedScope, revisionRenderedId, recoveryRenderedId, lastSync = 0;
   let selectionMode, selectedRegion, filter = 'all', overviewScope = '', activeActionKey = '', contextTab = 'plan', contextOpener, actionEngaged = false;
@@ -35,13 +36,66 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
   const isActive = () => initialized && visible && !document.hidden;
   const canWrite = key => isActive() && !syncFailed && !detailFailed && !!list?.enabled && !!list?.configured && !!list?.localCli && scopeFor(key)?.enabled === true;
   const startDraft = () => {
-    if (!startDrafts.has(activeScope)) startDrafts.set(activeScope, { goal: '', plan: '', acceptance: '', constraints: '', allowFileWrites: false, allowDeclaredChecks: false, step: 1, message: '', error: false });
+    if (!startDrafts.has(activeScope)) startDrafts.set(activeScope, { goal: '', plan: '', acceptance: '', constraints: '', allowFileWrites: false, allowDeclaredChecks: false, ...executionDraft(), step: 1, message: '', error: false });
     return startDrafts.get(activeScope);
   };
   const revisionDraft = id => {
     if (!revisionDrafts.has(id)) revisionDrafts.set(id, { text: '', acceptance: '', location: '', artifactId: '', open: false, message: '', error: false, busy: false, baseRevision: cache.get(id)?.revision });
     return revisionDrafts.get(id);
   };
+  const executionSelection = preferences => ({ preferredHarness: workText(preferences?.preferredHarness), model: workText(preferences?.model), thinking: workText(preferences?.thinking) });
+  function executionDraft(preferences) {
+    const execution = executionSelection(preferences);
+    return { execution, executionIntent: JSON.stringify(execution) };
+  }
+  function preferenceDraft(work) {
+    const source = JSON.stringify([work.revision, work.preferences]);
+    if (!preferenceDrafts.has(work.id)) preferenceDrafts.set(work.id, { ...executionDraft(work.preferences), edited: false, source, baseRevision: work.revision, busy: false, message: '', error: false });
+    const draft = preferenceDrafts.get(work.id);
+    if (draft.source !== source && !draft.edited && !draft.busy) {
+      Object.assign(draft, executionDraft(work.preferences)); draft.source = source; draft.baseRevision = work.revision; draft.executionNotice = '';
+    }
+    return draft;
+  }
+  function reconcileExecution(draft, scopeKey) {
+    const choices = workspaceExecutionChoices({ scopeKey, scopeEngines, preference: draft.execution });
+    if (!executionFailed && JSON.stringify(draft.execution) !== JSON.stringify(choices.preference)) {
+      draft.execution = choices.preference;
+      draft.executionNotice = '当前项目未上报原选择的执行能力，已恢复可用的默认值。保存后生效。';
+    }
+    return executionFailed ? { ...choices, preference: draft.execution } : choices;
+  }
+  function renderExecution(prefix, draft, scopeKey, disabled) {
+    const choices = reconcileExecution(draft, scopeKey);
+    for (const [suffix, options, selected, placeholder] of [
+      ['Harness', choices.engines, choices.preference.preferredHarness, choices.defaultLabel],
+      ['Model', choices.models, choices.preference.model, 'CLI 默认'],
+      ['Thinking', choices.thinkingLevels, choices.preference.thinking, '默认'],
+    ]) {
+      const select = $(`${prefix}${suffix}`);
+      const displayed = executionFailed && selected && !options.some(choice => choice.id === selected) ? [...options, { id: selected, label: `已选：${selected}（等待核对）` }] : options;
+      changed(`${prefix}${suffix}`, select, [displayed, selected, placeholder], () => {
+        const fallback = node('option', placeholder); fallback.value = ''; select.replaceChildren(fallback);
+        for (const choice of displayed) { const option = node('option', choice.label); option.value = choice.id; select.append(option); }
+        select.value = selected;
+      });
+      select.disabled = disabled || executionFailed || !options.length;
+    }
+    $(`${prefix}ExecutionNote`).textContent = [draft.executionNotice, executionFailed ? '暂时无法读取执行能力，已保留选择与草稿。重新读取成功后再保存。' : !choices.engines.length ? '当前项目尚未上报引擎与模型，沿用项目与 CLI 默认。' : !choices.preference.preferredHarness ? '选择已上报的引擎后，可选择模型与支持的思考等级。' : !choices.models.length ? '此引擎未上报可选模型，使用 CLI 默认；思考等级以模型上报能力为准。' : '模型与思考偏好仅用于所选引擎；模块指定其他引擎时沿用其 CLI 默认。'].filter(Boolean).join(' ');
+  }
+  function renderPreferences(work) {
+    const draft = preferenceDraft(work), pending = actionItems(work).length > 0;
+    const disabled = draft.busy || executionFailed || revisionDraft(work.id).busy || pending || work.status === 'budget_exhausted' || !canWrite(work.scopeKey);
+    $('wsExecutionSummary').textContent = `已保存：${workspaceExecutionSummary(work.preferences)}。`;
+    renderExecution('wsPreferences', draft, work.scopeKey, disabled);
+    const changed = JSON.stringify(draft.execution) !== JSON.stringify(executionSelection(work.preferences));
+    $('wsPreferencesForm').setAttribute('aria-busy', String(draft.busy));
+    $('wsPreferencesReset').disabled = disabled;
+    $('wsPreferencesSubmit').disabled = disabled || !changed && !requests.pending(`preferences:${work.id}`);
+    $('wsPreferencesSubmit').textContent = draft.busy ? '正在保存…' : draft.baseRevision !== work.revision ? '核对后按新版本保存' : '保存执行偏好';
+    $('wsPreferencesRevision').textContent = pending ? '先处理当前待确认事项，偏好草稿会保留。' : work.status === 'budget_exhausted' ? '本轮执行额度已用完，已保存的偏好与草稿保留。' : draft.baseRevision !== work.revision ? `当前要求已从第 ${draft.baseRevision} 版更新到第 ${work.revision} 版。请核对已保存的偏好；提交会按最新要求保存。` : '保存为本项工作的新要求版本，后续执行使用新偏好。';
+    status('wsPreferencesStatus', draft.message, draft.error);
+  }
   const recoveryDraft = id => {
     if (!recoveryDrafts.has(id)) recoveryDrafts.set(id, { evidence: '', message: '', error: false, busy: false });
     return recoveryDrafts.get(id);
@@ -155,10 +209,11 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
     const automation = [draft.allowFileWrites ? '允许在隔离工作目录内修改文件' : '', draft.allowDeclaredChecks ? '自动运行已配置的验证命令' : ''].filter(Boolean);
     $('wsAutomationSummary').hidden = !automation.length; $('wsAutomationSummary').textContent = automation.length ? `本项工作已选择：${automation.join('；')}。` : '';
     $('wsAllowFileWrites').disabled = $('wsAllowDeclaredChecks').disabled = startBusy || !confirm;
+    renderExecution('wsStart', draft, activeScope, startBusy || !confirm);
     const scope = scopeFor(activeScope), device = devices.find(item => item.id === scope?.deviceId);
     $('wsStartContext').textContent = !scope ? '选择目标项目后继续。' : `${labelFor(activeScope)}${!scope.enabled ? ' · 项目已停用，请先检查项目设置。' : device?.online === false ? ' · 设备离线，可保存排队；连接恢复后才会执行。' : ''}${!list?.enabled ? ' · 工作空间执行尚未启用，草稿会保留。' : !list?.configured || !list?.localCli ? ' · 本地执行尚未配置就绪，草稿会保留。' : ''}`;
     status('wsStartStatus', draft.message, draft.error);
-    $('wsStartSubmit').disabled = startBusy || !isActive();
+    $('wsStartSubmit').disabled = startBusy || !isActive() || confirm && executionFailed;
     $('wsStartSubmit').textContent = startBusy ? '正在保存…' : confirm ? '保存方案并开始' : '下一步 · 核对方案';
     $('wsStartForm').setAttribute('aria-busy', String(startBusy));
     for (const id of ['wsGoal', 'wsPlan', 'wsAcceptance', 'wsConstraints']) $(id).disabled = startBusy || (id === 'wsGoal' ? confirm : !confirm);
@@ -540,7 +595,7 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
     $('wsRevisionTarget').textContent = `${artifact ? `围绕「${artifact.title}」第 ${artifact.revision} 版成果` : '围绕原交付目标'}${draft.baseRevision && draft.baseRevision !== work.revision ? ` · 当前要求已更新到第 ${work.revision} 版：${work.revisions.at(-1)?.request.slice(0, 160) || '请在方案中核对具体变化'}。请核对后提交草稿` : ''}`;
     $('wsRevisionForm').setAttribute('aria-busy', String(draft.busy));
     for (const id of ['wsRevisionText', 'wsRevisionAcceptance', 'wsRevisionLocation', 'wsCloseRevision']) $(id).disabled = draft.busy;
-    $('wsRevisionSubmit').disabled = draft.busy || work.status === 'budget_exhausted' || !canWrite(work.scopeKey);
+    $('wsRevisionSubmit').disabled = draft.busy || preferenceDraft(work).busy || work.status === 'budget_exhausted' || !canWrite(work.scopeKey);
     $('wsRevisionSubmit').textContent = draft.busy ? '正在保存…' : work.status === 'budget_exhausted' ? '额度已用完 · 草稿已保留' : draft.baseRevision && draft.baseRevision !== work.revision ? '核对后按新要求提交' : '提交这次修改';
     status('wsRevisionStatus', draft.message, draft.error);
     $('wsReviseArtifact').disabled = !canWrite(work.scopeKey); $('wsReviseGoal').disabled = !canWrite(work.scopeKey);
@@ -565,7 +620,7 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
     const artifact = currentArtifact(work), pending = work.revisions.at(-1);
     $('wsRevisionNotice').hidden = !artifact || artifact.revision === work.revision;
     $('wsRevisionNotice').textContent = artifact && artifact.revision !== work.revision ? workArtifacts(work).some(item => item.revision === work.revision) ? `正在查看第 ${artifact.revision} 版成果 · 第 ${work.revision} 版成果已就绪，可从成果版本切换查看。` : `正在查看第 ${artifact.revision} 版成果 · 第 ${work.revision} 版要求已保存${pending?.request ? `：${pending.request.length > 100 ? `${pending.request.slice(0, 100).replace(/[。.!！?？\s]+$/u, '')}…` : pending.request.replace(/[。.!！?？\s]+$/u, '')}` : ''}。` : '';
-    renderContext(work); renderRevision(work); renderRecovery(work); renderActions(work);
+    renderContext(work); renderPreferences(work); renderRevision(work); renderRecovery(work); renderActions(work);
   }
   function render() { renderScopes(); if (mode === 'overview') renderOverview(); else if (mode === 'start') renderStart(); else renderDetail(); }
   function schedule() {
@@ -580,13 +635,20 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
     inFlight = (async () => {
       $('wsRefresh').disabled = $('wsRetry').disabled = true;
       try {
-        const [listing, inspection] = await Promise.allSettled([
+        const [listing, inspection, execution] = await Promise.allSettled([
           api(`/api/workspaces${scopeKey ? `?${new URLSearchParams({ scopeKey })}` : ''}`),
           selected && mode === 'detail' ? api(`/api/workspaces/${encodeURIComponent(selected)}`) : Promise.resolve(undefined),
+          api('/api/runtime/state'),
         ]);
         if (version !== selection || epoch !== mutation) return;
         if (listing.status === 'rejected') throw listing.reason;
         list = workspaceList(listing.value, scopeKey); syncFailed = false;
+        executionFailed = execution.status === 'rejected' || !execution.value || typeof execution.value !== 'object' || execution.value.scopeEngines !== undefined && !Array.isArray(execution.value.scopeEngines);
+        if (!executionFailed) {
+          scopeEngines = array(execution.value.scopeEngines);
+          for (const [key, draft] of startDrafts) reconcileExecution(draft, key);
+          for (const [id, draft] of preferenceDrafts) { const work = cache.get(id); if (work) reconcileExecution(draft, work.scopeKey); }
+        }
         for (const work of list.works) adopt(work);
         if (activeScope && !scopeFor(activeScope)) { activeScope = ''; selectedId = ''; detail = undefined; detailFailed = false; writeSelection(); show('overview', true); throw new Error('所选项目已不在当前授权中，请重新选择。'); }
         if (selected && mode === 'detail') {
@@ -620,7 +682,7 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
   }
   function openRevision(artifactId = '', location) {
     const work = activeWork(); if (!work || !canWrite(work.scopeKey)) return;
-    const draft = revisionDraft(work.id); if (draft.busy || actionItems(work).length || work.status === 'budget_exhausted') return; draft.open = true;
+    const draft = revisionDraft(work.id); if (draft.busy || preferenceDraft(work).busy || actionItems(work).length || work.status === 'budget_exhausted') return; draft.open = true;
     if (artifactId) { selectedArtifactId = artifactId; artifactPinned = true; }
     draft.artifactId = artifactId;
     if (location !== undefined) { draft.location = location; $('wsRevisionLocation').value = location; }
@@ -635,10 +697,11 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
       if (!draft.plan.trim()) { draft.plan = draft.goal.trim(); $('wsPlan').value = draft.plan; }
       draft.step = 2; draft.message = ''; draft.error = false; renderStart(); $('wsStartTitle').focus({ preventScroll: true }); return;
     }
+    if (executionFailed) { draft.message = '暂时无法读取执行能力，已保留选择与草稿。请重新读取后再保存。'; draft.error = true; renderStart(); return; }
     if (!canWrite(scopeKey)) { draft.message = syncFailed ? '连接尚未恢复，草稿已保留。请重新读取后再试。' : !list?.enabled ? '执行尚未启用。草稿已保留，可在管理中检查设置。' : !list?.configured || !list?.localCli ? '本地执行尚未就绪。草稿已保留，请在管理中检查设备执行配置。' : '项目已停用或授权有变化。草稿已保留，请检查设备与项目。'; draft.error = true; renderStart(); return; }
-    try { payload = workspaceCreateInput({ scopeKey, goal: draft.goal, plan: draft.plan, acceptanceCriteria: draft.acceptance, constraints: draft.constraints, allowFileWrites: draft.allowFileWrites, allowDeclaredChecks: draft.allowDeclaredChecks }); }
+    try { payload = workspaceCreateInput({ scopeKey, goal: draft.goal, plan: draft.plan, acceptanceCriteria: draft.acceptance, constraints: draft.constraints, allowFileWrites: draft.allowFileWrites, allowDeclaredChecks: draft.allowDeclaredChecks, execution: reconcileExecution(draft, scopeKey).preference }); }
     catch (error) { draft.message = error.message; draft.error = true; renderStart(); return; }
-    const channel = `create:${scopeKey}`, body = requests.prepare(channel, payload);
+    const channel = `create:${scopeKey}`, body = requests.prepare(channel, payload, { goal: draft.goal, plan: draft.plan, acceptance: draft.acceptance, constraints: draft.constraints, allowFileWrites: draft.allowFileWrites, allowDeclaredChecks: draft.allowDeclaredChecks, executionIntent: draft.executionIntent });
     startBusy = true; draft.message = '正在保存目标、方案与完成条件…'; draft.error = false; render();
     try {
       const work = workspaceReceipt(await api('/api/workspaces', body), { scopeKey });
@@ -646,12 +709,12 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
       startDrafts.delete(scopeKey); startRenderedScope = undefined; startBusy = false;
       notify('目标、方案与完成条件已保存，等待本地执行记录。');
       await openWorkspace(work.id, scopeKey);
-    } catch (error) { requests.reject(channel, error); draft.message = workspaceErrorMessage(error); draft.error = true; }
+    } catch (error) { requests.reject(channel, error); draft.message = workspaceErrorMessage(error) + (requests.pending(channel) ? ' 未修改草稿时，重试会沿用原提交与执行偏好。' : ''); draft.error = true; }
     finally { startBusy = false; render(); }
   }
   async function submitRevision(event) {
     event.preventDefault(); const work = activeWork(); if (!work) return;
-    const draft = revisionDraft(work.id); if (draft.busy || work.status === 'budget_exhausted' || !canWrite(work.scopeKey)) return;
+    const draft = revisionDraft(work.id); if (draft.busy || preferenceDraft(work).busy || actionItems(work).length || work.status === 'budget_exhausted' || !canWrite(work.scopeKey)) return;
     const channel = `revise:${work.id}`; let body;
     try { body = requests.prepare(channel, workspaceRevisionInput({ text: draft.text, acceptanceCriteria: draft.acceptance, location: draft.location, artifactId: draft.artifactId }, work), { text: draft.text, acceptance: draft.acceptance, location: draft.location, artifactId: draft.artifactId }); }
     catch (error) { draft.message = error.message; draft.error = true; renderRevision(work); return; }
@@ -664,6 +727,25 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
       else notify('新要求已保存到原工作。');
       void refresh(true).catch(() => {});
     } catch (error) { requests.reject(channel, error); draft.message = workspaceErrorMessage(error); draft.error = true; if (error.status === 409) void refresh(true).catch(() => {}); }
+    finally { draft.busy = false; if (selectedId === work.id) renderDetail(); }
+  }
+  async function submitPreferences(event) {
+    event.preventDefault(); const work = activeWork(); if (!work) return;
+    const draft = preferenceDraft(work);
+    if (draft.busy || executionFailed || revisionDraft(work.id).busy || actionItems(work).length || work.status === 'budget_exhausted' || !canWrite(work.scopeKey)) return;
+    const channel = `preferences:${work.id}`; let body;
+    try {
+      const values = reconcileExecution(draft, work.scopeKey).preference;
+      body = requests.prepare(channel, workspacePreferencesRevisionInput(values, work), { executionIntent: draft.executionIntent });
+    } catch (error) { draft.message = error.message; draft.error = true; renderPreferences(work); return; }
+    draft.busy = true; draft.edited = true; draft.message = '正在保存执行偏好，原成果继续保留…'; draft.error = false; renderDetail();
+    try {
+      const next = workspaceReceipt(await api(`/api/workspaces/${encodeURIComponent(work.id)}/revisions`, body), { id: work.id, scopeKey: work.scopeKey });
+      mutation++; requests.complete(channel); const saved = adopt(next); preferenceDrafts.delete(work.id);
+      if (selectedId === work.id) { detail = { work: saved, approvals: [], runs: [] }; status('wsDetailStatus', `执行偏好已保存到第 ${saved.revision} 版要求。`); }
+      else notify('执行偏好已保存到原工作。');
+      void refresh(true).catch(() => {});
+    } catch (error) { requests.reject(channel, error); draft.message = workspaceErrorMessage(error) + (requests.pending(channel) ? ' 未修改偏好时，重试会沿用原版本、执行偏好与提交标识。' : ''); draft.error = true; if (error.status === 409) void refresh(true).catch(() => {}); }
     finally { draft.busy = false; if (selectedId === work.id) renderDetail(); }
   }
   async function answerDecision(id) {
@@ -731,14 +813,27 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
   $('wsBack').addEventListener('click', returnToList);
   $('wsStartPrevious').addEventListener('click', () => { const draft = startDraft(); draft.step = 1; draft.message = ''; renderStart(); $('wsGoal').focus({ preventScroll: true }); });
   for (const id of ['wsRefresh', 'wsRetry', 'wsDetailRefresh']) $(id).addEventListener('click', () => void refresh(true).catch(() => {}));
-  $('wsManageScopes').addEventListener('click', () => {
-    if (onManageScopes) { onManageScopes(); return; }
-    const control = document.getElementById('runtimeManageScopes');
-    document.querySelector('[data-console-view="runtime"]')?.click(); control?.click();
-  });
+  $('wsManageScopes').addEventListener('click', () => { onManageScopes?.(); });
   $('wsConnectCloud').addEventListener('click', () => document.querySelector('[data-console-view="access"]')?.click());
   for (const [id, field] of [['wsGoal', 'goal'], ['wsPlan', 'plan'], ['wsAcceptance', 'acceptance'], ['wsConstraints', 'constraints']]) $(id).addEventListener('input', () => { startDraft()[field] = $(id).value; });
   for (const [id, field] of [['wsAllowFileWrites', 'allowFileWrites'], ['wsAllowDeclaredChecks', 'allowDeclaredChecks']]) $(id).addEventListener('change', () => { startDraft()[field] = $(id).checked; renderStart(); });
+  for (const prefix of ['wsStart', 'wsPreferences']) for (const [suffix, field] of [['Harness', 'preferredHarness'], ['Model', 'model'], ['Thinking', 'thinking']]) $(`${prefix}${suffix}`).addEventListener('change', () => {
+    const work = activeWork(), starting = prefix === 'wsStart';
+    if (starting ? startBusy || startDraft().step !== 2 : !work || preferenceDraft(work).busy || revisionDraft(work.id).busy) return;
+    const draft = starting ? startDraft() : preferenceDraft(work);
+    draft.execution[field] = $(`${prefix}${suffix}`).value;
+    if (field === 'preferredHarness') { draft.execution.model = ''; draft.execution.thinking = ''; }
+    else if (field === 'model') draft.execution.thinking = '';
+    // Capability downgrades keep retry identity; only a deliberate edit changes intent.
+    draft.edited = true; draft.executionNotice = ''; draft.message = ''; draft.error = false;
+    reconcileExecution(draft, starting ? activeScope : work.scopeKey); draft.executionIntent = JSON.stringify(draft.execution);
+    if (starting) renderStart(); else renderPreferences(work);
+  });
+  $('wsPreferencesReset').addEventListener('click', () => {
+    const work = activeWork(); if (!work || $('wsPreferencesReset').disabled) return;
+    const draft = preferenceDraft(work); Object.assign(draft, executionDraft()); draft.edited = true; draft.executionNotice = ''; draft.message = ''; draft.error = false; renderPreferences(work);
+  });
+  $('wsPreferencesForm').addEventListener('submit', submitPreferences);
   $('wsStartForm').addEventListener('submit', createWork);
   $('wsArtifactSelect').addEventListener('change', () => selectArtifact($('wsArtifactSelect').value));
   $('wsReviseArtifact').addEventListener('click', () => openRevision(selectedArtifactId));

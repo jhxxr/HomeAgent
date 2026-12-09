@@ -71,6 +71,13 @@
 .workspace-page .ws-start-form, .workspace-page .ws-step-fields { display: grid; gap: 24px; }
 .workspace-page .ws-goal-review { padding: 16px 18px; color: var(--ws-muted); background: #f0f4f1; border-radius: 9px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
 .workspace-page .ws-start-constraints { border-top: 1px solid var(--ws-line); border-bottom: 1px solid var(--ws-line); padding-block: 3px; }
+.workspace-page .ws-execution-fields { min-width: 0; margin: 18px 0; padding: 0; border: 0; }
+.workspace-page .ws-execution-fields legend { padding: 0; font-size: 14px; font-weight: 550; }
+.workspace-page .ws-execution-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
+.workspace-page .ws-execution-grid select { text-overflow: ellipsis; }
+.workspace-page .ws-execution-settings { padding-bottom: 16px; border-block: 1px solid var(--ws-line); }
+.workspace-page .ws-execution-settings form { display: grid; gap: 12px; }
+.workspace-page .ws-execution-settings .ws-execution-fields { margin: 0; }
 .workspace-page .ws-automation-option { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; margin-block: 17px; }
 .workspace-page .ws-automation-option > input { width: 20px; height: 20px; min-height: 20px; flex-shrink: 0; margin: 3px 0 0; padding: 0; accent-color: var(--ws-accent); }
 .workspace-page .ws-automation-option small { display: block; font-size: 13px; font-weight: 400; color: var(--ws-muted); margin-top: 5px; }
@@ -223,6 +230,9 @@
   .workspace-page .ws-default-action > button { width: 100%; }
   .workspace-page .ws-decision h4 { font-size: 20px; }
   .workspace-page .ws-form-footer > .ws-primary { width: 100%; }
+  .workspace-page .ws-execution-grid { grid-template-columns: minmax(0, 1fr); }
+  .workspace-page .ws-execution-settings .ws-form-footer { align-items: stretch; }
+  .workspace-page .ws-execution-settings .ws-form-footer > button { flex: 1 1 100%; }
   .workspace-page .ws-initiation { padding-top: 4px; }
   .workspace-page .ws-start-heading { margin: 28px 0; }
   .workspace-page .ws-context-drawer { width: 100vw; height: 100dvh; border-left: 0; }

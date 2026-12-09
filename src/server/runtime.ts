@@ -368,9 +368,13 @@ export class ServerRuntime {
     const recaps = dreaming ? this.store.listSessions(scope.scopeKey, 100).filter(item => item.id !== session.id && item.updatedAt >= Date.now() - 86400000).map(item => `${item.harness ?? 'agent'}: ${item.lastSummary ?? ''}`).join('\n\n').slice(0, 32000) : '';
     const draft = this.legacy.get<{ content: string; hash: string }>('runtimeMemoryDrafts', scope.scopeKey);
     let observedMemory: string | undefined;
+    // Model and thinking overrides belong to the preferred engine. A module or
+    // peer assigned another engine uses that CLI's defaults.
+    const turnSettings = workContext?.work.preferences.preferredHarness && workContext.work.preferences.preferredHarness !== harness
+      ? {} : workContext?.work.preferences ?? event.payload;
     const frame: RunExecute = {
       type: 'run.execute', eventId: event.id, sessionId: session.id, scopeKey: scope.scopeKey, projectSlug: scope.projectId, harness, access,
-      model: runExecuteSchema.shape.model.parse(workContext?.work.preferences.model ?? event.payload.model), thinking: runExecuteSchema.shape.thinking.parse(workContext?.work.preferences.thinking ?? event.payload.thinking),
+      model: runExecuteSchema.shape.model.parse(turnSettings.model), thinking: runExecuteSchema.shape.thinking.parse(turnSettings.thinking),
       principal: this.principal(scope), useIsolatedWorktree: workContext ? true : event.payload.isolatedWorktree !== false,
       prompt: `${approval ? 'The human approved exactly one saved action. Retry the previously deferred action; the Runner will verify its digest.\n' : ''}${prompt}\n\n${handoff}${dreaming ? `\nRecent session summaries:\n${recaps}\nNightly memory maintenance: inspect the current shared index and these summaries. Finish with exactly one JSON object {"homeagentMemory":"revised index markdown"}, at most 200 lines and 25 KiB. No shell or file mutations are available; the Runner applies only this bounded index.` : ''}`,
       maxTurns: Math.min(20, this.config.limits.maxTurnsPerRun), timeoutMs: workContext ? this.workspaces.store.run(event.id)!.reservedWallTimeMs ?? this.config.limits.runTimeoutMs : this.config.limits.runTimeoutMs,

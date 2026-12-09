@@ -1,0 +1,76 @@
+/* Project settings, operation approvals and read-only execution history. */
+.ha-console .runtime-page {
+  --runtime-warning: #825117;
+  --runtime-warning-soft: #fff4df;
+  --runtime-warning-line: #f2dfbd;
+  --runtime-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink, #25354b);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.ha-console .runtime-management { display: grid; gap: 16px; padding: 20px; }
+.ha-console .runtime-management-state { margin-bottom: 16px; }
+.ha-console .runtime-page :is(section, article, form, div, label, fieldset, dl, dt, dd) { min-width: 0; }
+.ha-console .runtime-page :where(h3, h4, p) { margin: 0; }
+.ha-console .runtime-page :where(h3, h4) { margin-bottom: 8px; }
+.ha-console .runtime-page label { display: grid; gap: 5px; font-size: 12px; }
+.ha-console .runtime-page form { gap: 12px; }
+.ha-console .runtime-page button { min-height: 44px; max-width: 100%; padding: 8px 12px; white-space: normal; overflow-wrap: anywhere; }
+.ha-console .runtime-page :is(input, select, textarea) { max-width: 100%; font-size: 13px; }
+.ha-console .runtime-page textarea { font-family: inherit; line-height: 1.7; }
+.ha-console .runtime-page input[type="checkbox"] { width: 17px; height: 17px; flex: 0 0 17px; }
+.ha-console .runtime-page :focus-visible { outline: 3px solid var(--blue, #3579c1); outline-offset: 3px; scroll-margin-block: 8px; }
+.ha-console .runtime-page summary { padding: 10px 0; color: var(--ink, #3b587b); font-size: 13px; cursor: pointer; }
+.ha-console .runtime-page details > :not(summary) { margin-top: 12px; }
+.ha-console .runtime-management-section { padding-top: 4px; border-top: 1px solid var(--line, #dce5ef); }
+.ha-console .runtime-pill { display: inline-flex; align-items: center; max-width: 100%; padding: 3px 9px; border: 1px solid var(--line, #dce5ef); border-radius: 999px; font-size: 12px; line-height: 1.5; }
+.ha-console .runtime-pill.is-success { color: #16684e; background: #e8f5ef; }
+.ha-console .runtime-pill.is-warning { color: var(--runtime-warning); background: var(--runtime-warning-soft); border-color: var(--runtime-warning-line); }
+.ha-console .runtime-pill:is(.is-pending, .is-loading) { color: #145bcb; background: #edf3f9; }
+.ha-console .runtime-page :is(.runtime-meta, .runtime-hint) { color: var(--muted, #62748a); font-size: 12px; overflow-wrap: anywhere; }
+.ha-console .runtime-page .runtime-hint { padding: 10px; background: var(--soft-line, #f8fafc); border-radius: 8px; }
+.ha-console .runtime-page .runtime-error { color: var(--red, #a52c36); font-size: 12px; white-space: pre-wrap; }
+.ha-console .runtime-page .runtime-error:not(:empty) { padding: 10px; background: var(--red-soft, #fff2f1); border-inline-start: 3px solid var(--red, #a52c36); border-radius: 8px; }
+.ha-console .runtime-page :is(#runtimeMemoryStatus, #runtimeScopeFormStatus, #runtimeTimerStatus):empty { display: none; }
+.ha-console .runtime-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.ha-console .runtime-rights { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 0; padding: 12px; border: 1px solid var(--line, #dce5ef); border-radius: 8px; }
+.ha-console .runtime-rights label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.ha-console .runtime-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ha-console .runtime-stack { display: grid; gap: 12px; }
+.ha-console .runtime-empty { padding: 16px; color: var(--muted, #62748a); background: var(--soft-line, #f8fafc); border: 1px dashed var(--line, #dce5ef); border-radius: 8px; text-align: center; }
+.ha-console :is(.runtime-approval-card, .runtime-timer-card, .runtime-outbox-card, .runtime-history-turn) { display: grid; gap: 10px; padding: 14px; background: var(--panel, #fff); border: 1px solid var(--line, #dce5ef); border-radius: 8px; }
+.ha-console .runtime-approval-card { border-inline-start: 3px solid #d69d46; }
+.ha-console .runtime-approval-card.is-expired { border-inline-start-style: dashed; border-inline-start-color: #69788c; }
+.ha-console .runtime-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.ha-console :is(.runtime-risk, .runtime-expiry) { color: var(--runtime-warning); font-size: 12px; }
+.ha-console .runtime-page pre { margin: 0; max-height: 300px; padding: 12px; color: #d6e5fb; background: #19293f; border-radius: 8px; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; font: 12px/1.8 var(--runtime-mono); overscroll-behavior: contain; }
+.ha-console .runtime-diff-line.is-add { color: #b4f0c9; background: #1d5234; }
+.ha-console .runtime-diff-line.is-remove { color: #ffd0d0; background: #61333b; }
+.ha-console .runtime-diff-line.is-header { color: #badbff; font-weight: 650; }
+.ha-console .runtime-event-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ha-console .runtime-session-facts { display: grid; grid-template-columns: fit-content(42%) minmax(0, 1fr); gap: 5px 12px; margin: 0; font-size: 12px; }
+.ha-console .runtime-session-facts dt { color: var(--muted, #62748a); }
+.ha-console .runtime-session-facts dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--runtime-mono); }
+.ha-console .runtime-memory-open { grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 8px; }
+.ha-console .runtime-page .runtime-memory-content { width: 100%; min-height: 240px; max-height: min(480px, 60dvh); font: 12px/1.7 var(--runtime-mono); overflow: auto; }
+.ha-console #runtimePushControls { display: grid; gap: 10px; }
+.ha-console #runtimePushControls button { justify-self: start; }
+.ha-console .runtime-limits { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; margin: 0; font-size: 12px; }
+.ha-console .runtime-limits dd { margin: 0; }
+.ha-console .runtime-history-layout { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 3fr); gap: 20px; }
+.ha-console #runtimeHistorySessions { align-content: start; max-height: 65dvh; overflow: auto; }
+.ha-console .runtime-history-session { display: grid; gap: 6px; width: 100%; margin-bottom: 8px; color: var(--ink, #25354b); background: var(--panel, #fff); text-align: left; }
+.ha-console .runtime-history-session[aria-current="true"] { color: #145bcb; background: #edf3f9; border-color: #145bcb; }
+.ha-console .runtime-history-thread { display: grid; align-content: start; gap: 12px; max-height: 65dvh; padding: 4px; overflow: auto; overscroll-behavior: contain; }
+.ha-console .runtime-history-turn.is-user { background: #edf3f9; }
+.ha-console .runtime-history-turn.is-error { color: #a52c36; background: #fff2f1; }
+@media (max-width: 700px) {
+  .ha-console .runtime-management { padding: 14px; }
+  .ha-console .runtime-form-grid, .ha-console .runtime-history-layout, .ha-console .runtime-memory-open { grid-template-columns: minmax(0, 1fr); }
+  .ha-console .runtime-history-thread { max-height: 70dvh; }
+  .ha-console #runtimeHistorySessions { max-height: 30dvh; }
+}
+@media (prefers-reduced-motion: reduce) { .ha-console .runtime-page * { scroll-behavior: auto; transition: none; animation: none; } }
