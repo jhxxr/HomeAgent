@@ -5,6 +5,40 @@ import { RuntimeStore } from '../src/runtime/store.js';
 import { InboxWorker } from '../src/server/runtime/inbox-worker.js';
 import { waitFor } from './helpers.js';
 
+test('busy device and server slots leave durable work uncharged and wake other projects before backfill', async t => {
+  const db = new DatabaseSync(':memory:'), store = new RuntimeStore(db);
+  const calls: string[] = [], release = new Map<string, () => void>();
+  for (const [scopeKey, deviceId] of [['a', 'one'], ['b', 'one'], ['c', 'two'], ['d', 'three']] as const) {
+    store.upsertScope({ scopeKey, deviceId, projectId: scopeKey, enabled: true, allowWrites: false, allowExecution: false,
+      allowGit: false, worktreeOnly: true, createdAt: 1, updatedAt: 1 });
+  }
+  const enqueue = (key: string, id = key) => store.enqueueEvent({ scopeKey: key, source: 'user', dedupeKey: id, payload: {} }).event;
+  const a = enqueue('a'); enqueue('a', 'a2'); const b = enqueue('b'); enqueue('c'); const d = enqueue('d');
+  const worker = new InboxWorker({ store, canDrain: () => true, maxRunsPerHour: 12, timeoutMs: 30000,
+    maxConcurrentRuns: 2, maxConcurrentRunsPerDevice: 1,
+    execute: async (_scope, event, current) => {
+      calls.push(event.dedupeKey);
+      await new Promise<void>(resolve => release.set(event.dedupeKey, resolve));
+      return { type: 'run.finished', eventId: event.id, sessionId: current.id, outcome: 'completed', finalText: '' };
+    } });
+  t.after(async () => { await worker.close(); db.close(); });
+  void worker.wake('a'); await waitFor(() => release.has('a'));
+  await worker.wake('b'); assert.equal(worker.capacity('one').reason, 'device');
+  void worker.wake('c'); await waitFor(() => release.has('c'));
+  await worker.wake('d'); assert.equal(worker.capacity('three').reason, 'server');
+  assert.deepEqual(calls, ['a', 'c']); assert.equal(store.getEvent(b.id)?.status, 'pending');
+  assert.equal(store.getEvent(d.id)?.status, 'pending'); assert.equal(store.runsStarted('b') + store.runsStarted('d'), 0);
+  release.get('a')!(); await waitFor(() => release.has('b'));
+  assert.deepEqual(calls, ['a', 'c', 'b']); assert.equal(store.getEvent(a.id)?.status, 'done');
+  release.get('c')!(); await waitFor(() => release.has('d'));
+  assert.equal(store.runsStarted('a'), 1);
+  release.get('b')!(); await waitFor(() => release.has('a2'));
+  release.get('a2')!(); release.get('d')!(); await waitFor(() => !worker.activeScopeKeys().length);
+  assert.deepEqual(calls, ['a', 'c', 'b', 'd', 'a2']);
+  assert.equal(worker.capacity('one').used, 0);
+  assert.equal(store.runsStarted('a'), 2);
+});
+
 test('an already queued follow-up survives cold approval while independent events and the approval can proceed', async t => {
   const db = new DatabaseSync(':memory:'), store = new RuntimeStore(db), calls: string[] = [];
   const scope = store.upsertScope({ scopeKey: 'runner:project', deviceId: 'runner', projectId: 'project', enabled: true,

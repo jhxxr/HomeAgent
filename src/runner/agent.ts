@@ -15,7 +15,9 @@ import { RunnerPermissions } from './permissions.js';
 import { assertBackgroundAccess, backgroundErrorCode, createBackgroundInvoker, runWatchProbe } from './watch-probe.js';
 import { ClaudeCliBridge } from './cli-bridge.js';
 import { HarnessRuntime, assertNativeFullAccessPolicy, type HarnessRuntimeOptions } from './harness-runtime.js';
-import { LOCAL_WORKSPACE_PARALLEL_CAPABILITY, workspaceParallelCompatible, LOCAL_WORKSPACE_CAPABILITY, LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, serverToRunnerV2Schema, type RunExecute, type RunnerToServerMsg } from '../shared/protocol-v2.js';
+import { LOCAL_WORKSPACE_PARALLEL_CAPABILITY, workspaceParallelCompatible, LOCAL_WORKSPACE_CAPABILITY, LOCAL_WORKSPACE_REVIEW_CAPABILITY, LOCAL_WORKSPACE_PLANNING_CAPABILITY, LOCAL_WORKSPACE_INCREMENTAL_CAPABILITY, LOCAL_WORKSPACE_DIRECT_CAPABILITY, LOCAL_WORKSPACE_METRICS_CAPABILITY, LOCAL_WORKSPACE_FAILURE_CAPABILITY, LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, serverToRunnerV2Schema, type RunExecute, type RunnerToServerMsg } from '../shared/protocol-v2.js';
+import { workFailureFromError } from '../shared/workspace-failure.js';
+import { LOCAL_WORKSPACE_FAILOVER_CAPABILITY } from '../shared/protocol-v2.js';
 
 // Capture local trust once when the Runner process starts. Later environment or
 // remote policy changes cannot opt an already running process into native mode.
@@ -66,6 +68,10 @@ export class Agent {
   private turnSettingsEnabled = false;
   private nativeFullAccessEnabled = false;
   private workspaceParallelEnabled = false;
+  private workspaceReviewEnabled = false;
+  private workspacePlanningEnabled = false;
+  private workspaceMetricsEnabled = false;
+  private workspaceFailuresEnabled = false;
   private readonly nativeFullAccessOptedIn = nativeFullAccessAtStartup;
   private harnessDiscovery?: ReturnType<HarnessRuntime['installed']>;
   private workspaceSet?: string;
@@ -179,7 +185,7 @@ export class Agent {
       resetWatchdog();
       socket.send(JSON.stringify({
         type: 'hello', protocol: RUNNER_PROTOCOL, name: this.config.name, platform: `${process.platform}/${process.arch}`, version: VERSION,
-        instanceId: this.instanceId, capabilities: [...Object.keys(toolSchemas), ...(!this.consent ? ['watch_probe', 'runtime_authorizations', 'runtime_event_ack', LOCAL_WORKSPACE_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, ...(this.nativeFullAccessOptedIn ? [LOCAL_HARNESS_NATIVE_FULL_CAPABILITY] : []), ...(this.config.cliExecutable ? ['llm_generate'] : [])] : [])],
+        instanceId: this.instanceId, capabilities: [...Object.keys(toolSchemas), ...(!this.consent ? ['watch_probe', 'runtime_authorizations', 'runtime_event_ack', LOCAL_WORKSPACE_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, LOCAL_WORKSPACE_REVIEW_CAPABILITY, LOCAL_WORKSPACE_PLANNING_CAPABILITY, LOCAL_WORKSPACE_INCREMENTAL_CAPABILITY, LOCAL_WORKSPACE_DIRECT_CAPABILITY, LOCAL_WORKSPACE_FAILOVER_CAPABILITY, LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, ...(this.nativeFullAccessOptedIn ? [LOCAL_HARNESS_NATIVE_FULL_CAPABILITY] : []), ...(this.config.cliExecutable ? ['llm_generate'] : [])] : [])],
         projects: [],
         ...(this.consent ? { assist: { feature: assistFeature(this.consent.snapshot()), sessionId: this.consent.identity().sessionId } } : {}),
       }));
@@ -233,6 +239,10 @@ export class Agent {
           this.ready = true; this.attempt = 0;
           this.localHarnessEnabled = !!message.runtimeFeatures?.includes(LOCAL_HARNESS_CAPABILITY);
           this.workspaceParallelEnabled = this.localHarnessEnabled && !!message.runtimeFeatures?.includes(LOCAL_WORKSPACE_PARALLEL_CAPABILITY);
+          this.workspaceReviewEnabled = this.workspaceParallelEnabled && !!message.runtimeFeatures?.includes(LOCAL_WORKSPACE_REVIEW_CAPABILITY);
+          this.workspacePlanningEnabled = this.workspaceParallelEnabled && !!message.runtimeFeatures?.includes(LOCAL_WORKSPACE_PLANNING_CAPABILITY);
+          this.workspaceMetricsEnabled = this.workspaceParallelEnabled && !!message.runtimeFeatures?.includes(LOCAL_WORKSPACE_METRICS_CAPABILITY);
+          this.workspaceFailuresEnabled = this.workspaceParallelEnabled && !!message.runtimeFeatures?.includes(LOCAL_WORKSPACE_FAILURE_CAPABILITY);
           this.modelReportingEnabled = this.localHarnessEnabled && !!message.runtimeFeatures?.includes(LOCAL_HARNESS_MODEL_CAPABILITY);
           this.turnSettingsEnabled = this.localHarnessEnabled && !!message.runtimeFeatures?.includes(LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY);
           this.nativeFullAccessEnabled = this.turnSettingsEnabled && this.nativeFullAccessOptedIn && !!message.runtimeFeatures?.includes(LOCAL_HARNESS_NATIVE_FULL_CAPABILITY);
@@ -327,6 +337,10 @@ export class Agent {
       this.turnSettingsEnabled = false;
       this.nativeFullAccessEnabled = false;
       this.workspaceParallelEnabled = false;
+      this.workspaceReviewEnabled = false;
+      this.workspacePlanningEnabled = false;
+      this.workspaceMetricsEnabled = false;
+      this.workspaceFailuresEnabled = false;
       this.authorizations.clear();
       this.permissionsReady = false;
       void this.tools.processes.stopTemporaryAuthorizations().catch(error => this.log(`Temporary authorization shutdown failed: ${String(error)}`));
@@ -370,6 +384,8 @@ export class Agent {
     const project = this.tools.policy.project(frame.projectSlug, principal, 'read', this.credential.deviceId);
     this.tools.policy.check(project);
     if (frame.work && (!this.workspaceParallelEnabled || frame.work.ownerSessionId !== frame.sessionId || !frame.useIsolatedWorktree || (frame.access ?? 'worktree') !== 'worktree' || frame.maintenance)) throw new AppError('workspace_binding', 'Workspace turns require negotiated isolated task ownership', 403);
+    if (frame.work?.reviewOnly && !this.workspaceReviewEnabled) throw new AppError('review_unavailable', 'Peer reviews require negotiated read-only review support', 403);
+    if ((frame.work?.planOnly || frame.work?.writePaths) && !this.workspacePlanningEnabled) throw new AppError('planning_unavailable', 'Planning and scoped outputs require negotiated support', 403);
     if (frame.access === 'native_full') {
       if (!this.nativeFullAccessOptedIn || !this.turnSettingsEnabled || !this.nativeFullAccessEnabled) throw new AppError('native_full_unavailable', 'Native full access requires local startup opt-in and negotiated Server support', 403);
       assertNativeFullAccessPolicy(frame, project);
@@ -378,8 +394,9 @@ export class Agent {
   }
   private localHarnessCall(socket: WebSocket, frame: RunExecute) {
     const send = (message: RunnerToServerMsg) => { if (this.socket === socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
+    const failure = (error: unknown) => frame.work && this.workspaceFailuresEnabled ? { workFailure: workFailureFromError(error) } : {};
     try { this.assertHarness(frame); }
-    catch (error) { send({ type: 'run.finished', eventId: frame.eventId, sessionId: frame.sessionId, outcome: 'failed', finalText: '', error: error instanceof Error ? error.message : 'Permission denied' }); return; }
+    catch (error) { send({ type: 'run.finished', eventId: frame.eventId, sessionId: frame.sessionId, outcome: 'failed', finalText: '', ...failure(error), error: error instanceof Error ? error.message : 'Permission denied' }); return; }
     if (this.active.has(frame.eventId) || this.active.size >= 32) { socket.close(4400, 'Duplicate local run or concurrency limit'); return; }
     const controller = new AbortController();
     const deadline = Math.min(frame.principal.authorizationExpiresAt ?? Infinity, frame.principal.credentialExpiresAt ?? Infinity, this.tools.policy.expiresAt ?? Infinity);
@@ -394,8 +411,9 @@ export class Agent {
       if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) controller.abort();
       controller.signal.throwIfAborted();
       this.assertHarness(frame);
-      return this.harness.execute(frame, send, controller.signal, this.modelReportingEnabled, this.nativeFullAccessEnabled);
-    }).then(send).catch(() => send({ type: 'run.finished', eventId: frame.eventId, sessionId: frame.sessionId,
+      return this.harness.execute(frame, send, controller.signal, this.modelReportingEnabled, this.nativeFullAccessEnabled,
+        { metrics: this.workspaceMetricsEnabled, failures: this.workspaceFailuresEnabled });
+    }).then(send).catch(error => send({ type: 'run.finished', eventId: frame.eventId, sessionId: frame.sessionId, ...failure(error),
       outcome: controller.signal.aborted ? 'cancelled' : 'failed', finalText: '',
       error: controller.signal.aborted ? 'Local CLI was cancelled' : 'Local CLI admission or cleanup failed',
     })).finally(() => { clearTimeout(timer); this.active.delete(frame.eventId); });

@@ -21,14 +21,23 @@ const envSchema = z.object({
 }).strict();
 const rpcIdSchema = z.union([z.string().max(256), z.number().finite()]);
 const rpcRequestSchema = z.object({ jsonrpc: z.literal('2.0'), id: rpcIdSchema, method: z.string().min(1).max(256), params: z.record(z.string(), z.unknown()).optional() }).strict();
-const toolCallParamsSchema = z.object({ name: z.string().min(1).max(128), arguments: z.record(z.string(), z.unknown()).optional() }).strict();
+// Client request metadata is part of the bounded MCP envelope, never part
+// of a tool argument, permission decision or authenticated Runner identity.
+const toolCallParamsSchema = z.object({
+  name: z.string().min(1).max(128), arguments: z.record(z.string(), z.unknown()).optional(),
+  _meta: z.record(z.string(), z.unknown()).optional(),
+}).strict();
 const followupArgsSchema = z.object({ delay_sec: z.number().int().min(15).max(86400), prompt: z.string().min(1).max(8192) }).strict();
 const delegateArgsSchema = z.object({ target_harness: z.enum(['claude', 'codex', 'pi']), prompt: z.string().min(1).max(32768) }).strict();
 const outboxArgsSchema = z.object({
   level: z.enum(['info', 'warn', 'critical']), title: z.string().min(1).max(512), body: z.string().min(1).max(16384),
   fingerprint: z.string().min(1).max(256).optional(),
 }).strict();
-const permissionArgsSchema = z.object({ tool_name: z.string().min(1).max(256), input: z.record(z.string(), z.unknown()) }).strict();
+const permissionArgsSchema = z.object({
+  tool_name: z.string().min(1).max(256), input: z.record(z.string(), z.unknown()),
+  // Claude may send its own per-attempt ID. It cannot replace a Runner binding.
+  tool_use_id: z.string().min(1).max(256).regex(/^[^\0\r\n]+$/).optional(),
+}).strict();
 const localResponseSchema = z.object({ ok: z.boolean(), decision: z.enum(['allow', 'deny', 'defer']).optional(), message: z.string().max(4096).optional() }).strict();
 
 interface BridgeEnvironment {
@@ -49,7 +58,7 @@ const tools = [
   },
   {
     name: 'ha_delegate_peer',
-    description: 'Hand the current worktree to another installed local harness after this turn.',
+    description: 'For a workspace implementation, request a blocking read-only review of its completed snapshot by an installed engine. For an ordinary session, hand the worktree to another engine after this turn.',
     inputSchema: { type: 'object', properties: { target_harness: { type: 'string', enum: ['claude', 'codex', 'pi'] }, prompt: { type: 'string', minLength: 1, maxLength: 32768 } }, required: ['target_harness', 'prompt'], additionalProperties: false },
   },
   {
@@ -60,7 +69,7 @@ const tools = [
   {
     name: 'ha_permission_gate',
     description: 'Request a permission decision for a tool action.',
-    inputSchema: { type: 'object', properties: { tool_name: { type: 'string', minLength: 1, maxLength: 256 }, input: { type: 'object', additionalProperties: true } }, required: ['tool_name', 'input'], additionalProperties: false },
+    inputSchema: { type: 'object', properties: { tool_name: { type: 'string', minLength: 1, maxLength: 256 }, input: { type: 'object', additionalProperties: true }, tool_use_id: { type: 'string', minLength: 1, maxLength: 256 } }, required: ['tool_name', 'input'], additionalProperties: false },
   },
 ] as const;
 

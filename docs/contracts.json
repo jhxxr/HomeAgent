@@ -2,6 +2,7 @@
   "generatedFrom": [
     "src/shared/delegation.ts",
     "src/shared/workspace.ts",
+    "src/shared/workspace-failure.ts",
     "src/shared/tools.ts",
     "src/shared/protocol-v2.ts",
     "src/runtime/config.ts",
@@ -191,7 +192,7 @@
     },
     {
       "name": "handoff_work",
-      "description": "Persist a complete plan, constraints, decisions, modules and acceptance conditions as one durable work. requestKey makes retries idempotent. Accepted does not mean executed or delivered.",
+      "description": "Submit scopeKey, requestKey, goal and planning:{} for read-only automatic decomposition, or omit planning and supply title, plan, tasks and acceptanceConditions. Bind checks to exact command and args or artifactPath. Missing checks require operator acceptance of the actual artifact. Accepted does not mean delivered.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -299,8 +300,7 @@
                     }
                   },
                   "required": [
-                    "executable",
-                    "args"
+                    "executable"
                   ],
                   "additionalProperties": false
                 },
@@ -312,11 +312,26 @@
               },
               "required": [
                 "id",
-                "text",
-                "verification"
+                "text"
               ],
               "additionalProperties": false
             }
+          },
+          "planning": {
+            "type": "object",
+            "properties": {
+              "reviewHarness": {
+                "description": "Require this engine to review the combined implementation before delivery.",
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "pi"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "Opt in to a read-only planning turn instead of supplying tasks. An empty object enables automatic decomposition."
           },
           "tasks": {
             "minItems": 1,
@@ -374,18 +389,39 @@
                     "codex",
                     "pi"
                   ]
+                },
+                "writePaths": {
+                  "description": "Optional file/directory boundary. Scope all modules to enable targeted revisions.",
+                  "maxItems": 16,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "reviewHarness": {
+                  "description": "Require an isolated read-only peer review of this implementation before releasing dependents.",
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi"
+                  ]
                 }
               },
               "required": [
                 "id",
                 "title",
-                "instructions",
-                "kind",
-                "dependsOn",
-                "conditionIds"
+                "instructions"
               ],
               "additionalProperties": false
             }
+          },
+          "directDelivery": {
+            "description": "First revision only: one implementation is the final delivery. Require exactly one writePath and a matching artifactPath; bind all other conditions to exact commands. No planning, peer review or adaptive routing.",
+            "type": "boolean",
+            "const": true
           },
           "preferences": {
             "default": {
@@ -421,6 +457,26 @@
                     "pi"
                   ]
                 }
+              },
+              "recheckFixes": {
+                "description": "Require a pinned reviewer. After a correction each blocking reviewer must recheck the corrected tree with file evidence per finding before dependents or delivery can run. Uses maxRuns.",
+                "type": "boolean",
+                "const": true
+              },
+              "economy": {
+                "description": "Opt in to compact automatic plans, budget-aware parallelism and optional reviews. Reserve required stages within cumulative maxRuns. Adaptive routing may prefer fewer measured tokens; no price or token guarantee.",
+                "type": "boolean",
+                "const": true
+              },
+              "failover": {
+                "description": "Adaptive only: permit one fresh alternate for an engine that did not start or a verified unchanged read-only planner after a network/quota failure. Uses the same work allowance.",
+                "type": "boolean",
+                "const": true
+              },
+              "routing": {
+                "description": "Choose among allowed installed engines using independence, same-work stage verification, load and comparable successful duration/token samples. Explicit assignments always win.",
+                "type": "string",
+                "const": "adaptive"
               },
               "preferredHarness": {
                 "type": "string",
@@ -462,10 +518,6 @@
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "allowFileWrites",
-                  "allowDeclaredChecks"
-                ],
                 "additionalProperties": false
               },
               "maxConcurrentTasks": {
@@ -487,13 +539,6 @@
                 "maximum": 86400000
               }
             },
-            "required": [
-              "allowedHarnesses",
-              "automation",
-              "maxConcurrentTasks",
-              "maxRuns",
-              "maxWallTimeMs"
-            ],
             "additionalProperties": false
           },
           "decisions": {
@@ -525,15 +570,7 @@
         "required": [
           "scopeKey",
           "requestKey",
-          "title",
-          "goal",
-          "plan",
-          "constraints",
-          "materials",
-          "acceptanceConditions",
-          "tasks",
-          "preferences",
-          "decisions"
+          "goal"
         ],
         "additionalProperties": false
       },
@@ -590,7 +627,7 @@
     },
     {
       "name": "revise_work",
-      "description": "Continue the same work with an explicit requirement revision and optional artifact location. Previous artifacts remain readable. expectedRevision prevents lost updates.",
+      "description": "Use expectedRevision. For a completed scoped work specify affectedTaskIds to rerun those modules and their dependents, then verify all conditions. Otherwise auto planning can select affected modules or replan; explicit tasks replace planning. Use preferencesOnly with expectedVersion and preferences to change engine settings without a run.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -667,8 +704,7 @@
                     }
                   },
                   "required": [
-                    "executable",
-                    "args"
+                    "executable"
                   ],
                   "additionalProperties": false
                 },
@@ -680,11 +716,26 @@
               },
               "required": [
                 "id",
-                "text",
-                "verification"
+                "text"
               ],
               "additionalProperties": false
             }
+          },
+          "planning": {
+            "type": "object",
+            "properties": {
+              "reviewHarness": {
+                "description": "Require this engine to review the combined implementation before delivery.",
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "pi"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "Opt in to a read-only planning turn instead of supplying tasks. An empty object enables automatic decomposition."
           },
           "tasks": {
             "minItems": 1,
@@ -742,15 +793,31 @@
                     "codex",
                     "pi"
                   ]
+                },
+                "writePaths": {
+                  "description": "Optional file/directory boundary. Scope all modules to enable targeted revisions.",
+                  "maxItems": 16,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "reviewHarness": {
+                  "description": "Require an isolated read-only peer review of this implementation before releasing dependents.",
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi"
+                  ]
                 }
               },
               "required": [
                 "id",
                 "title",
-                "instructions",
-                "kind",
-                "dependsOn",
-                "conditionIds"
+                "instructions"
               ],
               "additionalProperties": false
             }
@@ -775,6 +842,26 @@
                     "pi"
                   ]
                 }
+              },
+              "recheckFixes": {
+                "description": "Require a pinned reviewer. After a correction each blocking reviewer must recheck the corrected tree with file evidence per finding before dependents or delivery can run. Uses maxRuns.",
+                "type": "boolean",
+                "const": true
+              },
+              "economy": {
+                "description": "Opt in to compact automatic plans, budget-aware parallelism and optional reviews. Reserve required stages within cumulative maxRuns. Adaptive routing may prefer fewer measured tokens; no price or token guarantee.",
+                "type": "boolean",
+                "const": true
+              },
+              "failover": {
+                "description": "Adaptive only: permit one fresh alternate for an engine that did not start or a verified unchanged read-only planner after a network/quota failure. Uses the same work allowance.",
+                "type": "boolean",
+                "const": true
+              },
+              "routing": {
+                "description": "Choose among allowed installed engines using independence, same-work stage verification, load and comparable successful duration/token samples. Explicit assignments always win.",
+                "type": "string",
+                "const": "adaptive"
               },
               "preferredHarness": {
                 "type": "string",
@@ -816,10 +903,6 @@
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "allowFileWrites",
-                  "allowDeclaredChecks"
-                ],
                 "additionalProperties": false
               },
               "maxConcurrentTasks": {
@@ -841,12 +924,30 @@
                 "maximum": 86400000
               }
             },
+            "additionalProperties": false
+          },
+          "affectedTaskIds": {
+            "description": "Limit a completed, scoped work to these modules, their downstream consumers and overlapping writers. All delivery checks run again.",
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            }
+          },
+          "preferencesOnly": {
+            "description": "Update engine choices without scheduling execution. Use the current preferencesVersion (initially 0).",
+            "type": "object",
+            "properties": {
+              "expectedVersion": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
             "required": [
-              "allowedHarnesses",
-              "automation",
-              "maxConcurrentTasks",
-              "maxRuns",
-              "maxWallTimeMs"
+              "expectedVersion"
             ],
             "additionalProperties": false
           },
@@ -893,7 +994,7 @@
     },
     {
       "name": "resolve_work_decision",
-      "description": "Answer a specific product decision in this work and wake only affected modules. This cannot approve a tool or weaken execution permissions.",
+      "description": "Answer a specific product decision in this work and wake only affected modules. This cannot approve tools or confirm final operator acceptance.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -943,7 +1044,7 @@
     },
     {
       "name": "resume_work",
-      "description": "Wake stalled modules when new evidence or a specific repair approach is available. A changed evidence record is required; exhausted execution budgets remain stopped.",
+      "description": "Resume only selected stalled modules with new evidence. When diagnosis.requiresInspection is true, first inspect saved effects, then supply inspected:true and expectedAttempts for all selected tasks. Exhausted budgets remain stopped.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -971,6 +1072,24 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{1,64}$"
             }
+          },
+          "expectedAttempts": {
+            "description": "Selected task IDs mapped to the attempts observed in inspect_work. Required for uncertain outcomes.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "inspected": {
+            "description": "Confirm the saved effects of every selected uncertain attempt have been inspected. This is not tool approval.",
+            "type": "boolean",
+            "const": true
           },
           "workId": {
             "type": "string",
@@ -3738,8 +3857,7 @@
                   }
                 },
                 "required": [
-                  "executable",
-                  "args"
+                  "executable"
                 ],
                 "additionalProperties": false
               },
@@ -3751,11 +3869,26 @@
             },
             "required": [
               "id",
-              "text",
-              "verification"
+              "text"
             ],
             "additionalProperties": false
           }
+        },
+        "planning": {
+          "type": "object",
+          "properties": {
+            "reviewHarness": {
+              "description": "Require this engine to review the combined implementation before delivery.",
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Opt in to a read-only planning turn instead of supplying tasks. An empty object enables automatic decomposition."
         },
         "tasks": {
           "minItems": 1,
@@ -3813,18 +3946,39 @@
                   "codex",
                   "pi"
                 ]
+              },
+              "writePaths": {
+                "description": "Optional file/directory boundary. Scope all modules to enable targeted revisions.",
+                "maxItems": 16,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "reviewHarness": {
+                "description": "Require an isolated read-only peer review of this implementation before releasing dependents.",
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "pi"
+                ]
               }
             },
             "required": [
               "id",
               "title",
-              "instructions",
-              "kind",
-              "dependsOn",
-              "conditionIds"
+              "instructions"
             ],
             "additionalProperties": false
           }
+        },
+        "directDelivery": {
+          "description": "First revision only: one implementation is the final delivery. Require exactly one writePath and a matching artifactPath; bind all other conditions to exact commands. No planning, peer review or adaptive routing.",
+          "type": "boolean",
+          "const": true
         },
         "preferences": {
           "default": {
@@ -3860,6 +4014,26 @@
                   "pi"
                 ]
               }
+            },
+            "recheckFixes": {
+              "description": "Require a pinned reviewer. After a correction each blocking reviewer must recheck the corrected tree with file evidence per finding before dependents or delivery can run. Uses maxRuns.",
+              "type": "boolean",
+              "const": true
+            },
+            "economy": {
+              "description": "Opt in to compact automatic plans, budget-aware parallelism and optional reviews. Reserve required stages within cumulative maxRuns. Adaptive routing may prefer fewer measured tokens; no price or token guarantee.",
+              "type": "boolean",
+              "const": true
+            },
+            "failover": {
+              "description": "Adaptive only: permit one fresh alternate for an engine that did not start or a verified unchanged read-only planner after a network/quota failure. Uses the same work allowance.",
+              "type": "boolean",
+              "const": true
+            },
+            "routing": {
+              "description": "Choose among allowed installed engines using independence, same-work stage verification, load and comparable successful duration/token samples. Explicit assignments always win.",
+              "type": "string",
+              "const": "adaptive"
             },
             "preferredHarness": {
               "type": "string",
@@ -3901,10 +4075,6 @@
                   "type": "boolean"
                 }
               },
-              "required": [
-                "allowFileWrites",
-                "allowDeclaredChecks"
-              ],
               "additionalProperties": false
             },
             "maxConcurrentTasks": {
@@ -3926,13 +4096,6 @@
               "maximum": 86400000
             }
           },
-          "required": [
-            "allowedHarnesses",
-            "automation",
-            "maxConcurrentTasks",
-            "maxRuns",
-            "maxWallTimeMs"
-          ],
           "additionalProperties": false
         },
         "decisions": {
@@ -3964,15 +4127,7 @@
       "required": [
         "scopeKey",
         "requestKey",
-        "title",
-        "goal",
-        "plan",
-        "constraints",
-        "materials",
-        "acceptanceConditions",
-        "tasks",
-        "preferences",
-        "decisions"
+        "goal"
       ],
       "additionalProperties": false
     },
@@ -4052,8 +4207,7 @@
                   }
                 },
                 "required": [
-                  "executable",
-                  "args"
+                  "executable"
                 ],
                 "additionalProperties": false
               },
@@ -4065,11 +4219,26 @@
             },
             "required": [
               "id",
-              "text",
-              "verification"
+              "text"
             ],
             "additionalProperties": false
           }
+        },
+        "planning": {
+          "type": "object",
+          "properties": {
+            "reviewHarness": {
+              "description": "Require this engine to review the combined implementation before delivery.",
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "pi"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Opt in to a read-only planning turn instead of supplying tasks. An empty object enables automatic decomposition."
         },
         "tasks": {
           "minItems": 1,
@@ -4127,15 +4296,31 @@
                   "codex",
                   "pi"
                 ]
+              },
+              "writePaths": {
+                "description": "Optional file/directory boundary. Scope all modules to enable targeted revisions.",
+                "maxItems": 16,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "reviewHarness": {
+                "description": "Require an isolated read-only peer review of this implementation before releasing dependents.",
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "pi"
+                ]
               }
             },
             "required": [
               "id",
               "title",
-              "instructions",
-              "kind",
-              "dependsOn",
-              "conditionIds"
+              "instructions"
             ],
             "additionalProperties": false
           }
@@ -4160,6 +4345,26 @@
                   "pi"
                 ]
               }
+            },
+            "recheckFixes": {
+              "description": "Require a pinned reviewer. After a correction each blocking reviewer must recheck the corrected tree with file evidence per finding before dependents or delivery can run. Uses maxRuns.",
+              "type": "boolean",
+              "const": true
+            },
+            "economy": {
+              "description": "Opt in to compact automatic plans, budget-aware parallelism and optional reviews. Reserve required stages within cumulative maxRuns. Adaptive routing may prefer fewer measured tokens; no price or token guarantee.",
+              "type": "boolean",
+              "const": true
+            },
+            "failover": {
+              "description": "Adaptive only: permit one fresh alternate for an engine that did not start or a verified unchanged read-only planner after a network/quota failure. Uses the same work allowance.",
+              "type": "boolean",
+              "const": true
+            },
+            "routing": {
+              "description": "Choose among allowed installed engines using independence, same-work stage verification, load and comparable successful duration/token samples. Explicit assignments always win.",
+              "type": "string",
+              "const": "adaptive"
             },
             "preferredHarness": {
               "type": "string",
@@ -4201,10 +4406,6 @@
                   "type": "boolean"
                 }
               },
-              "required": [
-                "allowFileWrites",
-                "allowDeclaredChecks"
-              ],
               "additionalProperties": false
             },
             "maxConcurrentTasks": {
@@ -4226,12 +4427,30 @@
               "maximum": 86400000
             }
           },
+          "additionalProperties": false
+        },
+        "affectedTaskIds": {
+          "description": "Limit a completed, scoped work to these modules, their downstream consumers and overlapping writers. All delivery checks run again.",
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          }
+        },
+        "preferencesOnly": {
+          "description": "Update engine choices without scheduling execution. Use the current preferencesVersion (initially 0).",
+          "type": "object",
+          "properties": {
+            "expectedVersion": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
           "required": [
-            "allowedHarnesses",
-            "automation",
-            "maxConcurrentTasks",
-            "maxRuns",
-            "maxWallTimeMs"
+            "expectedVersion"
           ],
           "additionalProperties": false
         },
@@ -4316,6 +4535,24 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,64}$"
           }
+        },
+        "expectedAttempts": {
+          "description": "Selected task IDs mapped to the attempts observed in inspect_work. Required for uncertain outcomes.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "inspected": {
+          "description": "Confirm the saved effects of every selected uncertain attempt have been inspected. This is not tool approval.",
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -4356,6 +4593,116 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 8000
+        },
+        "modules": {
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "instructions": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8000
+              },
+              "dependsOn": {
+                "default": [],
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                }
+              },
+              "conditionIds": {
+                "default": [],
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                }
+              },
+              "writePaths": {
+                "maxItems": 16,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "instructions",
+              "dependsOn",
+              "conditionIds",
+              "writePaths"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "affectedTaskIds": {
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          }
+        },
+        "review": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "verdict": {
+                  "type": "string",
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "verdict"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "verdict": {
+                  "type": "string",
+                  "const": "changes_requested"
+                },
+                "findings": {
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  }
+                }
+              },
+              "required": [
+                "verdict",
+                "findings"
+              ],
+              "additionalProperties": false
+            }
+          ]
         },
         "questions": {
           "default": [],
@@ -5012,12 +5359,46 @@
               "default": false,
               "type": "boolean"
             },
+            "directDelivery": {
+              "type": "boolean",
+              "const": true
+            },
             "repair": {
               "type": "object",
               "propertyNames": {
                 "type": "string"
               },
               "additionalProperties": {}
+            },
+            "reviewOnly": {
+              "type": "boolean",
+              "const": true
+            },
+            "planOnly": {
+              "type": "boolean",
+              "const": true
+            },
+            "allowFailover": {
+              "type": "boolean",
+              "const": true
+            },
+            "incrementalCandidates": {
+              "minItems": 1,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              }
+            },
+            "writePaths": {
+              "maxItems": 128,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
             },
             "automation": {
               "type": "object",
@@ -5300,6 +5681,116 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 8000
+            },
+            "modules": {
+              "minItems": 1,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "instructions": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8000
+                  },
+                  "dependsOn": {
+                    "default": [],
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    }
+                  },
+                  "conditionIds": {
+                    "default": [],
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    }
+                  },
+                  "writePaths": {
+                    "maxItems": 16,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "instructions",
+                  "dependsOn",
+                  "conditionIds",
+                  "writePaths"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "affectedTaskIds": {
+              "minItems": 1,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              }
+            },
+            "review": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "verdict": {
+                      "type": "string",
+                      "const": "pass"
+                    }
+                  },
+                  "required": [
+                    "verdict"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "verdict": {
+                      "type": "string",
+                      "const": "changes_requested"
+                    },
+                    "findings": {
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      }
+                    }
+                  },
+                  "required": [
+                    "verdict",
+                    "findings"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
             },
             "questions": {
               "default": [],
@@ -5594,6 +6085,96 @@
             "type": "string"
           },
           "additionalProperties": {}
+        },
+        "workMetrics": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "runner"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "adapter"
+                },
+                "adapterMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 86400000
+                },
+                "promptBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 131072
+                },
+                "usage": {
+                  "type": "object",
+                  "properties": {
+                    "inputTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "outputTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "inputTokens",
+                    "outputTokens"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "kind",
+                "adapterMs",
+                "promptBytes"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "workFailure": {
+          "type": "string",
+          "enum": [
+            "authentication",
+            "quota",
+            "network",
+            "turn_limit",
+            "model_unavailable",
+            "provider_error",
+            "permission",
+            "engine_unavailable",
+            "runner_unavailable",
+            "timeout",
+            "interrupted",
+            "uncertain",
+            "stale",
+            "invalid_report",
+            "context_limit",
+            "workspace"
+          ]
+        },
+        "workRetrySafety": {
+          "type": "string",
+          "enum": [
+            "not_started",
+            "unchanged_plan"
+          ]
         }
       },
       "required": [
@@ -5749,7 +6330,9 @@
     "memoryIndexBytes": 25600,
     "compactAtTokens": 68000,
     "runTimeoutMs": 300000,
-    "maxRunsPerHour": 12
+    "maxRunsPerHour": 12,
+    "maxConcurrentRuns": 16,
+    "maxConcurrentRunsPerDevice": 4
   },
   "hardRuntimeLimits": {
     "APPROVAL_HOT_WAIT_MS": 45000,
@@ -5764,6 +6347,7 @@
   },
   "behavioralValidation": [
     "tests/workspace-store.test.ts",
+    "tests/workspace-routing.test.ts",
     "tests/workspace-report.test.ts",
     "tests/workspace-runner.test.ts",
     "tests/workspace-git.test.ts",

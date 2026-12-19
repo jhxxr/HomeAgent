@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -19,7 +19,7 @@ const turnTimeoutMs = 30_000;
 const workerTimeoutMs = 100_000;
 
 if (process.argv.includes('--help')) {
-  console.log('Usage: node scripts/test-installed-claude.mjs\nRun from a source checkout with existing dist/ output. Uses installed Claude Code + loopback-only fake Anthropic Messages SSE + compiled runClaudeTurn/createLocalIpc/ha-local-bridge. Tests denied and allowed Read; no real model/API calls. Missing CLI is explicitly SKIP. Does not build.');
+  console.log('Usage: node scripts/test-installed-claude.mjs [--safe-user]\nUses installed Claude Code with a loopback-only fake API and temporary profile. Checks Read by MCP, or Read/Edit via SDK control with --safe-user. No real model calls. Missing CLI is SKIP. Build first.');
 } else if (process.argv[2] === '--installed-claude-worker') {
   try {
     const report = await runWorker(process.argv[3], process.argv[4]);
@@ -72,7 +72,7 @@ async function isolatedEnvironment(directory) {
     // Port 1 fails closed until the fake service has started.
     ANTHROPIC_BASE_URL: 'http://127.0.0.1:1', ANTHROPIC_MODEL: 'claude-sonnet-4-6',
     ANTHROPIC_SMALL_FAST_MODEL: 'claude-sonnet-4-6',
-    CLAUDE_CODE_SIMPLE: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    ...(process.argv.includes('--safe-user') ? {} : { CLAUDE_CODE_SIMPLE: '1' }), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_AUTOUPDATER: '1', DISABLE_UPDATES: '1',
     DO_NOT_TRACK: '1', ENABLE_CLAUDEAI_MCP_SERVERS: 'false', ENABLE_TOOL_SEARCH: 'false',
     CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
@@ -103,7 +103,8 @@ async function runAcceptance() {
     directory = await mkdtemp(path.join(await realpath(tmpdir()), temporaryPrefix));
     await checkTemporaryRoot(directory);
     const env = await isolatedEnvironment(directory);
-    child = processTools.spawnOwnedProcess(process.execPath, [scriptPath, '--installed-claude-worker', directory, await realpath(tmpdir())], {
+    child = processTools.spawnOwnedProcess(process.execPath, [scriptPath, '--installed-claude-worker', directory, await realpath(tmpdir()),
+      ...(process.argv.includes('--safe-user') ? ['--safe-user'] : [])], {
       cwd: repositoryPath, env, shell: false, windowsHide: true,
     });
     closed = new Promise(resolve => child.once('close', resolve));
@@ -170,21 +171,30 @@ async function runWorker(directory, temporaryParent) {
   const harnessInfo = await resolveInstalledHarness('claude', { env: process.env, cwd: directory, timeoutMs: 5000 });
   if (!harnessInfo) return { status: 'skip', reason: 'Claude Code CLI is not installed or its version probe could not complete; no Read acceptance assertions ran.', realModelCalls: false };
   const cases = [];
-  for (const decision of ['deny', 'allow']) cases.push(await runCase(directory, decision, harnessInfo, { claudeLaunch, runClaudeTurn, createLocalIpc }));
+  const safe = process.argv.includes('--safe-user');
+  if (safe) {
+    // An existing user permission must not silence the Runner callback.
+    const configDir = path.join(directory, 'claude-config');
+    assert.equal(await realpath(configDir), configDir);
+    await writeFile(path.join(configDir, 'settings.json'), JSON.stringify({ permissions: { allow: ['Read', 'Edit', 'Write'] } }), { flag: 'wx' });
+  }
+  for (const tool of safe ? ['Read', 'Edit'] : ['Read']) {
+    for (const decision of ['deny', 'allow']) cases.push(await runCase(directory, decision, harnessInfo, { claudeLaunch, runClaudeTurn, createLocalIpc }, tool));
+  }
   return {
     status: cases.every(value => value.status === 'pass') ? 'pass' : 'fail',
     cliVersion: harnessInfo.version, realModelCalls: false, modelResponses: 'deterministic loopback fake Anthropic Messages SSE',
-    adapter: 'dist/runner/harnesses/claude-adapter.js', bridge: 'dist/runner/harnesses/ha-local-bridge.js', cases,
+    adapter: 'dist/runner/harnesses/claude-adapter.js', bridge: safe ? 'sdk-control' : 'dist/runner/harnesses/ha-local-bridge.js', cases,
   };
 }
 
-async function runCase(directory, decision, harnessInfo, { claudeLaunch, runClaudeTurn, createLocalIpc }) {
-  const worktreePath = path.join(directory, decision, 'project');
+async function runCase(directory, decision, harnessInfo, { claudeLaunch, runClaudeTurn, createLocalIpc }, tool) {
+  const worktreePath = path.join(directory, tool, decision, 'project');
   await mkdir(worktreePath, { recursive: true });
   const fixtureName = 'protected-fixture.txt';
   const fixturePath = path.join(worktreePath, fixtureName);
   const marker = `HOMEAGENT_PRIVATE_FIXTURE_${randomBytes(32).toString('hex')}`;
-  await writeFile(fixturePath, `${marker}\n`, { mode: 0o600 });
+  if (tool === 'Read') await writeFile(fixturePath, `${marker}\n`, { mode: 0o600 });
   const promptTag = `HOMEAGENT_LOOPBACK_ACCEPTANCE_${randomUUID()}`;
   const finalText = `HOMEAGENT_LOCAL_STUB_COMPLETE_${decision}`;
   const toolUseId = `toolu_homeagent_${decision}`;
@@ -200,8 +210,9 @@ async function runCase(directory, decision, harnessInfo, { claudeLaunch, runClau
   let failure;
   let launchSummary;
   const gate = async (transport, toolName, input) => {
-    const matchesFixture = toolName === 'Read' && typeof input?.file_path === 'string' && path.resolve(worktreePath, input.file_path) === fixturePath;
-    gates.push({ transport, tool: toolName === 'Read' ? 'Read' : 'unexpected', matchesFixture });
+    const matchesFixture = toolName === tool && typeof input?.file_path === 'string' && path.resolve(worktreePath, input.file_path) === fixturePath
+      && (tool === 'Read' || input.new_string === marker);
+    gates.push({ transport, matchesFixture });
     return matchesFixture ? decision : 'deny';
   };
   try {
@@ -235,8 +246,8 @@ async function runCase(directory, decision, harnessInfo, { claudeLaunch, runClau
     const options = {
       harnessInfo, worktreePath, bridgeScriptPath: fileURLToPath(new URL('../dist/runner/harnesses/ha-local-bridge.js', import.meta.url)),
       ipcPath: bridge.ipcPath, ipcToken: bridge.token, eventId, sessionId, scopeKey,
-      prompt: `${promptTag}\nUse Read once on ${fixtureName}, then finish. This is an entirely local deterministic acceptance check.`,
-      maxTurns: 3, readOnly: true, signal: controller.signal, timeoutMs: turnTimeoutMs, rpcTimeoutMs: 10_000, shutdownGraceMs: 3000,
+      prompt: `${promptTag}\nUse ${tool} once on ${fixtureName}, then finish. This is an entirely local deterministic acceptance check.`,
+      maxTurns: 3, readOnly: tool === 'Read', claudeSafeUserSettings: process.argv.includes('--safe-user'), signal: controller.signal, timeoutMs: turnTimeoutMs, rpcTimeoutMs: 10_000, shutdownGraceMs: 3000,
       onInitSession() {}, onProgress() {}, onApprovalGate: (toolName, input) => gate('sdk-control', toolName, input), wasDeferredRef: { deferred: false },
     };
     // Diagnostics only: acceptance depends on the actual CLI tool_result, never
@@ -260,7 +271,7 @@ async function runCase(directory, decision, harnessInfo, { claudeLaunch, runClau
   const fixtureContentReturned = matching.some(value => JSON.stringify(value.content ?? null).includes(marker));
   const toolResultIsError = matching.length === 1 && matching[0].is_error === true;
   const evidence = {
-    decision, gateCalls: gates.length, ipcGateCalls: gates.filter(value => value.transport === 'mcp-local-ipc').length,
+    tool, decision, gateCalls: gates.length, ipcGateCalls: gates.filter(value => value.transport === 'mcp-local-ipc').length,
     gatesMatchFixture: gates.length > 0 && gates.every(value => value.matchesFixture),
     messageRequests: state.messageRequests, toolResultCount: matching.length, toolResultIsError, fixtureContentReturned,
     ipcGatesBeforeToolResult: state.ipcGatesBeforeToolResult,
@@ -268,12 +279,21 @@ async function runCase(directory, decision, harnessInfo, { claudeLaunch, runClau
   };
   const problems = [];
   if (failure) problems.push(failure);
-  if (!evidence.ipcGateCalls || !evidence.gatesMatchFixture) problems.push('The actual fixture Read did not pass through the production MCP/local IPC permission gate');
-  if (!state.ipcGatesBeforeToolResult) problems.push('The production IPC permission decision must occur before the CLI submits the Read result');
+  if (process.argv.includes('--safe-user')) {
+    if (!state.controlGatesBeforeToolResult || !evidence.gatesMatchFixture || evidence.ipcGateCalls) problems.push(`The fixture ${tool} did not pass through the SDK permission gate before the CLI submitted its result`);
+  } else {
+    if (!evidence.ipcGateCalls || !evidence.gatesMatchFixture) problems.push('The actual fixture Read did not pass through the production MCP/local IPC permission gate');
+    if (!state.ipcGatesBeforeToolResult) problems.push('The production IPC permission decision must occur before the CLI submits the Read result');
+  }
   if (state.messageRequests !== 2 || matching.length !== 1) problems.push('Expected one tool_use followed by its matching tool_result in the second local Messages request');
   if (state.sseResponses !== 2) problems.push('Expected two actual SSE model responses from the loopback fake API');
-  if (decision === 'deny' && (!toolResultIsError || fixtureContentReturned)) problems.push('Denied Read must return a tool error without the private fixture content');
-  if (decision === 'allow' && (toolResultIsError || !fixtureContentReturned)) problems.push('Allowed Read must return the private fixture content successfully');
+  if (tool === 'Edit') {
+    const content = await readFile(fixturePath, 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error; });
+    if (decision === 'deny' ? !toolResultIsError || content !== undefined : toolResultIsError || content?.trim() !== marker) problems.push('Edit outcome did not match the Runner decision');
+  } else {
+    if (decision === 'deny' && (!toolResultIsError || fixtureContentReturned)) problems.push('Denied Read must return a tool error without the private fixture content');
+    if (decision === 'allow' && (toolResultIsError || !fixtureContentReturned)) problems.push('Allowed Read must return the private fixture content successfully');
+  }
   if (!result?.vendorSessionId || result.finalText !== finalText || result.deferred) problems.push('The compiled adapter did not complete the exact local stub turn');
   if (state.blockedProxyRequests || state.errors.length) problems.push(...state.errors, ...(state.blockedProxyRequests ? ['CLI attempted traffic outside the local fake API; the local proxy refused it'] : []));
   return { status: problems.length ? 'fail' : 'pass', ...evidence, ...(problems.length ? { errors: problems } : {}) };
@@ -306,11 +326,12 @@ async function runCase(directory, decision, harnessInfo, { claudeLaunch, runClau
     assert.ok(body.stream === true, 'Expected the installed CLI to request Messages SSE');
     if (state.messageRequests === 1) {
       assert.ok(!JSON.stringify(body.messages).includes(marker), 'Private fixture content was present before the Read tool ran');
-      assert.ok(body.tools?.some(tool => tool.name === 'Read'), 'Installed CLI did not expose the Read tool');
+      assert.ok(body.tools?.some(entry => entry.name === tool), `Installed CLI did not expose the ${tool} tool`);
       state.sseResponses++;
-      sendMessage(response, body, { type: 'tool_use', id: toolUseId, name: 'Read', input: { file_path: fixtureName } }, 'tool_use');
+      sendMessage(response, body, { type: 'tool_use', id: toolUseId, name: tool, input: { file_path: fixtureName, ...(tool === 'Edit' ? { old_string: '', new_string: marker } : {}) } }, 'tool_use');
     } else {
       state.ipcGatesBeforeToolResult = gates.filter(value => value.transport === 'mcp-local-ipc' && value.matchesFixture).length;
+      state.controlGatesBeforeToolResult = gates.filter(value => value.transport === 'sdk-control' && value.matchesFixture).length;
       const blocks = (body.messages ?? []).filter(message => message.role === 'user').flatMap(message => Array.isArray(message.content) ? message.content : []);
       state.toolResults.push(...blocks.filter(block => block?.type === 'tool_result'));
       state.sseResponses++;

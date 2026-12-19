@@ -7,7 +7,10 @@ import { pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
 if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
-  console.log(JSON.stringify([{ name: 'unrelated' }, { name: 'ha_bridge' }]));
+  console.log(JSON.stringify(process.env.HA_EVENT_ID === 'mock:transport-inventory' ? [
+    { name: 'stdio-extra', transport: { type: 'stdio', command: 'sensitive-command' } },
+    { name: 'remote-extra', transport: { type: 'streamable_http', url: 'https://private.invalid' } },
+  ] : [{ name: 'unrelated' }, { name: 'ha_bridge' }]));
 } else if (args.includes('--version')) {
   switch (process.env.HA_FIXTURE_VERSION_MODE) {
     case 'hang': setInterval(() => {}, 1000); break;
@@ -71,6 +74,7 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
   function claudeDone() {
     send({ type: 'assistant', message: { ...modelFields('message'), content: [{ type: 'text', text: 'intermediate text' }, { type: 'tool_use', name: 'Read', input: { file_path: 'README.md' } }] } });
     const message = { type: 'result', ...modelFields('result'), subtype: settings.scenario === 'error-result' ? 'error_max_turns' : 'success', is_error: settings.scenario === 'error-result', session_id: args.includes('--resume') ? args[args.indexOf('--resume') + 1] : 'claude-session-1', result: text() };
+    if (settings.scenario === 'usage') Object.assign(message, { total_cost_usd: 0.012, usage: { input_tokens: 7, cache_read_input_tokens: 15, cache_creation_input_tokens: 3, output_tokens: 5 } });
     if (settings.scenario === 'split-json') {
       const encoded = Buffer.from(JSON.stringify(message) + '\r\n');
       const split = encoded.indexOf(Buffer.from('✓')) + 1;
@@ -80,6 +84,10 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
   }
   function codexDone() {
     let items = [];
+    if (settings.scenario === 'usage') {
+      for (const inputTokens of [10, 25]) notify('thread/tokenUsage/updated', { tokenUsage: { total: { inputTokens, cachedInputTokens: 5, outputTokens: 5 } } });
+      notify('thread/tokenUsage/updated', { turnId: 'unrelated', tokenUsage: { total: { inputTokens: 888, outputTokens: 2 } } });
+    }
     if (settings.scenario === 'result-only') {
       items = [
         { id: 'answer', type: 'agentMessage', text: text(), phase: 'final_answer' },
@@ -126,8 +134,9 @@ if (args.includes('mcp') && args.includes('list') && args.includes('--json')) {
     send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'stream text' } });
     send({ type: 'tool_execution_start', toolName: 'read', toolCallId: 'read-1' });
     const message = { role: 'assistant', ...modelFields('message'), content: [{ type: 'text', text: failed ? '' : text() }], stopReason: failed ? 'error' : 'stop', errorMessage: failed ? 'fixture provider error' : undefined };
+    if (settings.scenario === 'usage') message.usage = { input: 10, cacheRead: 12, cacheWrite: 3, output: 5, cost: { total: 0.02 } };
     send({ type: 'message_end', message });
-    if (settings.scenario === 'model' || settings.scenario === 'model-message') send({ type: 'turn_end', message });
+    if (['model', 'model-message', 'usage'].includes(settings.scenario)) send({ type: 'turn_end', message });
     send({ type: 'agent_end', messages: [], willRetry: false });
     if (settings.scenario !== 'pi-no-settle') setTimeout(() => send({ type: 'agent_settled', aborted: settings.scenario === 'pi-settled-aborted' }), 50);
   }

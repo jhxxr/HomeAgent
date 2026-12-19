@@ -78,6 +78,23 @@ test('workspace forms produce the real strict backend contract and retain all co
   assert.throws(() => workspaceRevisionInput({ text: 'change', artifactId: randomUUID() }, owner));
 });
 
+test('condition bindings accept only literal command arguments or a normalized relative file and survive revisions', () => {
+  const values = { scopeKey: scopeA, goal: 'Export', acceptanceCriteria: 'Output exists\nTotals match\nLooks good', checks: [
+    { text: 'Totals match', mode: 'command', executable: 'verify', args: '["two words","--csv"]' },
+    { text: 'Output exists', mode: 'artifact', path: 'out/result.csv' },
+  ] };
+  const result = workCreateSchema.parse({ ...workspaceCreateInput(values), requestKey: 'create' });
+  assert.equal(result.acceptanceConditions[0]!.artifactPath, 'out/result.csv');
+  assert.deepEqual(result.acceptanceConditions[1]!.command, { executable: 'verify', args: ['two words', '--csv'] });
+  assert.equal(result.acceptanceConditions[2]!.command, undefined);
+  const revised = workspaceRevisionInput({ ...values, text: 'Add checks' }, work());
+  assert.deepEqual(revised.acceptanceConditions!.at(-2)!.command, result.acceptanceConditions[1]!.command);
+  for (const bad of [{ mode: 'artifact', path: '../escape' }, { mode: 'command', executable: 'node', args: 'a b' }, { mode: 'command', executable: 'node', args: '[1]' }]) {
+    assert.throws(() => workspaceCreateInput({ ...values, checks: [{ text: 'Output exists', ...bad }] }));
+  }
+  assert.throws(() => workCreateSchema.parse({ ...result, acceptanceConditions: [{ ...result.acceptanceConditions[0], command: { executable: 'verify' } }] }), /Bind a command/);
+});
+
 test('execution choices use exact scoped reports and never invent models or ignored thinking overrides', () => {
   const input = { scopeKey: scopeA, scopeEngines: executionReports, preference: { preferredHarness: 'pi', model: 'same-model', thinking: 'high' } }, before = structuredClone(input);
   const choices = workspaceExecutionChoices(input);
@@ -133,6 +150,20 @@ test('only current revision evidence of the correct verification kind can comple
   const revision = workspaceRevisionInput({ text: 'A new requirement', acceptanceCriteria: 'A further check' }, owner);
   assert.ok(revision.tasks!.every((item: any) => item.id !== '__delivery' && item.kind !== 'delivery'), 'trusted generated stages never go back through the ordinary module input schema');
   workRevisionSchema.parse({ ...revision, requestKey: randomUUID() });
+});
+
+test('new unbound delivery records only render complete for the same operator-accepted run and tree', () => {
+  const owner = completed(), runId = randomUUID();
+  owner.delivery.runId = runId;
+  owner.evidence = owner.evidence.map((item: any) => ({ ...item, runId }));
+  assert.equal(workState(owner).complete, false);
+  const acceptance = { ...owner.published, runId, conditionIds: ['checks', 'guide'] };
+  owner.decisions = [decision(owner, { answer: '确认通过', source: 'operator', acceptance })];
+  assert.equal(workState(owner).complete, true);
+  for (const change of [{ source: 'mcp:assistant' }, { answer: '退回修改' }, { acceptance: { ...acceptance, runId: randomUUID() } },
+    { acceptance: { ...acceptance, treeOid: 'e'.repeat(40) } }, { acceptance: { ...acceptance, conditionIds: ['checks'] } }]) {
+    assert.equal(workState({ ...owner, decisions: [{ ...owner.decisions[0], ...change }] }).complete, false);
+  }
 });
 
 test('API boundary rejects mismatched identities and filters exact scopes without constructing arbitrary URLs', () => {
@@ -401,6 +432,174 @@ test('creation and scope switching preserve separate structured drafts through r
   assert.equal(workCreateSchema.safeParse(call.payload).success, true); assert.equal(h.$('wsDetail').hidden, false);
 });
 
+test('project queue priority is an operator-only creation option, scoped to each project draft', async t => {
+  const h = await harness(t, []);
+  await h.$('wsNew').click(); await h.fill('wsGoal', 'Monthly report'); await h.$('wsStartForm').emit('submit');
+  await h.fill('wsAcceptance', 'Report covers every month');
+  const priority = h.$('wsStartPriority');
+  assert.equal(priority.value, 'normal'); priority.value = 'background'; await priority.emit('change');
+  h.$('wsStartScope').value = scopeB; await h.$('wsStartScope').emit('change'); await settle();
+  assert.equal(priority.value, 'normal');
+  h.$('wsStartScope').value = scopeA; await h.$('wsStartScope').emit('change'); await settle();
+  assert.equal(priority.value, 'background');
+  h.handlers.set('/api/workspaces', (body: any) => {
+    if (!body) return { ...h.server, works: [] };
+    const { priority, ...input } = body;
+    const owner = work({ ...workCreateSchema.parse(input), id: randomUUID(), queue: { priority, version: 1, position: 1, waiting: 1 } });
+    h.works.set(owner.id, owner); return { work: structuredClone(owner) };
+  });
+  await h.$('wsStartForm').emit('submit'); await settle();
+  const payload = h.calls.find(call => call.payload).payload;
+  assert.equal(payload.priority, 'background'); assert.equal(workCreateSchema.safeParse(payload).success, false);
+  assert.match(h.$('wsStageStatus').textContent, /后台.*第 1 位/);
+  assert.throws(() => workspaceCreateInput({ scopeKey: scopeA, goal: 'A', acceptanceCriteria: 'B', priority: 'admin' }), /优先级/);
+});
+
+test('project queue explains saturation, retains guarded retries and rejects stale priority edits', async t => {
+  const owner = work({ queue: { version: 0, priority: 'normal', position: 2, waiting: 3, busy: true,
+    capacity: { reason: 'device', deviceUsed: 4, deviceLimit: 4, used: 7, limit: 16, hourlyUsed: 6, hourlyLimit: 12 } } });
+  const h = await harness(t, [owner]);
+  assert.match(h.$('wsOverviewTitle').textContent, /0 项执行中，1 项排队中/);
+  assert.match(h.$('wsWorkList').textContent, /标准.*第 2 位.*设备已满/);
+  await h.controller.openWorkspace(owner.id, scopeA); await h.$('wsStageStatus').click();
+  const panel = h.$('wsQueue'), select = h.$('wsPriority'), form = h.$('wsPriorityForm');
+  assert.equal(panel.hidden, false); panel.open = true;
+  assert.match(h.$('wsQueueCapacity').textContent, /排队 3 项.*设备并发 4\/4.*服务端并发 7\/16.*本小时执行 6\/12/);
+  const url = `/api/workspaces/${owner.id}/priority`;
+  let attempts = 0;
+  h.handlers.set(url, (body: any) => {
+    if (++attempts === 1) throw new Error('Response lost');
+    Object.assign(owner.queue, { priority: body.priority, version: 1, position: 1 });
+    owner.updatedAt++; return { work: structuredClone(owner), inserted: false };
+  });
+  select.value = 'high'; await select.emit('change'); await form.emit('submit');
+  await h.controller.refresh(); assert.equal(select.value, 'high'); assert.equal(panel.open, true);
+  await form.emit('submit'); await settle();
+  const posts = h.calls.filter(call => call.payload);
+  assert.equal(posts.length, 2); assert.equal(posts[0].url, url); assert.deepEqual(posts[0], posts[1]);
+  assert.deepEqual(posts[0].payload, { requestKey: posts[0].payload.requestKey, expectedRevision: 1, expectedVersion: 0, priority: 'high' });
+  assert.match(h.$('wsQueueSummary').textContent, /优先.*第 1 位/);
+  select.value = 'background'; await select.emit('change');
+  Object.assign(owner.queue, { priority: 'normal', version: 2 });
+  Object.assign(owner.queue.capacity, { reason: 'hourly', hourlyUsed: 12, resetsAt: Date.now() + 3600000 });
+  owner.updatedAt++; await h.controller.refresh();
+  assert.equal(select.value, 'normal'); assert.equal(h.$('wsPrioritySave').disabled, true);
+  assert.match(h.$('wsPriorityStatus').textContent, /其他入口/);
+  assert.match(h.$('wsQueueSummary').textContent, /本小时额度已用完/);
+  assert.match(h.$('wsQueueCapacity').textContent, /额度重置/);
+  await form.emit('submit'); assert.equal(h.calls.filter(call => call.payload).length, 2);
+  delete owner.queue; owner.updatedAt++; await h.controller.refresh();
+  assert.equal(panel.hidden, true);
+});
+
+test('project queue sorts the active filter by current execution then wait order, not last edit time', async t => {
+  const owner = (title: string, updatedAt: number, position?: number) => work({ title, updatedAt,
+    queue: { priority: 'normal', version: 0, running: !position, position, waiting: 2 } });
+  const h = await harness(t, [owner('Later', 300, 2), owner('Next', 200, 1), owner('Current', 100)]);
+  await h.key('filter:active').click();
+  assert.match(h.$('wsListStatus').textContent, /按项目队列排列/);
+  assert.deepEqual(h.$('wsWorkList').querySelectorAll('h3').map(item => item.textContent), ['Current', 'Next', 'Later']);
+});
+
+test('project lessons are opt-in per draft and cannot be enabled without an exact check', async t => {
+  const h = await harness(t, []);
+  await h.$('wsNew').click(); await h.fill('wsGoal', 'Update guide'); await h.$('wsStartForm').emit('submit');
+  await h.fill('wsAcceptance', 'Guide exists');
+  const use = h.$('wsUseLessons');
+  assert.equal(use.checked, false);
+  use.checked = true; await use.emit('change');
+  await h.$('wsStartForm').emit('submit');
+  assert.match(h.$('wsStartStatus').textContent, /指定文件或准确命令/);
+  assert.equal(h.calls.filter(call => call.payload).length, 0);
+  h.$('wsStartScope').value = scopeB; await h.$('wsStartScope').emit('change'); await settle();
+  assert.equal(use.checked, false);
+  h.$('wsStartScope').value = scopeA; await h.$('wsStartScope').emit('change'); await settle();
+  assert.equal(use.checked, true);
+  const host = h.$('wsStartChecks'), mode = host.querySelector('select')!;
+  mode.value = 'artifact'; await mode.emit('change');
+  const target = host.querySelector('input')!; target.value = 'guide.html'; await target.emit('input');
+  h.handlers.set('/api/workspaces', (payload: any) => {
+    if (!payload) return { ...h.server, works: [] };
+    const { useProjectLessons, ...input } = payload;
+    const result = work({ ...workCreateSchema.parse(input), id: randomUUID() });
+    h.works.set(result.id, result); return { work: result, inserted: true };
+  });
+  await h.$('wsStartForm').emit('submit'); await settle();
+  const { payload } = h.calls.find(call => call.payload);
+  assert.equal(payload.useProjectLessons, true);
+  assert.equal(payload.acceptanceConditions[0].artifactPath, 'guide.html');
+  assert.equal(workCreateSchema.safeParse(payload).success, false, 'this switch is not accepted by the public MCP schema');
+  await h.$('wsBack').click(); await settle(); await h.$('wsNew').click();
+  assert.equal(use.checked, false);
+});
+
+test('project lessons use a verified check, preserve ambiguous saves and clear stale content when access changes', async t => {
+  const owner = completed(), other = work({ scopeKey: scopeB });
+  owner.delivery.runId = randomUUID(); owner.acceptanceConditions[1].artifactPath = 'guide.html';
+  const h = await harness(t, [owner, other]), url = `/api/workspaces/${owner.id}`;
+  const projectLessons = { enabled: false, eligible: ['guide'], entries: [] as any[] };
+  h.handlers.set(url, () => structuredClone({ work: owner, projectLessons }));
+  await h.controller.openWorkspace(owner.id, scopeA); await h.$('wsArtifactVerification').click();
+  const panel = h.$('wsProjectLessons'), form = h.$('wsLessonForm');
+  assert.equal(panel.hidden, false); assert.equal(form.hidden, false);
+  assert.deepEqual(h.$('wsLessonCheck').options.map(option => option.value), ['guide']);
+  panel.open = true;
+  const note = 'Use <b>UTF-8</b> for the guide.';
+  await h.fill('wsLessonNote', '中'.repeat(401)); await form.emit('submit');
+  assert.match(h.$('wsLessonStatus').textContent, /1200/);
+  assert.equal(h.calls.filter(call => call.payload).length, 0);
+  h.$('wsLessonKind').value = 'repair'; await h.$('wsLessonKind').emit('change');
+  await h.fill('wsLessonNote', note); h.$('wsLessonNote').focus();
+  await h.controller.refresh();
+  assert.equal(h.$('wsLessonNote').value, note); assert.equal(h.document.activeElement, h.$('wsLessonNote'));
+  const saves: any[] = [];
+  h.handlers.set(`${url}/lessons`, (payload: any) => {
+    saves.push(structuredClone(payload));
+    if (saves.length === 1) {
+      projectLessons.entries.push({ ...payload, id: payload.requestKey, sourceId: owner.id, sourceTitle: owner.title, revision: 1, expiresAt: Date.now() + 86400000 });
+      throw new Error('Response lost');
+    }
+    return { id: payload.requestKey, inserted: false, active: true };
+  });
+  await form.emit('submit'); assert.equal(h.$('wsLessonNote').value, note);
+  await h.controller.refresh(); await form.emit('submit');
+  assert.equal(saves.length, 2); assert.deepEqual(saves[0], saves[1]);
+  const id = saves[0].requestKey;
+  assert.deepEqual(saves[0], { requestKey: id, expectedRevision: 1, deliveryRunId: owner.delivery.runId, conditionId: 'guide', kind: 'repair', note });
+  assert.equal(h.$('wsLessonNote').value, ''); assert.equal(panel.open, true);
+  assert.ok(h.$('wsLessonList').textContent.includes(note)); assert.equal(h.$('wsLessonList').querySelector('b'), undefined);
+  await h.fill('wsLessonNote', 'Another draft');
+  await h.controller.openWorkspace(other.id, scopeB);
+  assert.equal(panel.hidden, true); assert.equal(h.$('wsLessonList').textContent, ''); assert.equal(h.$('wsLessonNote').value, '');
+  await h.controller.openWorkspace(owner.id, scopeA);
+  assert.equal(h.$('wsLessonNote').value, 'Another draft');
+  h.handlers.set(`${url}/lessons/${id}/revoke`, () => { projectLessons.entries = []; return { id, active: false }; });
+  await h.key(`lesson-revoke:${id}`).click(); await settle();
+  assert.equal(h.$('wsLessonList').textContent, ''); assert.match(h.$('wsLessonStatus').textContent, /停止引用/);
+  assert.equal(h.$('wsLessonNote').value, 'Another draft');
+  h.handlers.set(url, () => ({ work: structuredClone(owner) }));
+  await h.controller.refresh(); assert.equal(panel.hidden, true); assert.equal(h.$('wsLessonNote').value, '');
+});
+
+test('project lessons link back to their source and require a choice when several final checks passed', async t => {
+  const source = completed(), target = completed(), id = randomUUID(), h = await harness(t, [source, target]);
+  target.delivery.runId = randomUUID();
+  const entry = { id, note: 'Read the guide as UTF-8.', kind: 'project', conditionId: 'guide', sourceId: source.id,
+    sourceTitle: source.title, revision: 1, expiresAt: Date.now() + 86400000, selected: true };
+  h.handlers.set(`/api/workspaces/${target.id}`, () => ({ work: structuredClone(target),
+    projectLessons: { enabled: true, entries: [entry], eligible: ['checks', 'guide'] } }));
+  await h.controller.openWorkspace(target.id, scopeA);
+  assert.match(h.$('wsLessonsTitle').textContent, /本次匹配 1 条/);
+  assert.equal(h.$('wsLessonCheck').value, '');
+  await h.fill('wsLessonNote', 'Updated procedure'); await h.$('wsLessonForm').emit('submit');
+  assert.equal(h.calls.filter(call => call.payload).length, 0);
+  h.$('wsLessonCheck').value = 'guide'; await h.$('wsLessonCheck').emit('change');
+  await h.key(`lesson-source:${id}`).click();
+  assert.ok(h.location.search.includes(source.id)); assert.equal(h.$('wsLessonNote').value, '');
+  await h.controller.openWorkspace(target.id, scopeA);
+  assert.equal(h.$('wsLessonCheck').value, 'guide'); assert.equal(h.$('wsLessonNote').value, 'Updated procedure');
+});
+
 test('creation execution settings stay with their project and reset dependent choices when the engine changes', async t => {
   const h = await harness(t, []);
   const choose = async (id: string, value: string) => { h.$(id).value = value; await h.$(id).emit('change'); };
@@ -498,6 +697,165 @@ test('detail execution settings create one guarded work revision and retain auto
   assert.equal(last.expectedRevision, 2); assert.equal(Object.hasOwn(last.preferences, 'preferredHarness'), false); assert.equal(Object.hasOwn(last.preferences, 'model'), false); assert.equal(Object.hasOwn(last.preferences, 'thinking'), false);
   assert.deepEqual(last.preferences.automation, { allowFileWrites: true, allowDeclaredChecks: true }); assert.equal(last.preferences.maxRuns, 29); assert.equal(h.$('wsRevisionText').value, 'Keep this requirement draft');
   assert.ok(h.calls.every(call => call.url !== '/api/runtime/events' && !call.url.includes('/runtime/sessions')));
+});
+
+test('safe failover is opt-in on capable adaptive projects, is cleared by pins and survives ambiguous creation', async t => {
+  const h = await harness(t, []);
+  await h.$('wsNew').click(); await h.fill('wsGoal', 'Create a report'); await h.$('wsStartForm').emit('submit');
+  await h.fill('wsAcceptance', 'Check the report');
+  const pick = h.$('wsStartHarness'), box = h.$('wsStartFailover');
+  assert.ok(box.closest('label')!.hidden); assert.equal(box.checked, false);
+  pick.value = '__adaptive'; await pick.emit('change'); assert.equal(box.disabled, true);
+  h.runtime.scopeEngines[0].failoverAvailable = true; await h.controller.refresh();
+  assert.equal(box.disabled, false); assert.equal(box.closest('label')!.hidden, false);
+  box.checked = true; await box.emit('change');
+  assert.match(h.$('wsStartFailoverHint').textContent, /执行额度.*不会重试写入/);
+  pick.value = 'pi'; await pick.emit('change'); assert.equal(box.checked, false);
+  pick.value = '__adaptive'; await pick.emit('change'); assert.equal(box.checked, false);
+  box.checked = true; await box.emit('change');
+  h.runtime.scopeEngines[0].failoverAvailable = false; await h.controller.refresh();
+  await h.$('wsStartForm').emit('submit'); assert.equal(box.checked, true);
+  assert.match(h.$('wsStartStatus').textContent, /故障切换暂不可用/); assert.equal(h.calls.some(call => call.payload), false);
+  h.runtime.scopeEngines[0].failoverAvailable = true; await h.controller.refresh();
+  let accepted: any;
+  h.handlers.set('/api/workspaces', (body: any) => {
+    if (!body) return { ...h.server, works: [...h.works.values()] };
+    if (!accepted) {
+      accepted = work({ ...workCreateSchema.parse(body), id: randomUUID() });
+      h.works.set(accepted.id, accepted); throw new Error('lost response');
+    }
+    return { work: accepted, inserted: false };
+  });
+  await h.$('wsStartForm').emit('submit'); await h.$('wsStartForm').emit('submit'); await settle();
+  const posts = h.calls.filter(call => call.payload);
+  assert.equal(posts.length, 2); assert.deepEqual(posts[0], posts[1]);
+  assert.equal(posts[0].payload.preferences.failover, true); assert.equal(h.$('wsPreferencesFailover').checked, true);
+  assert.match(h.$('wsExecutionSummary').textContent, /允许安全故障切换/);
+  const route = `/api/workspaces/${accepted.id}/revisions`;
+  h.handlers.set(route, (body: any) => {
+    accepted.preferences = workRevisionSchema.parse(body).preferences; accepted.preferencesVersion = 1;
+    return { work: structuredClone(accepted) };
+  });
+  h.$('wsPreferencesFailover').checked = false; await h.$('wsPreferencesFailover').emit('change');
+  await h.$('wsPreferencesForm').emit('submit');
+  assert.equal(accepted.preferences.failover, undefined); assert.equal(accepted.preferences.routing, 'adaptive');
+});
+
+test('collaboration explains the safe replacement without inventing inspection or provider usage', async t => {
+  const owner = work(), h = await harness(t, [owner]);
+  const failover = { from: 'codex', to: 'pi', safety: 'not_started', cause: 'engine_unavailable' };
+  owner.tasks[0].route = { harness: 'pi', reason: 'failover' }; owner.tasks[0].failover = failover;
+  const base = { workId: owner.id, revision: 1, taskId: 'guide', status: 'finished' };
+  h.handlers.set(`/api/workspaces/${owner.id}`, () => ({ work: owner, observedAt: 8000, runs: [
+    { ...base, eventId: randomUUID(), route: { harness: 'codex', reason: 'default' }, startedAt: 100, finishedAt: 400,
+      outcome: 'failed', metrics: { kind: 'runner' }, diagnosis: { title: '引擎不可用', requiresInspection: false }, failover },
+    { ...base, eventId: randomUUID(), route: owner.tasks[0].route, startedAt: 500, finishedAt: 3000, outcome: 'completed' },
+  ] }));
+  await h.controller.openWorkspace(owner.id, scopeA);
+  assert.match(h.$('wsSavedPlan').textContent, /Codex → Pi.*未启动/);
+  await h.$('wsStageStatus').click();
+  assert.match(h.$('wsTimeline').textContent, /Codex → Pi.*未启动.*安全切换后的新会话/);
+  assert.doesNotMatch(h.$('wsTimeline').textContent, /需要核对执行现场/);
+});
+
+test('adaptive engine selection is opt-in, limits providers and saves without another requirements revision', async t => {
+  const h = await harness(t, []);
+  await h.$('wsNew').click(); await h.fill('wsGoal', 'Split the work'); await h.$('wsStartForm').emit('submit');
+  await h.fill('wsAcceptance', 'Check result');
+  const engine = h.$('wsStartHarness'); assert.equal(engine.value, '');
+  engine.value = '__adaptive'; await engine.emit('change');
+  assert.equal(engine.value, '__adaptive'); assert.match(h.$('wsStartExecutionNote').textContent, /不同引擎.*Codex.*Claude Code.*Pi/);
+  assert.match(h.$('wsStartExecutionNote').textContent, /耗时与 Token/);
+  assert.equal(h.$('wsStartModel').disabled, true);
+  await h.$('wsStartForm').emit('submit'); await settle();
+  const created = h.calls.find(call => call.url === '/api/workspaces' && call.payload).payload;
+  assert.equal(created.preferences.routing, 'adaptive'); assert.equal(created.preferences.preferredHarness, undefined);
+  assert.deepEqual(created.preferences.allowedHarnesses, ['codex', 'claude', 'pi']);
+  const owner = [...h.works.values()][0]!;
+  const route = `/api/workspaces/${owner.id}/revisions`;
+  h.handlers.set(route, (payload: any) => {
+    assert.deepEqual(payload.preferencesOnly, { expectedVersion: 0 });
+    assert.equal(payload.expectedRevision, 1); assert.equal(payload.preferences.routing, undefined);
+    owner.preferences = payload.preferences; owner.preferencesVersion = 1; owner.updatedAt = 700;
+    return { work: structuredClone(owner), inserted: true };
+  });
+  const pick = h.$('wsPreferencesHarness'); assert.equal(pick.value, '__adaptive');
+  pick.value = 'pi'; await pick.emit('change'); await h.$('wsPreferencesForm').emit('submit'); await settle();
+  assert.match(h.$('wsDetailStatus').textContent, /不会触发重新执行/);
+  assert.equal(h.$('wsPreferencesHarness').value, 'pi');
+  assert.equal(h.calls.filter(item => item.url === route).length, 1);
+});
+
+test('targeted revision drafts reject changes to the underlying graph and retries replay an identical target set', async t => {
+  const owner = completed();
+  owner.tasks.unshift({ id: 'data', title: 'Data', status: 'verified', writePaths: ['src/data'] });
+  owner.incrementalCandidates = ['data', 'guide'];
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA); await h.$('wsReviseArtifact').click();
+  assert.equal(h.$('wsRevisionScope').hidden, false);
+  const pick = h.$('wsRevisionModules').querySelectorAll('input')[1]!;
+  pick.checked = true; await pick.emit('change'); await h.fill('wsRevisionText', 'Edit guide only');
+  await h.fill('wsRevisionAcceptance', 'Extra requirement'); await h.$('wsRevisionForm').emit('submit');
+  assert.match(h.$('wsRevisionStatus').textContent, /清除指定模块/);
+  await h.fill('wsRevisionAcceptance', '');
+  const route = `/api/workspaces/${owner.id}/revisions`; let attempts = 0;
+  h.handlers.set(route, (payload: any) => {
+    assert.deepEqual([...payload.affectedTaskIds], ['guide']);
+    if (++attempts === 1) { owner.revision = 2; owner.updatedAt = 800; owner.incrementalCandidates = undefined; throw new Error('Response lost'); }
+    return { work: structuredClone(owner), inserted: false };
+  });
+  await h.$('wsRevisionForm').emit('submit'); assert.equal(attempts, 1, h.$('wsRevisionStatus').textContent);
+  await h.controller.refresh(); await settle();
+  assert.match(h.$('wsRevisionScopeTitle').textContent, /要求已变化/);
+  await h.$('wsRevisionForm').emit('submit'); await settle();
+  const posts = h.calls.filter(item => item.url === route);
+  assert.equal(posts.length, 2); assert.deepEqual(posts[0].payload, posts[1].payload);
+  assert.throws(() => workspaceRevisionInput({ text: 'Another change', affectedTaskIds: ['guide'], targetRevision: 1 }, owner), /要求版本已变化/);
+});
+
+test('reused modules require a matching prior base and fresh delivery evidence, with the engine reason visible', async t => {
+  const owner = completed(), previous = { revision: 1, commitOid: 'f'.repeat(40), treeOid: 'e'.repeat(40), affectedTaskIds: ['guide'], reusedTaskIds: ['data'] };
+  owner.revision = 2; owner.incremental = previous;
+  owner.base = { manifest: { base: { commitOid: previous.commitOid } }, treeOid: previous.treeOid };
+  owner.tasks[0].route = { harness: 'pi', reason: 'load', kind: 'implementation' };
+  owner.tasks.unshift({ id: 'data', title: 'Data', status: 'reused' });
+  owner.artifacts[0].revision = 2;
+  assert.equal(workState(owner).complete, false);
+  owner.evidence.forEach((item: any) => { item.revision = 2; });
+  assert.equal(workState(owner).complete, true);
+  assert.equal(workState({ ...owner, base: undefined }).complete, false);
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
+  assert.match(h.$('wsSavedPlan').textContent, /沿用 1 个模块/);
+  assert.match(h.$('wsSavedPlan').textContent, /执行引擎：pi · 并行负载较低/);
+});
+
+test('plan and timeline explain frozen adaptive comparisons, without fabricating absent counters on old or resumed routes', async t => {
+  const owner = completed();
+  const candidates = [
+    { harness: 'codex', passed: 3, attempts: 3, active: 0, measured: 3, medianMs: 3500, medianTokens: 2200 },
+    { harness: 'pi', passed: 3, attempts: 3, active: 0, measured: 3, medianMs: 3600, medianTokens: 900 },
+  ];
+  const route = { harness: 'pi', kind: 'implementation', reason: 'tokens', selection: { by: 'tokens', candidates } };
+  owner.tasks[0].route = route;
+  owner.tasks[1].route = { harness: 'codex', kind: 'delivery', reason: 'independent',
+    selection: { by: 'latency', candidates: [candidates[0], { ...candidates[1], medianMs: 8000 }] } };
+  const h = await harness(t, [owner]);
+  const attempt = { taskId: 'guide', workId: owner.id, revision: 1, eventId: randomUUID(), status: 'finished', startedAt: 1000, finishedAt: 9000,
+    metrics: { kind: 'adapter', adapterMs: 6000, promptBytes: 3500, usage: { inputTokens: 401, outputTokens: 20 } }, route };
+  h.handlers.set(`/api/workspaces/${owner.id}`, () => ({ work: structuredClone(owner), runs: [
+    attempt, { ...attempt, eventId: randomUUID(), startedAt: 9100, finishedAt: 9500, route: { harness: 'pi', reason: 'resume' }, metrics: undefined },
+  ] }));
+  await h.controller.openWorkspace(owner.id, scopeA);
+  assert.match(h.$('wsSavedPlan').textContent, /同类任务用量较低.*codex 2,200（3 次）.*pi 900（3 次）/);
+  assert.match(h.$('wsSavedPlan').textContent, /独立核对.*耗时中位数.*3\.5 秒.*8\.0 秒/);
+  await h.$('wsStageStatus').click();
+  const attempts = h.$('wsTimeline').querySelectorAll('.ws-attempt');
+  assert.match(attempts[0]!.textContent, /Token 中位数.*pi 900.*输入 401/);
+  assert.match(attempts[1]!.textContent, /延续原会话.*未上报/);
+  assert.doesNotMatch(attempts[1]!.textContent, /中位数/);
+  candidates[1]!.medianTokens = -1;
+  owner.updatedAt++;
+  await h.controller.refresh();
+  assert.doesNotMatch(h.$('wsSavedPlan').textContent, /Token 中位数|pi -1/);
 });
 
 test('execution preference conflicts retain the draft and merge the latest other preferences before retrying', async t => {
@@ -647,6 +1005,89 @@ test('offline state keeps artifacts and drafts while disabling writes, then reco
   assert.equal(h.$('wsErrorBox').hidden, true); assert.equal(h.$('wsRevisionSubmit').disabled, false); assert.equal(h.$('wsArtifactContent').querySelector('iframe'), frame);
 });
 
+test('collaboration counts overlapping runs once per event, including the replaced planner and only the current revision', () => {
+  const owner = work({ revision: 2, planning: { runId: randomUUID() }, tasks: [
+    { id: 'guide', title: 'Guide', status: 'verified' }, { id: 'copy', title: 'Copy', status: 'verified' },
+    { id: 'old', title: 'From previous revision', status: 'reused' },
+    { id: 'delivery', title: 'Deliver', status: 'running', executionDependencies: ['guide', 'copy'] },
+  ] });
+  const run = (taskId: string, startedAt: number, finishedAt: number, harness = 'pi') => ({
+    taskId, workId: owner.id, revision: 2, eventId: randomUUID(), status: 'finished', startedAt, finishedAt, route: { harness },
+    metrics: { kind: 'adapter', adapterMs: 10, promptBytes: 44, usage: { inputTokens: 20, outputTokens: 5 } },
+  });
+  const first = run('guide', 200, 500);
+  const runs = [
+    first, { ...first }, { ...first, eventId: randomUUID(), revision: 1 }, { ...first, eventId: randomUUID(), workId: randomUUID() },
+    { ...run('__plan', 100, 200), eventId: owner.planning.runId },
+    { ...run('copy', 300, 400), metrics: { kind: 'adapter', adapterMs: 12, promptBytes: 34 } },
+    { ...run('copy', 400, 500), metrics: { kind: 'runner' } },
+    { ...run('delivery', 500, 0), status: 'running', metrics: undefined },
+    { ...run('copy', 0, 200), outcome: 'blocked_before_start' }, { ...run('copy', 201, 450), status: 'superseded' },
+    run('old', 50, 900), run('unknown', 50, 900), run('copy', 300, 200),
+  ];
+  const stats = workspaceModel.workspaceCollaboration({ work: owner, runs, observedAt: 700 });
+  assert.equal(stats.peak, 2, 'adjacent attempts must not overlap');
+  assert.equal(stats.active, 1); assert.equal(stats.start, 100); assert.equal(stats.span, 600);
+  assert.equal(stats.runnerOnly, 1); assert.equal(stats.unmeasured, 0);
+  assert.deepEqual(stats.engines, [{ engine: 'Pi', adapterMs: 32, turns: 3, inputTokens: 40, outputTokens: 10, reported: 2 }]);
+  assert.deepEqual(stats.rows.map((row: any) => row.id), ['__plan', 'guide', 'copy', 'delivery', 'old']);
+  assert.deepEqual(stats.rows[3].dependencies, ['Guide', 'Copy']);
+  assert.equal(stats.rows[3].attempts[0].to, 700);
+});
+
+test('collaboration distinguishes legacy receipts, invalid usage, missing usage, and explicitly reported zero', () => {
+  const owner = work();
+  const run = () => ({ taskId: 'guide', eventId: randomUUID(), revision: 1, workId: owner.id, status: 'finished', startedAt: 20, finishedAt: 40, route: { harness: 'codex' } });
+  const adapter = { kind: 'adapter', adapterMs: 0, promptBytes: 123 };
+  const stats = workspaceModel.workspaceCollaboration({ work: owner, observedAt: 100,
+    runs: [run(), { ...run(), metrics: { ...adapter, usage: { inputTokens: 0, outputTokens: 0 } } },
+      { ...run(), metrics: { ...adapter, usage: { inputTokens: -1, outputTokens: 1 } } },
+      { ...run(), metrics: { ...adapter, usage: { inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 1 } } },
+      { ...run(), metrics: { ...adapter, adapterMs: -1 } }] });
+  assert.equal(stats.unmeasured, 2); assert.equal(stats.engines[0].reported, 1);
+  assert.equal(stats.engines[0].turns, 3); assert.equal(stats.engines[0].inputTokens, 0);
+  assert.equal(stats.rows[0].attempts.filter((attempt: any) => attempt.metrics?.usage).length, 1);
+});
+
+test('collaboration tab exposes effective dependencies, blockers and live bars without replacing open disclosures on refresh', async t => {
+  const owner = work({ status: 'running', tasks: [
+    { id: 'writer', title: 'Writer', status: 'verified' },
+    { id: 'peer', title: 'Review', status: 'running', reviewFor: 'writer', dependsOn: ['writer'] },
+    { id: 'web', title: 'Web', status: 'pending', dependsOn: ['writer'], executionDependencies: ['peer'] },
+    { id: 'docs', title: 'Docs', status: 'blocked', resumeCondition: 'Resolve the pending tool approval' },
+    { id: 'deploy', title: 'Publish', status: 'stalled', lastFailure: '<img src=x onerror=alert(1)>', resumeCondition: 'Inspect first' },
+  ] });
+  const h = await harness(t, [owner]);
+  const run = { workId: owner.id, revision: 1, taskId: 'writer', startedAt: 1000, finishedAt: 4000, status: 'finished', route: { harness: 'pi' } };
+  const runs = [
+    { ...run, eventId: randomUUID(), metrics: { kind: 'adapter', adapterMs: 220, promptBytes: 80, usage: { inputTokens: 125, outputTokens: 3 } } },
+    { ...run, eventId: randomUUID(), startedAt: 4100, finishedAt: 4900, metrics: { kind: 'adapter', adapterMs: 90, promptBytes: 200 } },
+    { ...run, eventId: randomUUID(), taskId: 'peer', startedAt: 5000, finishedAt: undefined, status: 'running' },
+  ];
+  let observedAt = 7000;
+  h.handlers.set(`/api/workspaces/${owner.id}`, () => ({ work: structuredClone(owner), runs, observedAt, approvals: [] }));
+  await h.controller.openWorkspace(owner.id, scopeA);
+  const opener = h.$('wsStageStatus'); opener.focus(); await opener.click();
+  assert.equal(h.document.activeElement, h.$('wsTabCollaboration'));
+  assert.equal(h.$('wsContextCollaboration').hidden, false);
+  assert.match(h.$('wsCollaborationStatus').textContent, /执行中 1.*峰值并行 1/);
+  assert.match(h.$('wsEngineUsage').textContent, /Pi.*310 毫秒.*125 \/ 3.*仅 1\/2 次上报/);
+  const timeline = h.$('wsTimeline');
+  assert.match(timeline.textContent, /依赖：Review.*等待：Review/);
+  assert.match(timeline.textContent, /等待工具审批/); assert.match(timeline.textContent, /Inspect first/);
+  assert.match(timeline.textContent, /Token 未上报/);
+  assert.equal(timeline.querySelectorAll('img').length, 0);
+  assert.equal(timeline.querySelectorAll('rect').length, 3);
+  const first = timeline.querySelector('details')!;
+  first.open = true; first.querySelector('summary')!.focus();
+  observedAt = 9000;
+  await h.controller.refresh();
+  assert.match(h.$('wsTimelineNote').textContent, /跨度 8.0 秒/);
+  assert.equal(timeline.querySelector('details')!.open, true);
+  assert.equal(h.document.activeElement, timeline.querySelector('summary'));
+  await h.$('wsCloseContext').click(); assert.equal(h.document.activeElement, opener);
+});
+
 test('context drawer opens one panel, traps keyboard focus, and returns to an unchanged artifact and draft', async t => {
   const owner = completed(), h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
   const frame = h.$('wsArtifactContent').querySelector('iframe'); await h.$('wsReviseArtifact').click(); await h.fill('wsRevisionText', 'A draft kept under the drawer');
@@ -704,6 +1145,232 @@ test('multiple product decisions and safety approvals occupy one current action 
   assert.equal(h.$('wsDecisionNavigation').hidden, true); assert.equal(h.$('wsDefaultAction').hidden, false); assert.equal(visiblePrimary().length, 1); assert.equal(visiblePrimary()[0]!.id, 'wsReviseArtifact');
 });
 
+test('check editors follow requirement text when lines move and never parse an executable as a shell command', async t => {
+  const h = await harness(t, []); await h.$('wsNew').click(); await h.fill('wsGoal', 'Export'); await h.$('wsStartForm').emit('submit');
+  await h.fill('wsAcceptance', 'Totals\nOutput');
+  const host = h.$('wsStartChecks'), mode = host.querySelector('select')!;
+  mode.value = 'command'; await mode.emit('change');
+  const [exe, args] = host.querySelectorAll('input');
+  exe!.value = 'verify'; await exe!.emit('input'); args!.value = '["two words"]'; await args!.emit('input');
+  await h.fill('wsAcceptance', 'Output\nTotals'); await h.controller.refresh();
+  assert.equal(host.querySelectorAll('select')[1]!.value, 'command');
+  await h.$('wsStartForm').emit('submit');
+  const conditions = h.calls.find(call => call.payload?.acceptanceConditions).payload.acceptanceConditions;
+  assert.equal(conditions[0].command, undefined); assert.deepEqual(conditions[1].command, { executable: 'verify', args: ['two words'] });
+});
+
+test('direct delivery requires an explicit selection and exactly one bound file without planning or review', async t => {
+  const h = await harness(t, []);
+  await h.$('wsNew').click(); await h.fill('wsGoal', 'Export'); await h.$('wsStartForm').emit('submit');
+  const direct = h.$('wsDirectDelivery');
+  assert.equal(direct.checked, false); assert.equal(direct.closest('label')!.hidden, true);
+  Object.assign(h.runtime.scopeEngines[0], { planningAvailable: true, directDeliveryAvailable: true, reviewHarnesses: ['claude'] });
+  await h.controller.refresh();
+  assert.equal(direct.disabled, false);
+  direct.checked = true; await direct.emit('change');
+  assert.equal(h.$('wsAutoPlan').disabled, true); assert.equal(h.$('wsStartReviewer').disabled, true);
+  await h.fill('wsAcceptance', 'Export the page');
+  await h.$('wsStartForm').emit('submit'); assert.match(h.$('wsStartStatus').textContent, /一个指定的非空文件/);
+  const host = h.$('wsStartChecks'), mode = host.querySelector('select')!;
+  mode.value = 'artifact'; await mode.emit('change');
+  const target = host.querySelector('input')!;
+  target.value = 'report.html'; await target.emit('input');
+  h.runtime.scopeEngines[0].directDeliveryAvailable = false; await h.controller.refresh();
+  await h.$('wsStartForm').emit('submit'); assert.match(h.$('wsStartStatus').textContent, /需要支持该模式/);
+  assert.equal(h.calls.filter(call => call.payload).length, 0);
+  h.runtime.scopeEngines[0].directDeliveryAvailable = true; await h.controller.refresh();
+  await h.$('wsStartForm').emit('submit');
+  const payload = h.calls.find(call => call.payload).payload;
+  assert.equal(payload.directDelivery, true);
+  assert.deepEqual(payload.tasks[0].writePaths, ['report.html']);
+  assert.equal(payload.acceptanceConditions[0].artifactPath, 'report.html');
+  assert.equal(payload.tasks[0].reviewHarness, undefined);
+  assert.equal(workCreateSchema.safeParse(payload).success, true);
+});
+
+test('economy preview counts the requested review and final check, separates project drafts and keeps an exact run limit', async t => {
+  const h = await harness(t, []);
+  Object.assign(h.runtime.scopeEngines[0], { planningAvailable: true, reviewHarnesses: ['claude'] });
+  await h.controller.refresh(); await h.$('wsNew').click(); await h.fill('wsGoal', 'Build a chart');
+  await h.$('wsStartForm').emit('submit');
+  assert.equal(h.$('wsEconomy').checked, false); assert.match(h.$('wsBudgetPreview').textContent, /至少 2 次.*上限 12/);
+  for (const id of ['wsEconomy', 'wsAutoPlan']) { h.$(id).checked = true; await h.$(id).emit('change'); }
+  h.$('wsStartReviewer').value = 'claude'; await h.$('wsStartReviewer').emit('change');
+  await h.fill('wsMaxRuns', '3'); await h.$('wsStartForm').emit('submit');
+  assert.equal(h.$('wsBudgetOptions').open, true);
+  assert.match(h.$('wsBudgetPreview').textContent, /精简协作.*至少 4 次.*上限 3/);
+  assert.match(h.$('wsBudgetSteps').textContent, /只读规划.*实施.*指定复核.*最终验收/);
+  assert.match(h.$('wsBudgetWarning').textContent, /至少需要 4 次/);
+  assert.equal(h.calls.some(call => call.payload), false);
+  for (const value of ['1.5', '0', '101', '1e1']) {
+    await h.fill('wsMaxRuns', value); await h.$('wsStartForm').emit('submit');
+    assert.equal(h.calls.some(call => call.payload), false);
+  }
+  await h.fill('wsMaxRuns', '6');
+  h.$('wsStartScope').value = scopeB; await h.$('wsStartScope').emit('change'); await settle();
+  assert.equal(h.$('wsEconomy').checked, false); assert.equal(h.$('wsMaxRuns').value, '');
+  h.$('wsStartScope').value = scopeA; await h.$('wsStartScope').emit('change'); await settle();
+  assert.equal(h.$('wsEconomy').checked, true); assert.equal(h.$('wsMaxRuns').value, '6');
+  await h.$('wsStartForm').emit('submit');
+  const payload = workCreateSchema.parse(h.calls.find(call => call.payload).payload);
+  assert.equal(payload.preferences.economy, true); assert.equal(payload.preferences.maxRuns, 6);
+  assert.equal(payload.planning?.reviewHarness, 'claude'); assert.equal(payload.directDelivery, undefined);
+  assert.equal(workspaceModel.workspaceStartBudget({ directDelivery: true, maxRuns: 1 }).steps.length, 1);
+});
+
+test('economy collaboration shows the cumulative shortfall and retries one guarded increase without revising work', async t => {
+  const owner = work({ status: 'budget_exhausted', planning: { mergedSteps: 1 },
+    preferences: { economy: true, maxConcurrentTasks: 2, maxRuns: 4, maxWallTimeMs: 100000, allowedHarnesses: ['pi'] },
+    usage: { runs: 3, wallTimeMs: 7000 }, runBudget: { remaining: 1, required: 2, spare: -1, concurrency: 1 } });
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
+  await h.$('wsStageStatus').click();
+  assert.match(h.$('wsState').textContent, /额度不足/);
+  assert.match(h.$('wsRunBudget').textContent, /累计已用 3 \/ 4 次.*剩余 1 次.*还需 2 次.*合并 1 个/);
+  assert.match(h.$('wsTimeline').textContent, /剩余额度不足以完成交付/);
+  assert.doesNotMatch(h.$('wsTimeline').textContent, /执行额度已用完/);
+  assert.equal(h.$('wsIncreaseBudget').hidden, false);
+  h.$('wsIncreaseBudget').open = true;
+  await h.fill('wsIncreaseLimit', '4'); await h.$('wsIncreaseForm').emit('submit');
+  assert.match(h.$('wsIncreaseStatus').textContent, /5 至 100/); assert.equal(h.calls.some(call => call.payload), false);
+  const url = `/api/workspaces/${owner.id}/budget`;
+  let attempts = 0;
+  h.handlers.set(url, () => {
+    if (++attempts === 1) throw new Error('response lost');
+    owner.preferences.maxRuns = 7; owner.status = 'running'; owner.updatedAt++;
+    owner.runBudget = { remaining: 4, required: 2, spare: 2, concurrency: 2 };
+    return { work: structuredClone(owner), inserted: false };
+  });
+  await h.fill('wsIncreaseLimit', '7'); await h.$('wsIncreaseForm').emit('submit');
+  await h.controller.refresh(); assert.equal(h.$('wsIncreaseLimit').value, '7');
+  await h.$('wsIncreaseForm').emit('submit');
+  const posts = h.calls.filter(call => call.payload);
+  assert.equal(posts.length, 2); assert.deepEqual(posts[0], posts[1]); assert.equal(posts[0].url, url);
+  assert.deepEqual(posts[0].payload, { requestKey: posts[0].payload.requestKey, expectedRevision: 1, expectedMaxRuns: 4, expectedRuns: 3, maxRuns: 7 });
+  assert.ok(posts[0].payload.requestKey); assert.equal(h.$('wsIncreaseBudget').hidden, true);
+  assert.match(h.$('wsRunBudget').textContent, /累计已用 3 \/ 7 次/);
+});
+
+test('correction rechecks require explicit selection, preserve the reviewer and explain conditional run cost', async t => {
+  const h = await harness(t, []);
+  h.runtime.scopeEngines[0].reviewHarnesses = ['claude'];
+  await h.controller.refresh(); await h.$('wsNew').click(); await h.fill('wsGoal', 'Review the export');
+  await h.$('wsStartForm').emit('submit'); await h.fill('wsAcceptance', 'Check totals');
+  const reviewer = h.$('wsStartReviewer'), recheck = h.$('wsRecheckFixes');
+  assert.equal(recheck.closest('label')?.hidden, true); assert.equal(recheck.checked, false);
+  reviewer.value = 'claude'; await reviewer.emit('change');
+  assert.equal(recheck.closest('label')?.hidden, false); assert.equal(recheck.checked, false);
+  recheck.checked = true; await recheck.emit('change'); await h.controller.refresh();
+  assert.equal(recheck.checked, true); assert.match(h.$('wsBudgetSteps').textContent, /阻断问题.*复验/);
+  assert.match(h.$('wsBudgetPreview').textContent, /至少 3 次/);
+  reviewer.value = ''; await reviewer.emit('change'); assert.equal(recheck.checked, false);
+  reviewer.value = 'claude'; await reviewer.emit('change'); recheck.checked = true; await recheck.emit('change');
+  await h.$('wsStartForm').emit('submit');
+  const submitted = workCreateSchema.parse(h.calls.find(item => item.payload).payload);
+  assert.equal(submitted.preferences.recheckFixes, true); assert.equal(submitted.tasks?.[0]?.reviewHarness, 'claude');
+  assert.throws(() => workspaceCreateInput({ goal: 'Fix', scopeKey: scopeA, recheckFixes: true, acceptanceCriteria: 'Correct' }), /指定独立复核/);
+  const automatic = workspaceCreateInput({ goal: 'Fix', scopeKey: scopeA, autoPlan: true, reviewHarness: 'pi', recheckFixes: true });
+  assert.equal(automatic.planning?.reviewHarness, 'pi'); assert.equal(automatic.preferences.recheckFixes, true);
+});
+
+test('review quality shows only current per-finding file proof, not a self-rating or final acceptance', async t => {
+  const runId = randomUUID(), proof = `${runId}_finding_1`, treeOid = 'a'.repeat(40), manifestDigest = 'b'.repeat(64);
+  const owner = work({ status: 'running' }); owner.preferences.recheckFixes = true;
+  const first = owner.tasks[0];
+  first.status = 'verified';
+  owner.tasks.push({ ...first, id: 'peer_original', title: 'Review', kind: 'review', reviewFor: first.id, harness: 'pi' },
+    { ...first, id: 'integrate_fix', kind: 'integration', integrationFor: first.id },
+    { ...first, id: 'peer_check', kind: 'review', reviewFor: 'integrate_fix', recheckOf: 'peer_original', harness: 'pi', handoff: { review: { verdict: 'pass' } } });
+  owner.outputs = { integrate_fix: { treeOid }, peer_check: { treeOid, manifestDigest } };
+  owner.evidence = [{ id: proof, runId, revision: 1, taskId: 'peer_check', kind: 'file', passed: true, conditionIds: [],
+    path: 'guide.html', treeOid, manifestDigest, summary: 'Checked header in the file' }];
+  owner.reviewQuality = { reviews: 1, reviewed: 1, score: 100, confirmed: 1, required: true,
+    findings: [{ id: 'finding_1', moduleId: first.id, reviewId: 'peer_original', checkId: 'peer_check', fixId: 'integrate_fix',
+      status: 'confirmed', text: 'Restore <strong>header</strong>', evidenceId: proof, path: 'guide.html' }] };
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
+  await h.$('wsArtifactVerification').click(); h.$('wsReviewQuality').open = true;
+  assert.match(h.$('wsReviewScore').textContent, /1 \/ 1.*100%/);
+  assert.match(h.$('wsReviewFindings').textContent, /Write and verify the guide.*复验通过.*<strong>header.*Pi.*guide\.html\nChecked header/);
+  assert.equal(h.$('wsReviewFindings').querySelectorAll('strong').length, 1);
+  assert.equal(workState(owner).complete, false);
+  owner.evidence[0].manifestDigest = 'c'.repeat(64); owner.updatedAt++;
+  await h.controller.refresh();
+  assert.equal(h.$('wsReviewQuality').open, true); assert.match(h.$('wsReviewScore').textContent, /0 \/ 1.*0%/);
+  assert.doesNotMatch(h.$('wsReviewFindings').textContent, /Checked header/);
+  owner.reviewQuality.findings = []; owner.updatedAt++; await h.controller.refresh();
+  assert.match(h.$('wsReviewScore').textContent, /无阻断问题/); assert.doesNotMatch(h.$('wsReviewScore').textContent, /100%/);
+  delete owner.reviewQuality; owner.updatedAt++; await h.controller.refresh();
+  assert.equal(h.$('wsReviewQuality').hidden, true);
+});
+
+test('automatic planning is opt-in, allows just a goal, retains the selected reviewer and never downgrades to a writer', async t => {
+  const h = await harness(t, []);
+  await h.$('wsNew').click(); await h.fill('wsGoal', 'Build a dashboard'); await h.$('wsStartForm').emit('submit');
+  const planning = h.$('wsAutoPlan');
+  assert.equal(planning.checked, false); assert.equal(planning.disabled, true); assert.equal(h.$('wsAcceptance').required, true);
+  h.runtime.scopeEngines[0].planningAvailable = true; h.runtime.scopeEngines[0].reviewHarnesses = ['claude'];
+  await h.controller.refresh();
+  assert.equal(planning.disabled, false);
+  planning.checked = true; await planning.emit('change');
+  assert.equal(h.$('wsAcceptance').required, false);
+  h.$('wsStartReviewer').value = 'claude'; await h.$('wsStartReviewer').emit('change');
+  h.runtime.scopeEngines[0].planningAvailable = false; await h.controller.refresh();
+  await h.$('wsStartForm').emit('submit'); assert.equal(planning.checked, true);
+  assert.match(h.$('wsStartStatus').textContent, /自动分工暂不可用/);
+  assert.equal(h.calls.some(item => item.payload), false);
+  h.runtime.scopeEngines[0].planningAvailable = true; await h.controller.refresh();
+  await h.$('wsStartForm').emit('submit');
+  const payload = h.calls.find(item => item.payload).payload;
+  assert.equal(payload.tasks, undefined); assert.equal(payload.acceptanceConditions, undefined);
+  assert.deepEqual(payload.planning, { reviewHarness: 'claude' }); assert.equal(payload.goal, 'Build a dashboard');
+  assert.equal(workCreateSchema.safeParse(payload).success, true);
+  const revision = workspaceRevisionInput({ text: 'Add a chart', acceptanceCriteria: 'Show trends' }, work({ planning: payload.planning, tasks: [{ id: '__plan', kind: 'planning' }] }));
+  assert.equal(revision.tasks, undefined);
+  assert.equal(revision.acceptanceConditions!.at(-1)?.text, 'Show trends');
+});
+
+test('the workspace plan displays automatic dependencies and scoped writes as plain text', async t => {
+  const owner = work({ planning: { summary: 'Plan <script>not markup</script>' },
+    tasks: [{ id: 'api', title: 'Data', status: 'queued', writePaths: ['src/api'] },
+      { id: 'csv', title: 'CSV', status: 'pending', writePaths: ['src/api/csv.ts'], serializedAfter: ['api'], executionDependencies: ['api'] }] });
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
+  const plan = h.$('wsSavedPlan');
+  assert.match(plan.textContent, /Plan <script>not markup/); assert.equal(plan.querySelectorAll('script').length, 0);
+  assert.match(plan.textContent, /修改范围：src\/api\/csv.ts/); assert.match(plan.textContent, /写入范围重叠/);
+  assert.match(plan.textContent, /等待前置部分：Data/);
+});
+
+test('reviewer choices are scoped, never silently downgraded, and remain in the plan on revision', async t => {
+  const h = await harness(t, []);
+  h.runtime.scopeEngines[0].reviewHarnesses = ['claude', 'unknown'];
+  await h.controller.refresh(); await h.$('wsNew').click(); await h.fill('wsGoal', 'Export'); await h.$('wsStartForm').emit('submit');
+  await h.fill('wsAcceptance', 'Usable report');
+  const reviewer = h.$('wsStartReviewer');
+  assert.deepEqual(reviewer.children.map(item => item.value), ['', 'claude']);
+  reviewer.value = 'claude'; await reviewer.emit('change');
+  h.runtime.scopeEngines[0].reviewHarnesses = []; await h.controller.refresh();
+  await h.$('wsStartForm').emit('submit'); assert.match(h.$('wsStartStatus').textContent, /复核引擎暂不可用/);
+  assert.equal(h.calls.filter(call => call.payload).length, 0);
+  h.runtime.scopeEngines[0].reviewHarnesses = ['claude']; await h.controller.refresh(); await h.$('wsStartForm').emit('submit');
+  const payload = h.calls.find(call => call.payload?.tasks).payload;
+  assert.equal(payload.tasks[0].reviewHarness, 'claude');
+  const revision = workspaceRevisionInput({ text: 'Check totals', acceptanceCriteria: 'Include totals' }, work({ tasks: payload.tasks }));
+  assert.equal(revision.tasks?.[0].reviewHarness, 'claude');
+});
+
+test('operator acceptance displays the exact candidate and requires an explicit choice', async t => {
+  const owner = work({ status: 'blocked' }), check = commandEvidence(owner), file = artifact(owner);
+  const candidate = decision(owner, { options: ['确认通过', '退回修改'], acceptance: { runId: check.runId, conditionIds: ['checks'], artifacts: [file], treeOid: 'a', manifestDigest: 'b' } });
+  owner.decisions = [candidate]; owner.evidence = [{ ...check, treeOid: 'a', manifestDigest: 'b' }];
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
+  const card = h.$('wsGeneralDecisions');
+  assert.match(card.textContent, /Installation commands pass/); assert.match(card.textContent, /--version/);
+  assert.equal(card.querySelector('a')!.href, artifactContentUrl(owner.id, file.id));
+  assert.equal(card.querySelector('textarea'), undefined);
+  await card.querySelector('form')!.emit('submit'); assert.equal(h.calls.some(call => call.payload?.answer), false);
+  await h.key(`decision-choice:${candidate.id}:确认通过`).click(); await card.querySelector('form')!.emit('submit');
+  assert.equal(h.calls.find(call => call.payload?.answer).payload.answer, '确认通过');
+});
+
 test('create requires a reviewed second step, retains the draft on back, and explains disabled execution', async t => {
   const h = await harness(t, []); await h.$('wsNew').click(); await h.fill('wsGoal', 'My full original plan');
   assert.equal(h.$('wsStartGoalStep').hidden, false); assert.equal(h.$('wsStartConfirmStep').hidden, true);
@@ -744,6 +1411,62 @@ test('a revision retry after an ambiguous response retains the original full bod
   await h.$('wsRevisionForm').emit('submit'); await h.controller.refresh();
   assert.equal(h.$('wsArtifactContent').querySelector('iframe'), frame); await h.$('wsRevisionForm').emit('submit'); await settle();
   const posts = h.calls.filter(call => call.url === route && call.payload); assert.equal(posts.length, 2); assert.deepEqual(posts[0].payload, posts[1].payload); assert.equal(posts[1].payload.expectedRevision, 1);
+});
+
+test('recovery sends new evidence only to the selected stalled module and never retargets a draft after refresh', async t => {
+  const owner = work({ status: 'stalled' });
+  owner.tasks[0].status = 'stalled'; owner.tasks[0].attempts = 1;
+  owner.tasks.push({ ...owner.tasks[0], id: 'other', title: 'Second writer' });
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
+  const list = h.$('wsRecoveryModules');
+  assert.equal(h.$('wsRecoveryScope').hidden, false);
+  assert.equal(h.$('wsRecoverySubmit').disabled, true);
+  assert.throws(() => workspaceResumeInput({ evidence: 'new info' }, owner), /请选择/);
+  assert.throws(() => workspaceResumeInput({ evidence: 'new info', taskIds: ['other', 'missing'] }, owner), /已变化/);
+  await h.fill('wsRecoveryEvidence', 'Second writer can now use the revised format');
+  const box = list.querySelectorAll('input')[0]!;
+  box.checked = true; await box.emit('change'); assert.equal(h.$('wsRecoverySubmit').disabled, false);
+  owner.tasks[0].status = 'verified'; owner.updatedAt = 501; await h.controller.refresh();
+  assert.equal(h.$('wsRecoverySubmit').disabled, true); assert.match(h.$('wsRecoveryStatus').textContent, /重新选择/);
+  assert.match(h.$('wsRecoveryEvidence').value, /Second writer/);
+  const remaining = list.querySelector('input')!;
+  assert.equal(remaining.checked, false); remaining.checked = true; await remaining.emit('change');
+  const route = `/api/workspaces/${owner.id}/resume`;
+  h.handlers.set(route, () => ({ work: structuredClone(owner), inserted: true }));
+  await h.$('wsRecoveryForm').emit('submit'); await settle();
+  const payload = h.calls.find(call => call.url === route).payload;
+  assert.deepEqual(payload.taskIds, ['other']); assert.equal(payload.expectedRevision, 1);
+  assert.equal(workResumeSchema.safeParse(payload).success, true);
+});
+
+test('an uncertain attempt needs inspection, and refreshed attempts invalidate confirmation but preserve evidence', async t => {
+  const owner = work({ status: 'stalled' });
+  const diagnosis = { code: 'quota', title: '引擎额度不足或限流', guidance: '确认额度恢复后再继续。', requiresInspection: true };
+  Object.assign(owner.tasks[0], { status: 'stalled', attempts: 1, diagnosis, lastFailure: diagnosis.title, resumeCondition: diagnosis.guidance });
+  const h = await harness(t, [owner]); await h.controller.openWorkspace(owner.id, scopeA);
+  assert.equal(h.$('wsRecoveryInspection').hidden, false);
+  assert.equal(h.$('wsRecoverySubmit').disabled, true);
+  assert.match(h.$('wsRecoveryReason').textContent, /引擎额度不足或限流.*确认额度恢复/);
+  assert.equal(h.$('wsRecoveryReason').textContent.split(diagnosis.title).length, 2);
+  await h.fill('wsRecoveryEvidence', 'The original files are present and the quota has reset.');
+  await h.$('wsRecoveryForm').emit('submit'); assert.equal(h.calls.some(item => item.payload), false);
+  const check = h.$('wsRecoveryInspected');
+  check.checked = true; await check.emit('change'); assert.equal(h.$('wsRecoverySubmit').disabled, false);
+  owner.tasks[0].attempts = 2; owner.updatedAt++;
+  await h.controller.refresh();
+  assert.equal(check.checked, false); assert.equal(h.$('wsRecoverySubmit').disabled, true);
+  assert.match(h.$('wsRecoveryEvidence').value, /quota has reset/);
+  const selected = h.$('wsRecoveryModules').querySelector('input')!;
+  selected.checked = true; await selected.emit('change');
+  assert.match(h.$('wsRecoveryTarget').textContent, /第 2 次执行/);
+  assert.equal(h.$('wsRecoverySubmit').disabled, true);
+  check.checked = true; await check.emit('change');
+  const route = `/api/workspaces/${owner.id}/resume`;
+  h.handlers.set(route, () => ({ work: structuredClone(owner), inserted: true }));
+  await h.$('wsRecoveryForm').emit('submit');
+  const payload = h.calls.find(item => item.url === route).payload;
+  assert.deepEqual(payload.expectedAttempts, { guide: 2 }); assert.equal(payload.inspected, true);
+  assert.equal(workResumeSchema.safeParse(payload).success, true);
 });
 
 test('recovery takes the primary action and exhausted budgets retain the scene without a continue action', async t => {

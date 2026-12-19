@@ -66,6 +66,7 @@ export interface RuntimeLimits {
   deferredApprovalTtlMs: number; memoryIndexLines: number; memoryIndexBytes: number;
   compactAtTokens: number; runTimeoutMs: number;
   maxRunsPerHour?: number;
+  maxConcurrentRuns?: number; maxConcurrentRunsPerDevice?: number;
 }
 export interface RuntimeConfig {
   enabled: boolean; provider: 'disabled' | 'anthropic' | 'openai' | 'cli';

@@ -12,12 +12,17 @@ import { createHomeServer } from '../src/server/app.js';
 import { loadRuntimeConfig } from '../src/runtime/config.js';
 import { hash, secret, type Device } from '../src/server/store.js';
 import type { Work, WorkTask, WorkCreate } from '../src/shared/workspace.js';
+import type { InstalledHarnessInfo } from '../src/shared/protocol-v2.js';
 import { fixture, freePort, setDeviceProjects, waitFor } from './helpers.js';
 
 export const git = promisify(execFile);
 export const integrationTimeoutMs = process.platform === 'win32' ? 900000 : 180000;
 export type Turn = (options: HarnessTurnOptions) => Promise<{ vendorSessionId: string; finalText: string; deferred: boolean }>;
-export interface WorkContext { workId: string; revision: number; taskId: string; task: WorkTask; acceptanceConditions: Work['acceptanceConditions'] }
+export interface WorkContext {
+  workId: string; revision: number; taskId: string;
+  task: WorkTask & { recheckTargets?: Array<{ id: string; text: string }> }; acceptanceConditions: Work['acceptanceConditions'];
+  projectLessons?: Array<{ conditionId: string; kind: string; note: string }>;
+}
 export function context(options: HarnessTurnOptions): WorkContext | undefined {
   const text = options.prompt.split('Saved authorized work context:\n')[1];
   return text ? leadingJsonObject(text) as WorkContext : undefined;
@@ -27,7 +32,8 @@ export function report(ctx: WorkContext, filename: string, evidence?: unknown[])
     artifacts: [{ path: filename, title: ctx.task.title, mediaType: 'text/plain' }],
     evidence: evidence ?? [{ id: 'file', conditionIds: ctx.task.conditionIds, summary: 'Actual file bytes', path: filename }], questions: [] } });
 }
-export async function setupWorkspaceRunner(t: TestContext, runTurn: Turn, aliases: Record<string, { executable: string; args: string[] }> = {}) {
+export async function setupWorkspaceRunner(t: TestContext, runTurn: Turn, aliases: Record<string, { executable: string; args: string[] }> = {},
+  harnesses: InstalledHarnessInfo[] = [{ kind: 'pi', executablePath: process.execPath, version: 'test' }]) {
   const f = await fixture();
   f.config.projects[0]!.commandAliases = aliases;
   await git('git', ['init', '-b', 'main'], { cwd: f.root, windowsHide: true });
@@ -48,7 +54,7 @@ export async function setupWorkspaceRunner(t: TestContext, runTurn: Turn, aliase
   setDeviceProjects(relay.store, deviceId, f.config);
   await relay.listen(); f.config.server = base;
   const agent = new Agent(f.config, { server: base, deviceId, token }, () => {}, () => {}, undefined, {
-    harnesses: [{ kind: 'pi', executablePath: process.execPath, version: 'test' }], runTurn,
+    harnesses, runTurn,
   });
   t.after(async () => { await relay.close(); await agent.close(); await f.cleanup(); });
   agent.start();
@@ -62,7 +68,7 @@ export async function setupWorkspaceRunner(t: TestContext, runTurn: Turn, aliase
   const scopeKey = `${deviceId}:workspace`;
   const scope = await post('/api/runtime/scopes', { scopeKey, deviceId, projectId: 'workspace', allowWrites: true, allowExecution: true, allowGit: true, worktreeOnly: true });
   assert.equal(scope.status, 201, await scope.text());
-  const create = async (spec: Partial<WorkCreate> = {}) => {
+  const create = async (spec: Partial<WorkCreate> & { useProjectLessons?: true } = {}) => {
     const response = await post('/api/workspaces', { scopeKey, requestKey: randomUUID(), title: 'Actual combined delivery', goal: 'Deliver verified source and artifact', plan: 'Independent modules feed integration and final delivery',
       preferences: { allowedHarnesses: ['pi'], preferredHarness: 'pi', maxConcurrentTasks: 2, maxRuns: 20, automation: { allowFileWrites: true, allowDeclaredChecks: true } },
       acceptanceConditions: [{ id: 'combined', text: 'Combined result exists', verification: 'artifact', artifactPath: 'result.txt' }],

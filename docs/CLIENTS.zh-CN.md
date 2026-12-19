@@ -6,7 +6,15 @@
 
 无法使用 OAuth 时，可在控制台创建范围明确的 PAT，以 Bearer 令牌形式放入客户端的私密凭据存储。不要写入共享项目配置、命令历史或截图。返回的内容会发送给你选择的模型服务。
 
-用 `list_runners` 发现已授权机器与项目。交办完整方案时，调用 `handoff_work`，提交稳定的 `requestKey`、目标、方案、约束、已作决定、模块和完成条件。保存回执中的 `work.id`；浏览器通过 `/?work=<id>#workspaces` 打开同一项工作，关闭客户端后队列仍保留。
+用 `list_runners` 发现项目。`handoff_work` 提交 `scopeKey`、稳定的 `requestKey`、`goal` 和 `planning: {}` 即可自动分工；`planning.reviewHarness` 指定整体复核。手动时改交标题、方案、模块和完成条件。保存 `work.id`，浏览器用 `/?work=<id>#workspaces` 打开，关闭客户端不影响队列。
+
+自动规划最多 8 个模块，重叠写入串行。各模块有 `writePaths` 时，交付后可从 `incrementalCandidates` 选 `affectedTaskIds` 修改，跳过规划、重新验收。`tasks` 切回手动。`preferences.routing: "adaptive"` 自动选引擎，`route` 显示依据。
+
+`preferences.economy: true` 精简协作。`work.runBudget` 显示跨版额度。自动路由可选 `preferences.failover: true` 安全切换一次。
+
+指定 `reviewHarness` 后可选 `preferences.recheckFixes: true`。阻断项修复后逐条复验，未通过不放行。查看 `work.reviewQuality`、`executionDependencies` 和 `handoff`。
+
+自动验收须绑定 `verification: "command"` 和 `command: {"executable":"verify","args":["--csv"]}`，或 `verification: "artifact"` 和 `artifactPath: "reports/result.html"`（只验证该文件非空）。未绑定的条件仍需执行证据，另由操作者在网页核对候选成果。MCP 不能代答带 `acceptance` 的验收事项。
 
 通过 `inspect_work` 取回方案、当前要求、成果、验证证据和未决问题。另一位已授权云助手可读取同一 ID，再用当前 `expectedRevision` 调用 `revise_work` 继续。`resolve_work_decision` 回答产品问题，不代替工具审批；`resume_work` 为暂停模块提供新证据或不同修复思路。提交结果不确定时，复用原请求标识和原参数；版本冲突时先读取最新要求。
 
@@ -18,4 +26,4 @@
 
 [生成的参数与权限](contracts.json) · [运行时操作](RUNTIME.zh-CN.md)
 
-排障时先检查公网地址、证书、Runner 在线状态及当前授权。授权过期或已消费后，从客户端重新发起 OAuth。协议测试成功不能代替特定账号和客户端版本的验收。
+排障先查地址、证书、Runner 在线状态和授权。授权过期后重新发起 OAuth。协议测试不能代替真实客户端验收。

@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { principalSchema, MAX_FRAME } from './protocol.js';
 import { MEMORY_INDEX_MAX_BYTES, MEMORY_INDEX_MAX_LINES, memoryIndexLineCount } from './memory-limits.js';
-import { workExecutionSchema, workResultSchema } from './workspace.js';
+import { workExecutionSchema, workMetricsSchema, workResultSchema } from './workspace.js';
+import { workFailureSchema } from './workspace-failure.js';
 import { workspaceGitSnapshotSchema, workspaceGitConflictSchema } from './workspace-git.js';
 
 export const harnessKindSchema = z.enum(['claude', 'codex', 'pi']);
@@ -51,7 +52,16 @@ export const runFinishedSchema = z.object({
   type: z.literal('run.finished'), eventId: identifier, sessionId: identifier, vendorSessionId: z.string().max(4096).optional(),
   outcome: z.enum(['completed', 'deferred', 'failed', 'cancelled']), finalText: boundedText(65536), diffStat: boundedText(16384).optional(), error: boundedText(2048).optional(), memoryIndex: memoryIndexSchema.optional(),
   workResult: workResultSchema.optional(), workOutput: workspaceGitSnapshotSchema.optional(), workConflict: workspaceGitConflictSchema.optional(),
-}).strict();
+  workMetrics: workMetricsSchema.optional(),
+  workFailure: workFailureSchema.optional(),
+  workRetrySafety: z.enum(['not_started', 'unchanged_plan']).optional(),
+}).strict().refine(item => !item.workFailure || (item.outcome === 'failed' || item.outcome === 'cancelled')
+  && !item.workConflict && !item.workResult && !item.workOutput, 'Failure categories require a terminal failure without a conflicting result')
+  .refine(item => !item.workRetrySafety || item.outcome === 'failed' && !item.finalText && item.memoryIndex === undefined && item.diffStat === undefined
+    && (item.workRetrySafety === 'not_started'
+      ? item.workFailure === 'engine_unavailable' && item.workMetrics?.kind === 'runner' && item.vendorSessionId === undefined
+      : (item.workFailure === 'quota' || item.workFailure === 'network') && item.workMetrics?.kind === 'adapter'),
+  'Retry safety requires an unambiguous terminal Runner receipt');
 export type RunFinished = z.infer<typeof runFinishedSchema>;
 export const runExecuteSchema = z.object({
   type: z.literal('run.execute'), eventId: identifier, sessionId: identifier, scopeKey: singleLine,
@@ -82,6 +92,13 @@ export const serverToRunnerV2Schema = z.discriminatedUnion('type', [runExecuteSc
 export type RunnerToServerMsg = z.infer<typeof runnerToServerV2Schema>;
 export type ServerToRunnerMsg = z.infer<typeof serverToRunnerV2Schema>;
 export const LOCAL_WORKSPACE_PARALLEL_CAPABILITY = 'workspace_parallel_v1';
+export const LOCAL_WORKSPACE_REVIEW_CAPABILITY = 'workspace_readonly_review_v1';
+export const LOCAL_WORKSPACE_PLANNING_CAPABILITY = 'workspace_planning_v1';
+export const LOCAL_WORKSPACE_INCREMENTAL_CAPABILITY = 'workspace_incremental_v1';
+export const LOCAL_WORKSPACE_DIRECT_CAPABILITY = 'workspace_direct_file_v1';
+export const LOCAL_WORKSPACE_METRICS_CAPABILITY = 'workspace_metrics_v1';
+export const LOCAL_WORKSPACE_FAILURE_CAPABILITY = 'workspace_failure_v1';
+export const LOCAL_WORKSPACE_FAILOVER_CAPABILITY = 'workspace_failover_v1';
 export const LOCAL_WORKSPACE_CAPABILITY = 'workspace_reports_v1';
 export const LOCAL_HARNESS_CAPABILITY = 'local_harness_v2';
 export const LOCAL_HARNESS_MODEL_CAPABILITY = 'local_harness_model_v1';

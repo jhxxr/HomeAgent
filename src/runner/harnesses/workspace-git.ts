@@ -4,10 +4,11 @@ import { lstat, mkdtemp, open, realpath, rmdir, unlink } from 'node:fs/promises'
 import path from 'node:path';
 import { z } from 'zod';
 import { AppError } from '../../shared/protocol.js';
+import { withinPlannedWrites } from '../../shared/workspace-git.js';
 import type { ProjectConfig } from '../config.js';
 import type { Policy } from '../policy.js';
-import { spawnOwnedProcess, stopOwnedProcess } from '../process-tree.js';
-import { localGitArgs, localGitCheckoutOverrides, localGitEnvironment } from './local-git.js';
+import { localGitCheckoutOverrides } from './local-git.js';
+import { gitOperation, runLocalGit } from './local-git-process.js';
 
 const MAX_FILES = 20_000;
 const MAX_SOURCES = 128;
@@ -52,9 +53,13 @@ export interface WorkspaceGitOptions {
   /** Must assert the current caller's git-write grant, including expiry/revocation. */
   authorize: () => unknown | Promise<unknown>;
   signal?: AbortSignal;
+  /** Optional module output boundary; [] permits no source changes. */
+  writePaths?: readonly string[];
 }
 export type WorkspaceGitConflict = z.infer<typeof conflictSchema>;
-export type WorkspaceGitCompositionResult = { status: 'composed'; snapshot: WorkspaceGitComposition }
+/** Local discovery hints only. Never part of a persisted Git receipt or a grant. */
+export type WorkspaceInputChange = { path: string; status: 'A' | 'M' | 'D' };
+export type WorkspaceGitCompositionResult = { status: 'composed'; snapshot: WorkspaceGitComposition; changes: WorkspaceInputChange[] }
   | { status: 'conflict'; conflict: WorkspaceGitConflict };
 
 type Entry = { mode: '100644' | '100755'; oid: string };
@@ -124,34 +129,7 @@ async function realDirectory(directory: string) {
 async function gitProcess(cwd: string, args: string[], options: { signal?: AbortSignal; input?: Buffer; index?: string; overrides?: string[] } = {}) {
   options.signal?.throwIfAborted();
   if ((options.input?.length ?? 0) > MAX_GIT_BYTES) throw new AppError('workspace_git_limit', 'Git command input exceeds limit', 409);
-  return new Promise<{ code: number; stdout: Buffer; stderr: string }>((resolve, reject) => {
-    const env = { ...localGitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', ...(options.index ? { GIT_INDEX_FILE: options.index } : {}) };
-    const child = spawnOwnedProcess('git', localGitArgs([...(options.overrides ?? []), ...args]), { cwd, env, shell: false, windowsHide: true });
-    let stdout = Buffer.alloc(0), stderr = Buffer.alloc(0), total = 0, failure: Error | undefined;
-    const stop = (error: Error) => {
-      if (failure) return;
-      failure = error;
-      void stopOwnedProcess(child).catch(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
-    };
-    const abort = () => stop(options.signal?.reason instanceof Error ? options.signal.reason : new Error('Workspace Git operation aborted'));
-    const timer = setTimeout(() => stop(new Error('Workspace Git command timed out')), TIMEOUT_MS);
-    options.signal?.addEventListener('abort', abort, { once: true });
-    const consume = (chunk: Buffer, errorStream: boolean) => {
-      total += chunk.length;
-      if (total > MAX_GIT_BYTES) { stop(new Error('Workspace Git output exceeds limit')); return; }
-      if (errorStream) stderr = Buffer.concat([stderr, chunk.subarray(0, Math.max(0, 65536 - stderr.length))]);
-      else stdout = Buffer.concat([stdout, chunk]);
-    };
-    child.stdout.on('data', data => consume(data, false)); child.stderr.on('data', data => consume(data, true));
-    child.stdout.on('error', stop); child.stderr.on('error', stop); child.stdin.on('error', stop);
-    child.once('error', error => { failure ??= error; });
-    child.once('close', code => {
-      clearTimeout(timer); options.signal?.removeEventListener('abort', abort);
-      if (failure) reject(failure); else resolve({ code: code ?? -1, stdout, stderr: stderr.toString('utf8') });
-    });
-    child.stdin.end(options.input);
-    if (options.signal?.aborted) abort();
-  });
+  return runLocalGit(cwd, [...(options.overrides ?? []), ...args], { ...options, timeoutMs: TIMEOUT_MS, maxBytes: MAX_GIT_BYTES });
 }
 
 class GitContext {
@@ -190,14 +168,15 @@ class GitContext {
     await context.step(() => realDirectory(context.root));
     const marker = await context.step(() => lstat(path.join(context.root, '.git')));
     if (marker.isSymbolicLink() || !marker.isDirectory() && (!marker.isFile() || marker.nlink !== 1)) throw new AppError('workspace_git_path', 'Unsafe Git directory marker', 409);
-    const root = text(await context.require(['rev-parse', '--show-toplevel'])).trim();
-    if (path.relative(context.root, path.resolve(root)) !== '') throw new AppError('workspace_git_path', 'Project must be the exact Git worktree root', 409);
-    const common = await context.step(async () => realDirectory(text(await context.require(['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim()));
+    const [root, directory, format, end, extra] = text(await context.require(['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--show-object-format'])).split(/\r?\n/);
+    if (!root || !directory || end !== '' || extra !== undefined || !path.isAbsolute(root) || !path.isAbsolute(directory) || path.relative(context.root, root) !== '') {
+      throw new AppError('workspace_git_path', 'Project must be the exact Git worktree root with unambiguous paths', 409);
+    }
+    const common = await context.step(() => realDirectory(directory));
     context.common = common;
     await context.safeDirectory('objects');
     await context.safeDirectory('refs');
     if (options.project.gitCommonDir && path.relative(common, options.project.gitCommonDir) !== '') throw new AppError('workspace_git_path', 'Worktree belongs to a different Git common directory', 409);
-    const format = text(await context.require(['rev-parse', '--show-object-format'])).trim();
     if (format !== 'sha1' && format !== 'sha256') throw new AppError('workspace_git_oid', 'Unsupported Git object format', 409);
     context.hashAlgorithm = format; context.oidLength = format === 'sha1' ? 40 : 64;
     const filters = await context.git(['config', '--null', '--name-only', '--get-regexp', String.raw`^filter\..*\.(clean|smudge|process|required)$`]);
@@ -264,22 +243,31 @@ class GitContext {
     if (symbolic.code !== 1) throw new AppError('workspace_git_ref', 'Workspace refs must be direct immutable refs, never symbolic refs', 409);
     return this.oid(text(result.stdout).trim());
   }
-  async load(requested: WorkspaceGitSource): Promise<WorkspaceGitSnapshot> {
-    const descriptor = source(requested); validateRef(descriptor.ref);
-    this.oid(descriptor.commitOid); this.oid(descriptor.treeOid);
-    const cached = this.loaded.get(descriptor.ref);
-    if (cached) { if (!sameSource(cached, descriptor)) throw new AppError('workspace_git_manifest', 'Conflicting immutable input descriptors', 409); return cached; }
-    if (this.loading.has(descriptor.ref) || this.loading.size + this.loaded.size >= MAX_SOURCES * 4 + 4) throw new AppError('workspace_git_manifest', 'Cyclic or excessive workspace ancestry', 409);
-    this.loading.add(descriptor.ref);
+  // A first pin looks up a ref by name. All dependency loads additionally
+  // require the exact descriptor. Both paths validate the same bytes once.
+  async load(requested: string): Promise<WorkspaceGitSnapshot | undefined>;
+  async load(requested: WorkspaceGitSource): Promise<WorkspaceGitSnapshot>;
+  async load(requested: string | WorkspaceGitSource): Promise<WorkspaceGitSnapshot | undefined> {
+    const ref = typeof requested === 'string' ? requested : requested.ref;
+    const expected = typeof requested === 'string' ? undefined : source(requested);
+    validateRef(ref);
+    if (expected) { this.oid(expected.commitOid); this.oid(expected.treeOid); }
+    const cached = this.loaded.get(ref);
+    if (cached) { if (expected && !sameSource(cached, expected)) throw new AppError('workspace_git_manifest', 'Conflicting immutable input descriptors', 409); return cached; }
+    if (this.loading.has(ref) || this.loading.size + this.loaded.size >= MAX_SOURCES * 4 + 4) throw new AppError('workspace_git_manifest', 'Cyclic or excessive workspace ancestry', 409);
+    this.loading.add(ref);
     try {
-      if (await this.ref(descriptor.ref) !== descriptor.commitOid) throw new AppError('workspace_git_ref', 'Immutable input ref is missing or changed', 409);
-      const bytes = await this.require(['cat-file', 'commit', descriptor.commitOid]);
+      const commitOid = await this.ref(ref);
+      if (!commitOid && !expected) return undefined;
+      if (!commitOid || expected && commitOid !== expected.commitOid) throw new AppError('workspace_git_ref', 'Immutable input ref is missing or changed', 409);
+      const bytes = await this.require(['cat-file', 'commit', commitOid]);
       if (bytes.length > MAX_MANIFEST_BYTES) throw new AppError('workspace_git_limit', 'Workspace manifest exceeds limit', 409);
       const body = text(bytes).split('\n\n').slice(1).join('\n\n');
       const marker = 'HomeAgent workspace snapshot v1\n';
       if (!body.startsWith(marker)) throw new AppError('workspace_git_manifest', 'Commit is not a workspace snapshot', 409);
       const manifest = manifestSchema.parse(JSON.parse(body.slice(marker.length)));
-      if (manifest.treeOid !== descriptor.treeOid || digest(manifest) !== descriptor.manifestDigest || snapshotRef(manifest) !== descriptor.ref || !bytes.equals(commitBytes(manifest))) throw new AppError('workspace_git_manifest', 'Workspace commit does not match its deterministic manifest', 409);
+      const descriptor = { ref, commitOid, treeOid: manifest.treeOid, manifestDigest: digest(manifest) };
+      if (expected && !sameSource(expected, descriptor) || snapshotRef(manifest) !== ref || !bytes.equals(commitBytes(manifest))) throw new AppError('workspace_git_manifest', 'Workspace commit does not match its deterministic manifest', 409);
       await this.tree(manifest.treeOid);
       const snapshot = { ...descriptor, manifest };
       if (manifest.kind === 'base') {
@@ -310,17 +298,8 @@ class GitContext {
           if (merged.conflict || !sameTree(merged.tree, await this.tree(manifest.treeOid))) throw new AppError('workspace_git_manifest', 'Composition tree does not match its source outputs', 409);
         }
       }
-      this.loaded.set(descriptor.ref, snapshot); return snapshot;
-    } finally { this.loading.delete(descriptor.ref); }
-  }
-  async read(ref: string) {
-    const commitOid = await this.ref(ref); if (!commitOid) return undefined;
-    const bytes = await this.require(['cat-file', 'commit', commitOid]);
-    if (bytes.length > MAX_MANIFEST_BYTES) throw new AppError('workspace_git_limit', 'Workspace manifest exceeds limit', 409);
-    const body = text(bytes).split('\n\n').slice(1).join('\n\n');
-    if (!body.startsWith('HomeAgent workspace snapshot v1\n')) throw new AppError('workspace_git_manifest', 'Invalid workspace snapshot commit', 409);
-    const manifest = manifestSchema.parse(JSON.parse(body.slice('HomeAgent workspace snapshot v1\n'.length)));
-    return this.load({ ref, commitOid, treeOid: manifest.treeOid, manifestDigest: digest(manifest) });
+      this.loaded.set(ref, snapshot); return snapshot;
+    } finally { this.loading.delete(ref); }
   }
   async publish(manifest: WorkspaceGitManifest): Promise<WorkspaceGitSnapshot> {
     manifestSchema.parse(manifest);
@@ -350,8 +329,10 @@ class GitContext {
     await this.guard();
     return { ref, commitOid, treeOid: manifest.treeOid, manifestDigest, manifest };
   }
-  async writeTree(tree: Tree) {
+  async writeTree(tree: Tree, verifiedTreeOid?: string) {
     if (tree.size > MAX_FILES || structuralConflicts(tree).length) throw new AppError('workspace_git_tree', 'Output tree has excessive or ambiguous file paths', 409);
+    const objects = new Set<string>(), expected = this.treeOidFor(tree, objects);
+    if (verifiedTreeOid !== undefined && expected !== verifiedTreeOid) throw new AppError('verification_stale', 'Source changed after its final verification snapshot; no output was published', 409);
     const stateRoot = await this.step(() => realDirectory(this.options.policy.config.stateDir));
     await this.guard();
     const directory = await mkdtemp(path.join(stateRoot, 'workspace-git-'));
@@ -361,7 +342,6 @@ class GitContext {
       await this.require(['read-tree', '--empty'], undefined, index);
       const info = Buffer.from([...tree].sort(([a], [b]) => compare(a, b)).map(([filename, entry]) => `${entry.mode} ${this.oid(entry.oid)}\t${parsePath(filename)}\0`).join(''));
       if (info.length) await this.require(['update-index', '-z', '--index-info'], info, index);
-      const objects = new Set<string>(), expected = this.treeOidFor(tree, objects);
       for (const prefix of new Set([...objects].map(oid => oid.slice(0, 2)))) await this.safeDirectory(`objects/${prefix}`);
       const oid = this.oid(text(await this.require(['write-tree'], undefined, index)).trim());
       if (oid !== expected) throw new AppError('workspace_git_oid', 'Git returned an unexpected tree object ID', 409);
@@ -380,7 +360,7 @@ class GitContext {
       await rmdir(directory);
     }
   }
-  async blob(filename: string, input?: Entry): Promise<Entry | undefined> {
+  async blob(filename: string, input: Entry | undefined, persist: boolean): Promise<Entry | undefined> {
     const resolved = await this.resolve(filename);
     await this.guard();
     let handle;
@@ -403,11 +383,13 @@ class GitContext {
       const after = await this.step(() => handle.stat()); await this.resolve(filename);
       const current = await this.step(() => lstat(resolved));
       if (before.ino !== after.ino || before.dev !== after.dev || current.ino !== after.ino || current.dev !== after.dev || before.size !== after.size || after.size !== length || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || after.nlink !== 1 || current.nlink !== 1) throw new AppError('workspace_git_changed', 'File changed during snapshot; inspect it before retrying', 409);
-      const bytes = Buffer.concat(chunks);
-      const oid = createHash(this.hashAlgorithm).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-      if (oid !== input?.oid) {
+      const hash = createHash(this.hashAlgorithm).update(`blob ${length}\0`);
+      for (const chunk of chunks) hash.update(chunk);
+      const oid = hash.digest('hex');
+      // Never persist an out-of-scope blob, even as an unreferenced Git object.
+      if (persist && oid !== input?.oid && withinPlannedWrites(filename, this.options.writePaths)) {
         await this.safeDirectory(`objects/${oid.slice(0, 2)}`);
-        const written = text(await this.require(['hash-object', '--no-filters', '-w', '--stdin'], bytes)).trim();
+        const written = text(await this.require(['hash-object', '--no-filters', '-w', '--stdin'], Buffer.concat(chunks, length))).trim();
         if (written !== oid) throw new AppError('workspace_git_oid', 'Git returned an unexpected blob object ID', 409);
       }
       return { oid, mode: process.platform === 'win32' && input ? input.mode : (before.mode & 0o111) ? '100755' : '100644' };
@@ -606,10 +588,13 @@ function orderTasks(tasks: WorkspaceGitTaskOutput[], dependencyIds: Map<string, 
 }
 
 /** Pin HEAD once, or an explicitly validated full commit OID. The saved base never moves. */
-export async function pinWorkspaceBase(options: WorkspaceGitOptions & { workId: string; revision: number; baseCommit?: string }): Promise<WorkspaceGitBase> {
+export const pinWorkspaceBase = gitOperation(async (options: WorkspaceGitOptions & { workId: string; revision: number; baseCommit?: string; expectedBase?: WorkspaceGitBase }): Promise<WorkspaceGitBase> => {
   const ref = `${workRef(options.workId, options.revision)}/base`;
   if (options.baseCommit !== undefined) oidSchema.parse(options.baseCommit);
-  const context = await GitContext.create(options), existing = await context.read(ref);
+  const context = await GitContext.create(options), existing = await context.load(ref);
+  if (options.expectedBase && (!existing || canonical(options.expectedBase) !== canonical(existing))) {
+    throw new AppError('work_base_binding', 'Assigned workspace base differs from its immutable local ref', 409);
+  }
   if (existing) {
     if (existing.manifest.kind !== 'base' || options.baseCommit && existing.manifest.base.commitOid !== options.baseCommit) throw new AppError('workspace_git_immutable', 'Requested repository base conflicts with the saved work base', 409);
     return existing as WorkspaceGitBase;
@@ -617,18 +602,19 @@ export async function pinWorkspaceBase(options: WorkspaceGitOptions & { workId: 
   const commitOid = options.baseCommit ?? text(await context.require(['rev-parse', '--verify', 'HEAD'])).trim();
   const treeOid = await context.commitTree(commitOid); await context.tree(treeOid);
   return await context.publish({ version: 1, kind: 'base', workId: options.workId, revision: options.revision, base: { commitOid, treeOid }, treeOid }) as WorkspaceGitBase;
-}
-export async function readWorkspaceBase(options: WorkspaceGitOptions & { workId: string; revision: number }): Promise<WorkspaceGitBase | undefined> {
-  const context = await GitContext.create(options), snapshot = await context.read(`${workRef(options.workId, options.revision)}/base`);
+});
+export const readWorkspaceBase = gitOperation(async (options: WorkspaceGitOptions & { workId: string; revision: number }): Promise<WorkspaceGitBase | undefined> => {
+  const context = await GitContext.create(options), snapshot = await context.load(`${workRef(options.workId, options.revision)}/base`);
   if (snapshot && snapshot.manifest.kind !== 'base') throw new AppError('workspace_git_manifest', 'Expected the pinned work base', 409);
   return snapshot as WorkspaceGitBase | undefined;
-}
-export async function validateWorkspaceSnapshot(options: WorkspaceGitOptions & { snapshot: WorkspaceGitSnapshot }): Promise<void> {
+});
+export const validateWorkspaceSnapshot = gitOperation(async (options: WorkspaceGitOptions & { snapshot: WorkspaceGitSnapshot }): Promise<void> => {
   const context = await GitContext.create(options), snapshot = await context.load(source(options.snapshot));
   if (canonical(snapshot.manifest) !== canonical(options.snapshot.manifest)) throw new AppError('workspace_git_manifest', 'Supplied manifest differs from the immutable commit', 409);
-}
+});
 
-async function captureTree(context: GitContext, input: WorkspaceGitView, paths?: readonly string[]) {
+async function captureTree(context: GitContext, input: WorkspaceGitView, mode: 'fingerprint' | 'capture', paths?: readonly string[]) {
+  if (paths && context.options.writePaths) throw new AppError('workspace_write_scope', 'Scoped output requires a complete tree scan', 409);
   const tree = new Map(await context.tree(input.treeOid));
   const filenames = paths ? [...paths].map(parsePath) : [...new Set([...tree.keys(), ...records(await context.require(['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--']))])];
   if (filenames.length > MAX_FILES || new Set(filenames).size !== filenames.length) throw new AppError('workspace_git_limit', 'Snapshot file list is excessive or contains duplicates', 409);
@@ -643,53 +629,76 @@ async function captureTree(context: GitContext, input: WorkspaceGitView, paths?:
       if (!paths && !tree.has(filename) && error instanceof AppError && ['denied_path', 'private_state'].includes(error.code)) continue;
       throw error;
     }
-    const blob = await context.blob(filename, tree.get(filename));
+    const blob = await context.blob(filename, tree.get(filename), mode === 'capture');
+    if (!sameEntry(tree.get(filename), blob) && !withinPlannedWrites(filename, context.options.writePaths)) {
+      throw new AppError('workspace_write_scope', `Change outside the planned module paths: ${filename}. Inspect the worktree before continuing.`, 409);
+    }
     if (blob) tree.set(filename, blob); else tree.delete(filename);
   }
   return tree;
 }
 
-/** Fingerprint the complete allowed source view without allocating an index or publishing a ref. */
-export async function fingerprintWorkspaceTree(options: WorkspaceGitOptions & { input: WorkspaceGitView; paths?: readonly string[] }): Promise<{ treeOid: string }> {
+/** Fingerprint the complete allowed source view without writing objects, an index or refs. */
+export const fingerprintWorkspaceTree = gitOperation(async (options: WorkspaceGitOptions & { input: WorkspaceGitView; paths?: readonly string[] }): Promise<{ treeOid: string }> => {
   if (options.paths) { if (options.paths.length > MAX_FILES) throw new AppError('workspace_git_limit', 'Too many fingerprint paths', 409); options.paths.forEach(parsePath); }
   const context = await GitContext.create(options), loaded = await context.load(source(options.input));
   if (loaded.manifest.kind === 'task') throw new AppError('workspace_git_manifest', 'Fingerprint input must be a pinned base or composition', 409);
-  const tree = await captureTree(context, loaded as WorkspaceGitView, options.paths);
+  const tree = await captureTree(context, loaded as WorkspaceGitView, 'fingerprint', options.paths);
   if (tree.size > MAX_FILES || structuralConflicts(tree).length) throw new AppError('workspace_git_tree', 'Output tree has excessive or ambiguous file paths', 409);
   const treeOid = context.treeOidFor(tree);
   await context.guard();
   return { treeOid };
-}
+});
+
+type CaptureOptions = WorkspaceGitOptions & { taskId: string; executionId: string; paths?: readonly string[]; verifiedTreeOid?: string };
 
 /** Capture raw working files with a private index. No checkout, user index or branch is changed. */
-export async function captureWorkspaceOutput(options: WorkspaceGitOptions & { input: WorkspaceGitView; taskId: string; executionId: string; paths?: readonly string[] }): Promise<WorkspaceGitTaskOutput> {
+export const captureWorkspaceOutput = gitOperation(async (options: CaptureOptions & { input: WorkspaceGitView; directFile?: { path: string; sha256: string } }): Promise<WorkspaceGitTaskOutput> => {
   taskIdSchema.parse(options.taskId); uuidSchema.parse(options.executionId);
   if (options.paths) { if (options.paths.length > MAX_FILES) throw new AppError('workspace_git_limit', 'Too many snapshot paths', 409); options.paths.forEach(parsePath); }
   const context = await GitContext.create(options), loaded = await context.load(source(options.input));
   if (loaded.manifest.kind === 'task') throw new AppError('workspace_git_manifest', 'Task input must be the pinned base or a verified composition', 409);
   const input = loaded as WorkspaceGitView, base = input.manifest.kind === 'base' ? source(input) : input.manifest.base;
   if (input.manifest.kind === 'composition' && input.manifest.sources.some(item => item.taskId === options.taskId)) throw new AppError('workspace_git_manifest', 'A new task execution cannot consume an earlier output of itself', 409);
-  const treeOid = await context.writeTree(await captureTree(context, input, options.paths));
+  const tree = await captureTree(context, input, 'capture', options.paths);
+  if (options.directFile) {
+    // A readable file may be ignored by Git. Do not publish a direct result
+    // unless the actual snapshot carries exactly the inspected artifact bytes.
+    const entry = tree.get(options.directFile.path);
+    if (!entry || createHash('sha256').update(await context.require(['cat-file', 'blob', context.oid(entry.oid)])).digest('hex') !== options.directFile.sha256) {
+      throw new AppError('direct_delivery_binding', 'The selected file is missing from the final Git tree or differs from the verified artifact', 409);
+    }
+  }
+  const treeOid = await context.writeTree(tree, options.verifiedTreeOid);
   return await context.publish({ version: 1, kind: 'task', workId: input.manifest.workId, revision: input.manifest.revision, base, input: source(input), taskId: options.taskId, executionId: options.executionId, treeOid }) as WorkspaceGitTaskOutput;
-}
+});
 
 /** Capture a manually repaired full dependency view, retaining and replacing the exact conflicted leaves. */
-export async function resolveWorkspaceConflict(options: WorkspaceGitOptions & {
-  base: WorkspaceGitBase; conflict: WorkspaceGitConflict; taskId: string; executionId: string; paths?: readonly string[];
-}): Promise<WorkspaceGitTaskOutput> {
+export const resolveWorkspaceConflict = gitOperation(async (options: CaptureOptions & { base: WorkspaceGitBase; conflict: WorkspaceGitConflict }): Promise<WorkspaceGitTaskOutput> => {
   taskIdSchema.parse(options.taskId); uuidSchema.parse(options.executionId);
   if (options.paths) { if (options.paths.length > MAX_FILES) throw new AppError('workspace_git_limit', 'Too many repair paths', 409); options.paths.forEach(parsePath); }
   const context = await GitContext.create(options), loaded = await context.load(source(options.base));
   if (loaded.manifest.kind !== 'base') throw new AppError('workspace_git_manifest', 'Repair requires the pinned work base', 409);
   const base = loaded as WorkspaceGitBase, analyzed = await context.validateConflict(base, options.conflict);
   if (analyzed.all.some(task => task.manifest.taskId === options.taskId)) throw new AppError('workspace_git_conflict', 'Repair must have a separate task identity', 409);
-  const tree = await captureTree(context, base, options.paths);
+  const tree = await captureTree(context, base, 'capture', options.paths);
   await context.validateResolutionTree(base, analyzed.all, tree);
-  return await context.publish({ version: 1, kind: 'task', workId: base.manifest.workId, revision: base.manifest.revision, base: source(base), input: source(base), taskId: options.taskId, executionId: options.executionId, resolution: conflictSchema.parse(options.conflict), treeOid: await context.writeTree(tree) }) as WorkspaceGitTaskOutput;
+  return await context.publish({ version: 1, kind: 'task', workId: base.manifest.workId, revision: base.manifest.revision, base: source(base), input: source(base), taskId: options.taskId, executionId: options.executionId, resolution: conflictSchema.parse(options.conflict), treeOid: await context.writeTree(tree, options.verifiedTreeOid) }) as WorkspaceGitTaskOutput;
+});
+
+/** Only the net change from the pinned tree matters. A later writer can
+ * revert an earlier edit; neither the dirty primary nor model claims count. */
+function inputChanges(base: Tree, composed: Tree) {
+  const changes: WorkspaceInputChange[] = [];
+  for (const path of new Set([...base.keys(), ...composed.keys()])) {
+    const before = base.get(path), after = composed.get(path);
+    if (!sameEntry(before, after)) changes.push({ path, status: !before ? 'A' : !after ? 'D' : 'M' });
+  }
+  return changes.sort((a, b) => compare(a.path, b.path)).slice(0, 64);
 }
 
 /** Compose immutable outputs in dependency/task-ID order, independently of finish order. */
-export async function composeWorkspaceOutputs(options: WorkspaceGitOptions & { base: WorkspaceGitBase; outputs: readonly WorkspaceGitTaskOutput[] }): Promise<WorkspaceGitCompositionResult> {
+export const composeWorkspaceOutputs = gitOperation(async (options: WorkspaceGitOptions & { base: WorkspaceGitBase; outputs: readonly WorkspaceGitTaskOutput[] }): Promise<WorkspaceGitCompositionResult> => {
   if (options.outputs.length > MAX_SOURCES) throw new AppError('workspace_git_limit', 'Too many composition sources', 409);
   const context = await GitContext.create(options), loadedBase = await context.load(source(options.base));
   if (loadedBase.manifest.kind !== 'base') throw new AppError('workspace_git_manifest', 'Composition requires the pinned work base', 409);
@@ -699,5 +708,8 @@ export async function composeWorkspaceOutputs(options: WorkspaceGitOptions & { b
     await context.guard();
     return { status: 'conflict', conflict: analyzed.conflict };
   }
-  return { status: 'composed', snapshot: await context.saveComposition(base, analyzed.tree, analyzed.all) };
-}
+  // load(base) already validated and cached this tree. No extra Git command,
+  // checkout traversal or file-content reads for the next agent's index.
+  const changes = inputChanges(await context.tree(base.treeOid), analyzed.tree);
+  return { status: 'composed', snapshot: await context.saveComposition(base, analyzed.tree, analyzed.all), changes };
+});

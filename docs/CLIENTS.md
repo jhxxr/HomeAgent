@@ -6,9 +6,13 @@ Use your Server's stable HTTPS `/mcp` address with a client that supports remote
 
 If OAuth is unavailable, create a narrowly scoped PAT in the Dashboard and place it in the client's private credential storage as a Bearer token. Keep it out of shared project configuration, shell history and screenshots. Returned content is sent to the model service you choose.
 
-Discover authorized machines and projects with `list_runners`. For a complete plan, call `handoff_work` with a stable `requestKey`, goal, plan, constraints, saved decisions, modules and acceptance conditions. Save the returned `work.id`; the browser opens that work at `/?work=<id>#workspaces`. Closing the client does not discard queued work.
+Use `list_runners`, then `handoff_work` with `scopeKey`, stable `requestKey`, `goal` and `planning: {}` for read-only planning. Set `planning.reviewHarness` for combined review or `preferences.routing: "adaptive"` for automatic engine selection. Manual plans specify title, plan, tasks and conditions instead of `planning`. Open `/?work=<id>#workspaces` with `work.id`.
 
-Use `inspect_work` to retrieve the plan, current requirements, artifacts, evidence and unresolved decisions. Another authorized assistant can inspect the same ID and call `revise_work` with the current `expectedRevision` to continue it. `resolve_work_decision` answers a product question; it does not approve a tool. `resume_work` requires new evidence or a changed repair approach for stalled modules. Retry an uncertain mutation with the same request key and unchanged body; on a revision conflict, read the new requirements first.
+`preferences.economy: true` compacts plans. `maxRuns` spans revisions; inspect `work.runBudget`. Adaptive `preferences.failover: true` allows one safe switch per eligible module within budget.
+
+Pin `reviewHarness` for read-only review. `preferences.recheckFixes: true` gates consumers on file proof for each blocker after correction. Inspect `work.reviewQuality`, `executionDependencies` and `handoff`. Bind exact `command` and args or `verification: "artifact"` plus `artifactPath` (nonempty only). Unbound checks require evidence and browser acceptance, never an MCP decision.
+
+Use `inspect_work`, then `revise_work` with `expectedRevision`. For published scoped work, select `affectedTaskIds` from `incrementalCandidates` to skip planning; final checks still run. `resolve_work_decision` answers product questions, not approvals. `resume_work` needs new evidence or a changed repair approach. Retry uncertain requests with the original key and body; reread after a revision conflict.
 
 A work credential can be created through authenticated `POST /api/workspaces/:id/access-token`; it grants access only to that work and cannot invoke general project delegation. Keep its returned token in the next client's private credential storage. Broad project credentials continue to see their authorized project works.
 

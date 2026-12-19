@@ -6,6 +6,8 @@ import { promisify } from 'node:util';
 import { link, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { approvalDigest } from '../src/shared/approval-digest.js';
+import { AppError } from '../src/shared/protocol.js';
+import { workFailureFromError } from '../src/shared/workspace-failure.js';
 import { artifactPathSchema, workReportProposalSchema } from '../src/shared/workspace.js';
 import { runExecuteSchema, type RunExecute } from '../src/shared/protocol-v2.js';
 import { collectWorkResult, frozenWorkProposal, parseWorkProposal, type VerificationSource } from '../src/runner/workspace-report.js';
@@ -14,6 +16,18 @@ import { fingerprintWorkspaceTree, pinWorkspaceBase } from '../src/runner/harnes
 import { fixture } from './helpers.js';
 
 const exec = promisify(execFile);
+test('workspace diagnosis uses trusted error codes, never provider-like free text or lookalike objects', () => {
+  const message = 'quota 429 connection failed';
+  for (const [code, expected] of Object.entries({
+    verification_denied: 'permission', workspace_write_scope: 'permission', run_timeout: 'timeout',
+    verification_uncertain: 'uncertain', workspace_git_interrupted: 'uncertain', verification_stale: 'stale',
+    work_report_invalid: 'invalid_report', work_engine_unavailable: 'engine_unavailable', device_unavailable: 'runner_unavailable',
+    device_disconnected: 'interrupted', work_context_limit: 'context_limit', workspace_git_path: 'workspace',
+  })) assert.equal(workFailureFromError(new AppError(code, message)), expected);
+  assert.equal(workFailureFromError(new Error(message)), undefined);
+  assert.equal(workFailureFromError({ code: 'verification_denied', status: 403 }), undefined);
+});
+
 async function verificationFixture(run: RunExecute) {
   const f = await fixture(), policy = new Policy(f.config), project = f.config.projects[0]!;
   await exec('git', ['init', '-b', 'main'], { cwd: f.root, windowsHide: true });
@@ -36,9 +50,40 @@ test('artifact proposal boundaries reject traversal, absolute paths, aliases and
   for (const name of ['../secret', '/etc/passwd', 'C:/secret', 'a\\b', 'a/../b', 'a//b', 'a/.', 'a/b.', 'a/b ', '.env\0', 'a:file']) assert.equal(artifactPathSchema.safeParse(name).success, false, name);
   for (const name of ['artifacts/report.html', '报告/内容.txt', 'result.json']) assert.equal(artifactPathSchema.safeParse(name).success, true, name);
   assert.throws(() => parseWorkProposal('Everything is complete, trust me.'), /structured/);
+  assert.throws(() => parseWorkProposal('{"homeagentWork":{"private-field":"secret"}}'), { code: 'work_report_invalid' });
   const run = frame(), expected = proposal(run);
   assert.deepEqual(parseWorkProposal(JSON.stringify({ homeagentWork: expected })), expected);
   assert.deepEqual(parseWorkProposal('```json\n' + JSON.stringify({ homeagentWork: expected }) + '\n```'), expected);
+});
+
+test('planning checks path policy before accepting a graph and cannot propose commands, artifacts or mutations', async t => {
+  const run = frame(), f = await fixture(); t.after(f.cleanup);
+  const project = f.config.projects[0]!;
+  project.deniedNames.push('excluded');
+  const planner = { ...run, readOnly: true, work: { ...run.work!, taskId: '__plan', planOnly: true as const } };
+  const modules = [{ id: 'build', title: 'Build', instructions: 'Prepare result', writePaths: ['src/report.ts'], conditionIds: ['visible'] }];
+  const plan = proposal(planner, { taskId: '__plan', modules, evidence: [], artifacts: [] });
+  const treeOid = 'a'.repeat(40);
+  const source: VerificationSource = {
+    input: { treeOid, manifest: { kind: 'base', workId: planner.work.workId, revision: 1 } } as VerificationSource['input'],
+    fingerprint: async () => ({ treeOid }),
+  };
+  const options = { frame: planner, proposal: plan, source, config: f.config, policy: new Policy(f.config), project,
+    signal: new AbortController().signal, authorize: () => {}, permission: async () => assert.fail('no planning approvals') };
+  assert.deepEqual((await collectWorkResult(options)).result.modules, plan.modules);
+  const incremental = { ...planner, work: { ...planner.work, incrementalCandidates: ['build'] } };
+  const delta = { ...plan, modules: undefined, affectedTaskIds: ['build'] };
+  assert.deepEqual((await collectWorkResult({ ...options, frame: incremental, proposal: delta })).result.affectedTaskIds, ['build']);
+  for (const invalid of [{ ...options, proposal: delta }, { ...options, frame: incremental, proposal: { ...delta, affectedTaskIds: ['unknown'] } },
+    { ...options, frame: incremental, proposal: { ...plan, affectedTaskIds: ['build'] } }]) {
+    await assert.rejects(collectWorkResult(invalid), { code: 'planning_binding' });
+  }
+  const denied = { ...plan, modules: [{ ...plan.modules![0]!, writePaths: ['excluded/data'] }] };
+  await assert.rejects(collectWorkResult({ ...options, proposal: denied }), { code: 'denied_path' });
+  await assert.rejects(collectWorkResult({ ...options, source: { ...source, fingerprint: async () => ({ treeOid: 'b'.repeat(40) }) } }), { code: 'planning_mutation' });
+  await assert.rejects(collectWorkResult({ ...options, frame: run, proposal: { ...plan, taskId: 'deliver' } }), { code: 'planning_binding' });
+  await assert.rejects(collectWorkResult({ ...options, proposal: { ...plan, artifacts: proposal(run).artifacts } }), { code: 'planning_binding' });
+  await assert.rejects(collectWorkResult({ ...options, proposal: { ...plan, evidence: [{ id: 'cmd', summary: 'forbidden', conditionIds: [], command: { executable: 'test', args: [] } }] } }), { code: 'planning_binding' });
 });
 
 test('Runner snapshots use the local path policy and reject protected names, hardlinks and out-of-root links', async t => {
@@ -108,6 +153,8 @@ test('frozen checks bind non-artifact sources and the complete input manifest', 
   const resumed = { ...run, oneShotApprovedDigest: { cmdDigest: approvalDigest('run_command', { ...command, cwd: f.root }, f.root), expiresAt: Date.now() + 60000 } };
   const changedInput = { ...resumed, work: { ...resumed.work!, inputs: [f.source.input] } };
   await assert.rejects(frozenWorkProposal(f.config, changedInput, f.root, f.source), { code: 'verification_stale' });
+  const changedScope = { ...resumed, work: { ...resumed.work!, writePaths: ['src'] } };
+  await assert.rejects(frozenWorkProposal(f.config, changedScope, f.root, f.source), { code: 'verification_stale' });
   await writeFile(path.join(f.root, 'source.txt'), 'modified while a different artifact stayed unchanged');
   await assert.rejects(frozenWorkProposal(f.config, resumed, f.root, f.source), { code: 'verification_stale' });
   await assert.rejects(collectWorkResult({ ...options, frame: resumed, permission: async () => { assert.fail('source changes must stop before permission'); } }), { code: 'verification_stale' });

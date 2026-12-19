@@ -1,7 +1,17 @@
 import type { InstalledHarnessInfo } from '../../shared/protocol-v2.js';
+import type { AdapterFailure } from '../../shared/workspace-failure.js';
 
 export type { HarnessKind, InstalledHarnessInfo } from '../../shared/protocol-v2.js';
 export type ApprovalDecision = 'allow' | 'deny' | 'defer';
+
+/** Local diagnostic snapshots, not billing records. A later snapshot replaces the earlier one. */
+export interface HarnessUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  estimatedUsd?: number;
+}
 
 export interface HarnessTurnOptions {
   harnessInfo: InstalledHarnessInfo;
@@ -18,6 +28,8 @@ export interface HarnessTurnOptions {
   prompt: string;
   maxTurns: number;
   readOnly?: boolean;
+  /** Local runner opt-in only; never sourced from a Server request or a work proposal. */
+  claudeSafeUserSettings?: boolean;
   /** Set only by Runner admission for an explicitly authorized native full-access turn. */
   nativeFullAccess?: boolean;
   model?: string;
@@ -28,6 +40,8 @@ export interface HarnessTurnOptions {
   onInitSession: (vendorSessionId: string) => void;
   onProgress: (summary: string) => void;
   onModel?: (model: string) => void;
+  onUsage?: (usage: HarnessUsage) => void;
+  onFailureCategory?: (category: AdapterFailure) => void;
   onApprovalGate: (toolName: string, args: Record<string, unknown>) => Promise<ApprovalDecision>;
   wasDeferredRef: { deferred: boolean };
   /** Independent safety deadline, also useful to callers without an AbortSignal. */

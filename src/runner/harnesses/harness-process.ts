@@ -1,4 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
+import { AppError } from '../../shared/protocol.js';
+import { failureCategory } from './turn-usage.js';
 import { spawnOwnedProcess, stopOwnedProcess } from '../process-tree.js';
 import { record, type HarnessTurnOptions, type SpawnSpec } from './types.js';
 
@@ -68,7 +70,7 @@ export class HarnessProcess {
       const error = new Error('Harness turn cancelled'); error.name = 'AbortError'; this.fail(error);
     };
     options.signal?.addEventListener('abort', this.onAbort, { once: true });
-    this.deadline = setTimeout(() => this.fail(new Error('Harness turn timed out')), options.timeoutMs ?? 900000);
+    this.deadline = setTimeout(() => this.fail(new AppError('harness_timeout', 'Harness turn timed out', 408)), options.timeoutMs ?? 900000);
     this.deferredPoll = setInterval(() => {
       if (options.wasDeferredRef.deferred) this.deferredSignal.resolve();
     }, 25);
@@ -115,7 +117,7 @@ export class HarnessProcess {
     if (this.pending.size >= MAX_PENDING) return Promise.reject(new Error('Too many pending harness requests'));
     const id = `ha-${++this.sequence}`;
     const promise = new Promise<Record<string, unknown>>((resolve, reject) => {
-      const timer = setTimeout(() => this.fail(new Error(`Harness RPC timed out: ${method}`)), this.options.rpcTimeoutMs ?? 30000);
+      const timer = setTimeout(() => this.fail(new AppError('harness_timeout', `Harness RPC timed out: ${method}`, 408)), this.options.rpcTimeoutMs ?? 30000);
       this.pending.set(id, { resolve, reject, timer, style, method });
       try { this.send(style === 'codex' ? { id, method, params } : { ...params, id, type: method }); }
       catch (error) { this.fail(error); }
@@ -152,6 +154,10 @@ export class HarnessProcess {
         const pending = this.pending.get(id)!;
         this.pending.delete(id); clearTimeout(pending.timer);
         if (pending.style === 'pi' ? message.type !== 'response' || message.command !== pending.method || message.success !== true : 'error' in message || !('result' in message)) {
+          if (message.error) {
+            const details = message.error as { code?: unknown; message?: unknown };
+            this.options.onFailureCategory?.(failureCategory(message.error, details.code, details.message));
+          }
           const error = new Error(`Harness RPC failed: ${pending.method}`); pending.reject(error); this.fail(error); return;
         }
         try { pending.resolve(record(pending.style === 'pi' ? message.data ?? {} : message.result)); }

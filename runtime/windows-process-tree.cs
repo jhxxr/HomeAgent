@@ -5,7 +5,7 @@ using System.Text;
 
 namespace HomeAgent {
     // Assign a suspended child before user code runs. The Job owns descendants even after their leader exits.
-    public static class ProcessTree {
+    public static partial class ProcessTree {
         [StructLayout(LayoutKind.Sequential)] struct IO_COUNTERS { public ulong r, w, o, rb, wb, ob; }
         [StructLayout(LayoutKind.Sequential)] struct LIMITS {
             public long ProcessTime, JobTime; public uint Flags;
@@ -66,6 +66,10 @@ namespace HomeAgent {
             output.Append('\\', slashes * 2); output.Append('"'); return output.ToString();
         }
         public static int Run(string executable, string[] args, int parentPid) {
+            return Run(executable, args, parentPid, Environment.CurrentDirectory,
+                GetStdHandle(-10), GetStdHandle(-11), GetStdHandle(-12), null);
+        }
+        static int Run(string executable, string[] args, int parentPid, string cwd, IntPtr input, IntPtr output, IntPtr error, Action connected) {
             IntPtr job = IntPtr.Zero, parent = IntPtr.Zero; PROCESS_INFORMATION child = new PROCESS_INFORMATION();
             bool assigned = false;
             try {
@@ -82,10 +86,11 @@ namespace HomeAgent {
                 StringBuilder command = new StringBuilder(Quote(resolved.ToString()));
                 foreach (string arg in args) command.Append(" ").Append(Quote(arg));
                 STARTUPINFO startup = new STARTUPINFO(); startup.cb = (uint)Marshal.SizeOf(typeof(STARTUPINFO));
-                startup.flags = 0x00000100; startup.input = GetStdHandle(-10); startup.output = GetStdHandle(-11); startup.error = GetStdHandle(-12);
+                startup.flags = 0x00000100; startup.input = input; startup.output = output; startup.error = error;
                 Check(SetHandleInformation(startup.input, 1, 1)); Check(SetHandleInformation(startup.output, 1, 1)); Check(SetHandleInformation(startup.error, 1, 1));
-                Check(CreateProcessW(resolved.ToString(), command, IntPtr.Zero, IntPtr.Zero, true, 0x08000004, IntPtr.Zero, Environment.CurrentDirectory, ref startup, out child));
+                Check(CreateProcessW(resolved.ToString(), command, IntPtr.Zero, IntPtr.Zero, true, 0x08000004, IntPtr.Zero, cwd, ref startup, out child));
                 Check(AssignProcessToJobObject(job, child.process)); assigned = true;
+                if (connected != null) connected();
                 if (ResumeThread(child.thread) == 0xFFFFFFFF) throw new Win32Exception(Marshal.GetLastWin32Error());
                 uint wait = WaitForMultipleObjects(2, new IntPtr[] { parent, child.process }, false, 0xFFFFFFFF);
                 if (wait == 0) { TerminateTree(job, 130); return 130; }

@@ -18,6 +18,10 @@ test('workspace automation defaults off and admits only explicit, owned, policy-
   assert.equal(await allowWorkspaceAutomation(options), false);
   const enabled = { ...frame, work: { ...frame.work!, automation: { allowFileWrites: true, allowDeclaredChecks: false } } };
   assert.equal(await allowWorkspaceAutomation({ ...options, frame: enabled }), true);
+  for (const [name, allowed] of [['out/file.txt', true], ['out-old/file.txt', false], ['out/../escape', false], ['result.txt', false]] as const) {
+    assert.equal(await allowWorkspaceAutomation({ ...options, frame: { ...enabled, work: { ...enabled.work, writePaths: ['out'] } },
+      args: { file_path: name, content: 'x' }, paths: [name] }), allowed, name);
+  }
   assert.equal(await allowWorkspaceAutomation({ ...options, frame: enabled, toolName: 'edit', args: { path: 'result.txt', edits: [{ oldText: 'old', newText: 'new' }] } }), true);
   for (const override of [
     { toolName: 'apply_patch', args: { patch: '*** Update File: .env\nsecret' }, paths: [] },

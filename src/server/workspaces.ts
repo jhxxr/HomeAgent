@@ -4,15 +4,35 @@ import { randomUUID } from 'node:crypto';
 import { AppError, projectGranted, type Principal } from '../shared/protocol.js';
 import { workCreateSchema, workRevisionSchema, workDecisionAnswerSchema, workResumeSchema, workIdSchema, workspaceToolSchemas, workspaceToolVisible, type Work, type WorkspaceToolName } from '../shared/workspace.js';
 import { WorkspaceStore } from '../runtime/workspace-store.js';
+import { saveLessonSchema } from '../runtime/workspace-lessons.js';
+import { revisionBase, workspaceDependencies } from '../runtime/workspace-graph.js';
+import { workspaceBudget } from '../runtime/workspace-budget.js';
+import { prioritySchema } from '../runtime/workspace-queue.js';
+import { reviewQuality } from '../runtime/workspace-quality.js';
 import { hash, type Store } from './store.js';
 import type { ServerRuntime } from './runtime.js';
 
-export const workView = ({ sessionId, tasks, artifacts, ...work }: Work) => ({
-  ...work,
-  tasks: tasks.map(({ ownerSessionId, runId, ...task }) => task),
-  // Module snapshots remain diagnostic evidence; the main workspace presents published delivery artifacts.
-  artifacts: artifacts.filter(item => item.published),
-});
+// Deliberately not part of handoff_work or inspect_work: a work-bound
+// credential must not be able to enumerate or opt into other works' notes.
+const operatorCreateSchema = workCreateSchema.safeExtend({ useProjectLessons: z.literal(true).optional(), priority: prioritySchema.optional() });
+
+export function workView(work: Work) {
+  const { sessionId, tasks, artifacts, ...fields } = work;
+  return {
+    ...fields, preferencesVersion: work.preferencesVersion ?? 0,
+    runBudget: workspaceBudget(work),
+    reviewQuality: reviewQuality(work),
+    planning: work.planning ? { ...work.planning, baseline: undefined } : undefined,
+    incrementalCandidates: revisionBase(work)?.modules.map(item => item.id),
+    tasks: tasks.map(({ ownerSessionId, runId, ...task }) => {
+      const { failover, ...fields } = task;
+      const { scopeVersion, ...switchInfo } = failover ?? {};
+      return { ...fields, ...(failover ? { failover: switchInfo } : {}), executionDependencies: workspaceDependencies(work, task) };
+    }),
+    // Module snapshots remain diagnostic evidence; the main workspace presents published delivery artifacts.
+    artifacts: artifacts.filter(item => item.published),
+  };
+}
 export class WorkspaceService {
   readonly store: WorkspaceStore;
   constructor(private runtime: ServerRuntime, private legacy: Store) { this.store = new WorkspaceStore(runtime.store); }
@@ -30,19 +50,42 @@ export class WorkspaceService {
     const scope = this.runtime.store.getScope(scopeKey)!;
     this.legacy.audit({ principal: actor, deviceId: scope.deviceId, projectId: scope.projectId, tool, argsHash: hash(JSON.stringify(args)), status: 'ok', durationMs: 0 });
   }
+  private queueView(scopeKey: string) {
+    const state = this.store.queue.snapshot(scopeKey), capacity = this.runtime.queueCapacity(scopeKey);
+    return (id: string) => ({ ...state(id), capacity });
+  }
+  reprioritize(id: string, raw: unknown) {
+    this.executable();
+    const scope = this.store.require(id).scopeKey;
+    this.runtime.requireScope(scope);
+    const receipt = this.store.reprioritize(id, raw);
+    this.audit(scope, 'operator', 'workspace.priority', { id, raw });
+    if (receipt.inserted) this.runtime.requestWake(scope);
+    return { work: { ...workView(receipt.work), queue: this.queueView(scope)(id) }, inserted: receipt.inserted };
+  }
   create(raw: unknown, principal?: Principal) {
-    const input = workCreateSchema.parse(raw); this.executable();
+    const { useProjectLessons, priority, ...input } = principal
+      ? { ...workCreateSchema.parse(raw), useProjectLessons: undefined, priority: undefined } : operatorCreateSchema.parse(raw);
+    this.executable();
     if (principal) this.authorize(principal, input.scopeKey, 'handoff_work'); else this.runtime.requireScope(input.scopeKey);
     const actor = principal ? `mcp:${principal.authorizationId ?? principal.id}` : 'operator';
-    const receipt = this.store.create(input, actor); this.audit(input.scopeKey, actor, 'handoff_work', input);
-    return { work: workView(receipt.work), inserted: receipt.inserted };
+    const receipt = this.store.create(input, actor, useProjectLessons, priority);
+    this.audit(input.scopeKey, actor, 'handoff_work', { ...input, useProjectLessons, priority });
+    return { work: { ...workView(receipt.work), ...(!principal ? { queue: this.queueView(input.scopeKey)(receipt.work.id) } : {}) },
+      inserted: receipt.inserted };
   }
   list(scopeKey?: string, principal?: Principal) {
     if (scopeKey && principal) this.authorize(principal, scopeKey, 'inspect_work', principal.workIds?.[0]);
+    const queues = new Map<string, ReturnType<WorkspaceService['queueView']>>();
     const works = this.store.list(scopeKey).filter(work => {
       if (!principal) return true;
       try { this.authorize(principal, work.scopeKey, 'inspect_work', work.id); return true; } catch { return false; }
-    }).map(workView);
+    }).map(work => {
+      const view = workView(work);
+      if (principal || work.status === 'completed') return view;
+      if (!queues.has(work.scopeKey)) queues.set(work.scopeKey, this.queueView(work.scopeKey));
+      return { ...view, queue: queues.get(work.scopeKey)!(work.id) };
+    });
     const scopes = this.runtime.store.listScopes().filter(scope => !principal || principal.workIds === undefined && projectGranted(principal, scope.deviceId, scope.projectId));
     return { works, scopes, enabled: this.runtime.config.enabled, configured: this.runtime.configured, localCli: this.runtime.localCli };
   }
@@ -56,7 +99,47 @@ export class WorkspaceService {
     });
     const publicRuns = runs.map(({ sessionId, executionId, ...run }) => run);
     const publicApprovals = principal ? approvals.map(({ sessionId, scopeKey, toolUseId, preview, ...call }) => ({ ...call, ...(typeof preview.diffPreview === 'string' ? { diffPreview: preview.diffPreview } : {}) })) : approvals;
-    return { work: workView(work), runs: publicRuns, approvals: publicApprovals, revisionPlans: plans };
+    let projectLessons;
+    if (!principal) {
+      try {
+        this.runtime.requireScope(work.scopeKey);
+        projectLessons = this.store.lessons.inspect(work, runs.find(run => run.eventId === work.delivery?.runId));
+      } catch (error) {
+        // Old work remains inspectable after revocation; its project notes do not.
+        if (!(error instanceof AppError)) throw error;
+      }
+    }
+    return { work: { ...workView(work), ...(!principal && work.status !== 'completed' ? { queue: this.queueView(work.scopeKey)(id) } : {}) },
+      runs: publicRuns, approvals: publicApprovals, revisionPlans: plans, observedAt: Date.now(),
+      ...(projectLessons ? { projectLessons } : {}) };
+  }
+  saveLesson(id: string, raw: unknown) {
+    const input = saveLessonSchema.parse(raw);
+    return this.store.runtime.transaction(() => {
+      const work = this.store.require(id);
+      this.runtime.requireScope(work.scopeKey);
+      const run = work.delivery?.runId ? this.store.run(work.delivery.runId) : undefined;
+      const receipt = this.store.lessons.save(work, run, input);
+      this.audit(work.scopeKey, 'operator', 'workspace.lesson.save', input);
+      return receipt;
+    });
+  }
+  revokeLesson(id: string, lessonId: string) {
+    return this.store.runtime.transaction(() => {
+      const work = this.store.require(id);
+      this.runtime.requireScope(work.scopeKey);
+      const receipt = this.store.lessons.revoke(work, lessonId);
+      this.audit(work.scopeKey, 'operator', 'workspace.lesson.revoke', { id, lessonId });
+      return receipt;
+    });
+  }
+  increaseBudget(id: string, raw: unknown) {
+    this.executable();
+    const work = this.store.require(id);
+    this.runtime.requireScope(work.scopeKey);
+    const receipt = this.store.increaseBudget(id, raw);
+    this.audit(work.scopeKey, 'operator', 'workspace.budget.increase', { id, raw });
+    return { work: workView(receipt.work), inserted: receipt.inserted };
   }
   revise(id: string, raw: unknown, principal?: Principal) {
     const input = workRevisionSchema.parse(raw); this.executable();
@@ -118,6 +201,10 @@ export function installWorkspaceRoutes(app: Express, runtime: ServerRuntime, leg
   app.get('/api/workspaces', (req, res) => res.json(service.list(req.query.scopeKey === undefined ? undefined : z.string().min(1).max(180).parse(req.query.scopeKey))));
   app.post('/api/workspaces', (req, res) => { const receipt = service.create(req.body); res.status(receipt.inserted ? 201 : 200).json(receipt); });
   app.get('/api/workspaces/:id', (req, res) => res.json(service.inspect(id(req.params.id))));
+  app.post('/api/workspaces/:id/priority', (req, res) => res.json(service.reprioritize(id(req.params.id), req.body)));
+  app.post('/api/workspaces/:id/lessons', (req, res) => res.json(service.saveLesson(id(req.params.id), req.body)));
+  app.post('/api/workspaces/:id/lessons/:lessonId/revoke', (req, res) => res.json(service.revokeLesson(id(req.params.id), id(req.params.lessonId))));
+  app.post('/api/workspaces/:id/budget', (req, res) => res.json(service.increaseBudget(id(req.params.id), req.body)));
   app.get('/api/workspaces/:id/runs/:runId', (req, res) => res.json(service.result(id(req.params.id), id(req.params.runId))));
   app.post('/api/workspaces/:id/revisions', (req, res) => { const receipt = service.revise(id(req.params.id), req.body); res.status(receipt.inserted ? 202 : 200).json(receipt); });
   app.post('/api/workspaces/:id/decisions/:decisionId/resolve', (req, res) => res.json(service.answer(id(req.params.id), id(req.params.decisionId), req.body)));

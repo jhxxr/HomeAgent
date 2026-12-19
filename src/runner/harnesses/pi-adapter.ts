@@ -1,5 +1,6 @@
 import { HarnessProcess, deferred } from './harness-process.js';
 import { toSpawnSpec } from './resolve-cli.js';
+import { failureCategory, usageSnapshot } from './turn-usage.js';
 import { boundedText, harnessEnvironment, harnessModel, record, sessionId, validateTurn, type HarnessTurnOptions, type HarnessTurnResult } from './types.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -60,6 +61,7 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
   let success = false;
   let turns = 0;
   let modelError = false;
+  let accountedTurns = 0, inputTokens = 0, outputTokens = 0, estimatedUsd: number | undefined = 0;
   const reportModel = (value: unknown) => {
     const detected = harnessModel(value);
     if (detected && detected !== modelId) { modelId = detected; options.onModel?.(detected); }
@@ -102,7 +104,10 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
     }
   };
   processHandle.onMessage(message => {
-    if (message.type === 'turn_start' && ++turns > options.maxTurns) throw new Error('Pi exceeded the turn limit');
+    if (message.type === 'turn_start' && ++turns > options.maxTurns) {
+      options.onFailureCategory?.('turn_limit');
+      throw new Error('Pi exceeded the turn limit');
+    }
     if (message.type === 'tool_execution_start') {
       if (!isAllowedTool(message.toolName)) throw new Error(allowlistError);
       options.onProgress(boundedText(`调用工具: ${message.toolName}`, 2048));
@@ -118,8 +123,25 @@ export async function runPiTurn(options: HarnessTurnOptions): Promise<HarnessTur
       const ended = record(message.message);
       if (ended.role === 'toolResult') collectToolOutput(ended);
       else assistantMessage(ended);
-    } else if (message.type === 'turn_end') assistantMessage(message.message);
-    else if (message.type === 'agent_settled') {
+    } else if (message.type === 'turn_end') {
+      const ended = record(message.message);
+      assistantMessage(ended);
+      // message_end and turn_end can contain the same assistant response.
+      // Count only one final usage record per started turn.
+      if (options.onUsage && ended.role === 'assistant' && turns === accountedTurns + 1) {
+        const cost = (ended.usage as { cost?: { total?: unknown } } | undefined)?.cost?.total;
+        const usage = usageSnapshot('pi', ended.usage, cost);
+        if (usage) {
+          inputTokens += usage.inputTokens; outputTokens += usage.outputTokens;
+          estimatedUsd = estimatedUsd !== undefined && usage.estimatedUsd !== undefined ? estimatedUsd + usage.estimatedUsd : undefined;
+          accountedTurns++;
+        }
+      }
+      if (modelError) options.onFailureCategory?.(failureCategory(ended.errorMessage));
+    } else if (message.type === 'agent_settled') {
+      if (accountedTurns && accountedTurns === turns && Number.isSafeInteger(inputTokens + outputTokens)) {
+        options.onUsage?.({ inputTokens, outputTokens, ...(Number.isFinite(estimatedUsd) ? { estimatedUsd } : {}) });
+      }
       if (message.aborted === true || modelError) throw new Error('Pi turn failed or was aborted');
       processHandle.markComplete(); done.resolve();
     } else if (message.type === 'extension_ui_request') throw new Error('Pi requested extension UI despite the gated configuration');

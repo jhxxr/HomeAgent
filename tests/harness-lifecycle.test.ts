@@ -13,7 +13,7 @@ import type { ProjectConfig } from '../src/runner/config.js';
 import type { HarnessTurnOptions } from '../src/runner/harnesses/types.js';
 import { createLocalIpc } from '../src/runner/harnesses/local-ipc.js';
 import { RUNNER_PROTOCOL } from '../src/shared/protocol.js';
-import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, type InstalledHarnessInfo, type RunExecute, type RunFinished, type RunnerToServerMsg } from '../src/shared/protocol-v2.js';
+import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_MODEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, LOCAL_HARNESS_NATIVE_FULL_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, LOCAL_WORKSPACE_METRICS_CAPABILITY, LOCAL_WORKSPACE_FAILURE_CAPABILITY, runFinishedSchema, type InstalledHarnessInfo, type RunExecute, type RunFinished, type RunnerToServerMsg } from '../src/shared/protocol-v2.js';
 import { createHomeServer } from '../src/server/app.js';
 import { loadRuntimeConfig } from '../src/runtime/config.js';
 import { hash, secret, type Device } from '../src/server/store.js';
@@ -275,6 +275,85 @@ test('native runtime admission is rechecked before publishing a late result afte
   assert.equal(receipt.outcome, 'failed');
   assert.match(receipt.error ?? '', /Native full access/);
   assert.equal(receipt.finalText, '');
+});
+
+test('workspace metrics reject partial, negative, overflow and arbitrary provider fields', () => {
+  const receipt = { type: 'run.finished', eventId: randomUUID(), sessionId: randomUUID(), finalText: '', outcome: 'completed' };
+  const adapter = { kind: 'adapter', adapterMs: 760, promptBytes: 1024 };
+  const valid = (workMetrics: unknown) => runFinishedSchema.safeParse({ ...receipt, workMetrics }).success;
+  assert.ok(valid(undefined) && valid({ kind: 'runner' }) && valid(adapter));
+  assert.ok(valid({ ...adapter, usage: { inputTokens: 0, outputTokens: 0 } }));
+  for (const usage of [{ inputTokens: -1, outputTokens: 5 }, { inputTokens: 5 }, { inputTokens: 1.5, outputTokens: 1 },
+    { inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 1 }, { inputTokens: 1, outputTokens: 2, privateData: 'ignore me' }]) {
+    assert.equal(valid({ ...adapter, usage }), false);
+  }
+  assert.equal(valid({ ...adapter, kind: 'runner' }), false);
+  assert.equal(valid({ ...adapter, promptBytes: 131073 }), false);
+});
+
+test('only terminal workspace failures may report a closed category, never arbitrary messages or a conflicting repair', () => {
+  const receipt = { type: 'run.finished', eventId: randomUUID(), sessionId: randomUUID(), finalText: '', outcome: 'failed', workFailure: 'network' };
+  assert.equal(runFinishedSchema.safeParse(receipt).success, true);
+  for (const changes of [{ workFailure: 'untrusted message' }, { outcome: 'completed' }, { outcome: 'deferred' }, { workConflict: { paths: [] } }]) {
+    assert.equal(runFinishedSchema.safeParse({ ...receipt, ...changes }).success, false);
+  }
+});
+
+test('failover receipts require a matching terminal failure and execution phase', () => {
+  const receipt = { type: 'run.finished', eventId: randomUUID(), sessionId: randomUUID(), finalText: '', outcome: 'failed',
+    workFailure: 'engine_unavailable', workRetrySafety: 'not_started', workMetrics: { kind: 'runner' } };
+  const planner = { ...receipt, workFailure: 'network', workRetrySafety: 'unchanged_plan', workMetrics: { kind: 'adapter', adapterMs: 20, promptBytes: 100 } };
+  assert.ok(runFinishedSchema.safeParse(receipt).success); assert.ok(runFinishedSchema.safeParse(planner).success);
+  for (const extra of [{ workMetrics: undefined }, { outcome: 'cancelled' }, { workFailure: 'timeout' }, { finalText: 'retry me' },
+    { diffStat: 'changed' }, { memoryIndex: 'edited' }, { workRetrySafety: 'maybe' }]) {
+    for (const valid of [receipt, planner]) assert.equal(runFinishedSchema.safeParse({ ...valid, ...extra }).success, false);
+  }
+  assert.equal(runFinishedSchema.safeParse({ ...receipt, vendorSessionId: 'existing' }).success, false);
+  assert.equal(runFinishedSchema.safeParse({ ...planner, workMetrics: receipt.workMetrics }).success, false);
+});
+
+for (const enabled of [false, true]) test(`workspace failure categories follow Server negotiation (${enabled}) without exposing provider messages`, { timeout: 45000 }, async t => {
+  const h = await setup(t, {
+    runtimeFeatures: [LOCAL_HARNESS_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, ...(enabled ? [LOCAL_WORKSPACE_FAILURE_CAPABILITY] : [])],
+    harness: { harnesses: [{ kind: 'codex', executablePath: process.execPath, version: 'test' }], runTurn: async options => {
+      options.onFailureCategory?.('authentication');
+      throw new Error('private-provider-body-never-forward');
+    } },
+  });
+  const git = (args: string[]) => promisify(execFile)('git', args, { cwd: h.f.root, windowsHide: true });
+  await git(['init', '-b', 'main', '--template=']);
+  await git(['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '--no-gpg-sign', '-m', 'fixture']);
+  const frame = h.frame();
+  h.send({ ...frame, principal: { ...frame.principal, scopes: ['read', 'git', 'write'] }, useIsolatedWorktree: true, readOnly: false, timeoutMs: 30000,
+    work: { workId: randomUUID(), revision: 1, taskId: 'build', executionId: frame.eventId, ownerSessionId: frame.sessionId } });
+  const receipt = await waitFor(() => h.finished.find(message => message.eventId === frame.eventId), 30000);
+  assert.equal(receipt.outcome, 'failed');
+  assert.equal(receipt.workFailure, enabled ? 'authentication' : undefined);
+  assert.equal(Object.hasOwn(receipt, 'workMetrics'), false);
+  assert.doesNotMatch(JSON.stringify(receipt), /private-provider-body/);
+});
+
+for (const enabled of [false, true]) test(`workspace metrics follow Server negotiation (${enabled}) and never report partial failed-turn tokens`, { timeout: 45000 }, async t => {
+  const h = await setup(t, {
+    runtimeFeatures: [LOCAL_HARNESS_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, ...(enabled ? [LOCAL_WORKSPACE_METRICS_CAPABILITY] : [])],
+    harness: { harnesses: [{ kind: 'codex', executablePath: process.execPath, version: 'test' }], runTurn: async options => {
+      options.onUsage?.({ inputTokens: 12, outputTokens: 4 });
+      throw new Error('Interrupted adapter fixture');
+    } },
+  });
+  const git = (args: string[]) => promisify(execFile)('git', args, { cwd: h.f.root, windowsHide: true });
+  await git(['init', '-b', 'main', '--template=']);
+  await git(['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '--no-gpg-sign', '-m', 'fixture']);
+  const frame = h.frame();
+  h.send({ ...frame, principal: { ...frame.principal, scopes: ['read', 'git', 'write'] }, useIsolatedWorktree: true, readOnly: false, timeoutMs: 30000,
+    work: { workId: randomUUID(), revision: 1, taskId: 'build', executionId: frame.eventId, ownerSessionId: frame.sessionId } });
+  const receipt = await waitFor(() => h.finished.find(message => message.eventId === frame.eventId), 30000);
+  assert.match(receipt.error ?? '', /Interrupted adapter fixture/);
+  assert.equal(Object.hasOwn(receipt, 'workMetrics'), enabled);
+  if (enabled) {
+    assert.equal(receipt.workMetrics?.kind, 'adapter');
+    assert.equal(Object.hasOwn(receipt.workMetrics!, 'usage'), false);
+  }
 });
 
 for (const reportModel of [false, true]) test(`the Runner ${reportModel ? 'reports' : 'withholds'} detected models when the Server ${reportModel ? 'advertises' : 'omits'} the model capability`, { timeout: 45000 }, async t => {

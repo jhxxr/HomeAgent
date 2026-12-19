@@ -159,6 +159,18 @@ test('MCP stdio implements initialize, notifications, tool listing/calls, schema
 
   const allow = await bridge.send({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'ha_permission_gate', arguments: { tool_name: 'Bash', input: { command: 'git status' } } } });
   assert.deepEqual(JSON.parse(allow.result.content[0].text), { behavior: 'allow', updatedInput: { command: 'git status' } });
+  const modern = { name: 'ha_permission_gate', _meta: { progressToken: 1, scopeKey: 'ignored', decision: 'allow' },
+    arguments: { tool_name: 'Read', input: { file_path: 'report.sql' }, tool_use_id: 'toolu_123' } };
+  await bridge.send({ jsonrpc: '2.0', id: 60, method: 'tools/call', params: modern });
+  assert.deepEqual(actions.at(-1), { kind: 'ask_permission', toolName: 'Read', toolArgs: { file_path: 'report.sql' }, riskReason: 'Permission requested for tool Read' });
+  const before = actions.length;
+  for (const invalid of [{ ...modern, _meta: [] }, { ...modern, unexpected: true },
+    ...[{ tool_use_id: 'bad\nid' }, { tool_use_id: 'x'.repeat(257) }, { tool_use_id: 1 }, { decision: 'allow' }]
+      .map(change => ({ ...modern, arguments: { ...modern.arguments, ...change } }))]) {
+    const rejected = await bridge.send({ jsonrpc: '2.0', id: 61, method: 'tools/call', params: invalid });
+    assert.equal(rejected.error?.code, -32602);
+  }
+  assert.equal(actions.length, before);
   permissionDecision = 'defer';
   const defer = await bridge.send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'ha_permission_gate', arguments: { tool_name: 'Bash', input: { command: 'git push' } } } });
   const deferredResult = JSON.parse(defer.result.content[0].text);

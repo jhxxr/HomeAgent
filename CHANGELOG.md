@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.0 — Multi-agent planning, review and verified delivery
+
+- Start with a goal and a read-only planning run, or provide a manual plan. Independent modules can run in parallel in isolated Git worktrees. The scheduler respects dependencies and serializes overlapping writes.
+- Revise affected modules and their dependents without rebuilding unrelated work. Reused files never replace fresh verification. A single scoped file can also take the optional direct delivery path.
+- Request read-only peer review and optionally require fresh file evidence for each reported blocker after a fix. Final checks match exact commands and arguments or nonempty artifacts. Checks without a binding require operator acceptance of the specific candidate in the browser.
+- Set project priorities, device and Server concurrency limits, and a run budget shared across revisions. Economy mode and adaptive routing are optional. Failover can switch engines before launch or after a verified unchanged read-only planning failure, never by retrying an uncertain write.
+- Track handoffs, blockers, run counts and timing in Workspaces. Operators can save and revoke project lessons from verified checks, separate from shared memory and approval decisions.
+- Upgrade Server and Runner together. The Runner includes a supervised Windows Git session helper for workspace operations.
+
 ## 2.4.0 — Workspaces as the sole browser entry
 
 - Remove the standalone Agent browser page. Workspaces now carry the whole browser delivery flow: new work, requirement revisions and the engine, model and thinking preferences saved with each work. Model and thinking settings stay with their preferred engine when a module pins another one, and a temporary capability-read failure keeps the current selections and drafts instead of quietly clearing them.

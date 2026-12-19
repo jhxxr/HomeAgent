@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { approvalDigest } from '../src/shared/approval-digest.js';
 import { runHarnessTurn, type HarnessTurnOptions, type HarnessKind } from '../src/runner/harnesses/index.js';
 import { harnessModel } from '../src/runner/harnesses/types.js';
+import { failureCategory, usageSnapshot } from '../src/runner/harnesses/turn-usage.js';
 import { claudeLaunch } from '../src/runner/harnesses/claude-adapter.js';
 import { codexLaunch } from '../src/runner/harnesses/codex-adapter.js';
 import { piLaunch } from '../src/runner/harnesses/pi-adapter.js';
@@ -122,7 +123,64 @@ async function assertDead(pid: number) {
   assert.fail(`Owned process ${pid} survived harness cleanup`);
 }
 
+test('Codex disables injected MCP registrations with type-correct, non-sensitive placeholders', async t => {
+  const f = await setup('codex', 'transport-inventory'); t.after(f.dispose);
+  const launch = await codexLaunch(f.options);
+  assert.match(launch.args[1]!, /"stdio-extra"=\{enabled=false,command="homeagent-disabled"\}/);
+  assert.match(launch.args[1]!, /"remote-extra"=\{enabled=false,url="http:\/\/127\.0\.0\.1:1\/disabled"\}/);
+  assert.doesNotMatch(launch.args[1]!, /private\.invalid|sensitive-command/);
+  assert.equal(launch.args[1]!.match(/enabled=true/g)?.length, 1);
+});
+
+test('usage diagnostics omit invalid data and errors never forward provider details', () => {
+  for (const value of [null, {}, { inputTokens: -1, outputTokens: 1 }, { inputTokens: 1, cachedInputTokens: 2, outputTokens: 0 },
+    { inputTokens: 1, outputTokens: Infinity }, { inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 2 }]) {
+    assert.equal(usageSnapshot('codex', value), undefined);
+  }
+  assert.deepEqual(usageSnapshot('pi', { input: 3, output: 1 }, NaN), { inputTokens: 3, outputTokens: 1 });
+  assert.equal(failureCategory('401', 'never expose this'), 'authentication');
+  assert.equal(failureCategory('rate_limit'), 'quota');
+  assert.equal(failureCategory(429), 'quota');
+  assert.equal(failureCategory('token_expired'), 'authentication');
+  assert.equal(failureCategory('getaddrinfo EAI_AGAIN'), 'network');
+  assert.equal(failureCategory('model_not_found'), 'model_unavailable');
+  assert.equal(failureCategory('error_max_turns'), 'turn_limit');
+  assert.equal(failureCategory('Connection failed'), 'network');
+  assert.equal(failureCategory('private detail'), 'provider_error');
+});
+
+test('Claude safe user login is isolated from the normal MCP transport and never grants a shell or native access', async t => {
+  const f = await setup('claude', 'normal', { claudeSafeUserSettings: true });
+  t.after(f.dispose);
+  const { args, env } = claudeLaunch(f.options);
+  assert.ok(args.includes('--safe-mode'));
+  assert.equal(args[args.indexOf('--setting-sources') + 1], 'user');
+  assert.equal(args[args.indexOf('--permission-prompt-tool') + 1], 'stdio');
+  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Edit,Write');
+  assert.deepEqual(JSON.parse(args[args.indexOf('--mcp-config') + 1]!), { mcpServers: {} });
+  assert.ok(!Object.keys(env).some(key => /^(HA_|HOMEAGENT_)/i.test(key)));
+  assert.equal(args.includes('--allowedTools'), false);
+  assert.throws(() => claudeLaunch({ ...f.options, nativeFullAccess: true }), /native access/);
+  const ordinary = claudeLaunch({ ...f.options, claudeSafeUserSettings: false });
+  assert.equal(ordinary.args[ordinary.args.indexOf('--setting-sources') + 1], '');
+  assert.equal(ordinary.args[ordinary.args.indexOf('--permission-prompt-tool') + 1], 'mcp__ha_bridge__ha_permission_gate');
+});
+
 for (const kind of kinds) {
+  test(`${kind}: usage snapshots count cached tokens once and exclude unrelated events`, async t => {
+    const snapshots: any[] = [];
+    const state = await setup(kind, 'usage', { onUsage: value => snapshots.push(value) });
+    t.after(state.dispose);
+    await runHarnessTurn(state.options);
+    assert.equal(snapshots.length, kind === 'codex' ? 2 : 1);
+    assert.equal(snapshots.at(-1).inputTokens, 25); assert.equal(snapshots.at(-1).outputTokens, 5);
+    assert.equal(snapshots.at(-1).estimatedUsd, kind === 'codex' ? undefined : kind === 'claude' ? 0.012 : 0.02);
+    if (kind === 'codex') {
+      snapshots.length = 0;
+      await runHarnessTurn({ ...state.options, vendorSessionId: 'codex-thread-1' });
+      assert.equal(snapshots.length, 0, 'resumed thread totals must not be attributed to this turn');
+    }
+  });
   test(`${kind}: a real Node child streams a turn and receives the bound IPC context`, async () => {
     const state = await setup(kind);
     try {

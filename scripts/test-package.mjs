@@ -84,6 +84,9 @@ try {
   for (const module of ['assist.js', 'assist-consent.js']) await access(path.join(runnerPackage.packageRoot, 'dist/runner', module));
   for (const module of ['cli-bridge.js', 'watch-probe.js', 'workspace-report.js', 'workspace-automation.js']) await access(path.join(runnerPackage.packageRoot, 'dist/runner', module));
   await access(path.join(runnerPackage.packageRoot, 'dist/runner/harness-runtime.js'));
+  for (const helper of ['windows-process-tree.ps1', 'windows-process-tree.cs', 'windows-git-session.cs']) {
+    await access(path.join(runnerPackage.packageRoot, 'runtime', helper));
+  }
   for (const module of ['claude-adapter.js', 'codex-adapter.js', 'pi-adapter.js', 'pi-permission-extension.js', 'resolve-cli.js', 'harness-process.js', 'ha-local-bridge.js', 'local-ipc.js', 'worktree-manager.js', 'workspace-git.js', 'shared-memory.js', 'local-git.js']) {
     await access(path.join(runnerPackage.packageRoot, 'dist/runner/harnesses', module));
   }

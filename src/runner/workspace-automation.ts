@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { withinPlannedWrites } from '../shared/workspace-git.js';
 import type { RunExecute } from '../shared/protocol-v2.js';
 import type { Policy } from './policy.js';
 import type { ProjectConfig } from './config.js';
@@ -34,6 +35,7 @@ export async function allowWorkspaceAutomation(options: {
     if (target && paths.length === 1 && paths[0] === target) {
       const relative = path.relative(project.root, path.resolve(project.root, target));
       if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)
+        || !withinPlannedWrites(relative.split(path.sep).join('/'), work.writePaths)
         || relative.split(path.sep).some(part => ['.git', '.homeagent'].includes(part.toLowerCase()))) return false;
       await policy.resolve(project, target, true);
       authorize(); policy.check(project); return true;

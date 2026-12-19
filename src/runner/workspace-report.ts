@@ -23,7 +23,7 @@ interface Checkpoint {
 }
 function checkpointPath(config: RunnerConfig, frame: RunExecute) { return path.join(config.stateDir, 'work-verifications', frame.work!.executionId, 'checkpoint.json'); }
 function inputDigest(frame: RunExecute, source: VerificationSource) {
-  return sha(stableJson({ input: source.input, inputs: frame.work!.inputs, repair: frame.work!.repair ?? null }));
+  return sha(stableJson({ input: source.input, inputs: frame.work!.inputs, repair: frame.work!.repair ?? null, writePaths: frame.work!.writePaths }));
 }
 async function readCheckpoint(config: RunnerConfig, frame: RunExecute): Promise<Checkpoint | undefined> {
   const file = checkpointPath(config, frame);
@@ -58,7 +58,9 @@ export function parseWorkProposal(text: string): WorkProposal {
   const trimmed = text.trim().replace(/^```(?:json)?\s*\n?/, '').replace(/\n?```\s*$/, '');
   const value = leadingJsonObject(trimmed);
   if (!value || typeof value !== 'object' || !('homeagentWork' in value)) throw new AppError('work_report_missing', 'Finish with the requested structured homeagentWork report; a chat summary cannot complete saved work', 409);
-  return workReportProposalSchema.parse((value as { homeagentWork: unknown }).homeagentWork);
+  const parsed = workReportProposalSchema.safeParse((value as { homeagentWork: unknown }).homeagentWork);
+  if (!parsed.success) throw new AppError('work_report_invalid', 'Invalid structured homeagentWork report; check field names, evidence and artifact paths', 409);
+  return parsed.data;
 }
 /** Only an exact cold approval resumes a frozen proposal, without another model turn. */
 export async function frozenWorkProposal(config: RunnerConfig, frame: RunExecute, worktreePath: string, source?: VerificationSource): Promise<WorkProposal | undefined> {
@@ -83,6 +85,25 @@ export async function collectWorkResult(options: {
   if (!frame.work || proposal.workId !== frame.work.workId || proposal.revision !== frame.work.revision || proposal.taskId !== frame.work.taskId
     || source.input.manifest.workId !== frame.work.workId || source.input.manifest.revision !== frame.work.revision) throw new AppError('work_report_binding', 'Work report or source identity differs from the assigned module', 409);
   if (new Set(proposal.evidence.map(item => item.id)).size !== proposal.evidence.length || new Set(proposal.artifacts.map(item => item.path)).size !== proposal.artifacts.length) throw new AppError('work_report_references', 'Evidence IDs and artifact paths must be unique within a report', 409);
+  if (frame.work.planOnly) {
+    const candidates = frame.work.incrementalCandidates;
+    if (!frame.readOnly || frame.work.taskId !== '__plan' || source.input.manifest.kind !== 'base' || proposal.review
+      || proposal.artifacts.length || proposal.evidence.length || !!proposal.modules && !!proposal.affectedTaskIds
+      || proposal.affectedTaskIds?.some(id => !candidates?.includes(id))
+      || !!(proposal.modules || proposal.affectedTaskIds) !== (proposal.status === 'completed')) {
+      throw new AppError('planning_binding', 'Planning returns modules or a blocker, never execution evidence or a verdict', 409);
+    }
+    signal.throwIfAborted(); authorize();
+    for (const name of new Set(proposal.modules?.flatMap(item => item.writePaths))) {
+      signal.throwIfAborted(); authorize(); await policy.resolve(project, name, true);
+    }
+    // There are no commands, approvals or artifact bytes to checkpoint. The
+    // trusted output capture rechecks this fingerprint before returning it.
+    const { treeOid } = await source.fingerprint();
+    signal.throwIfAborted(); authorize();
+    if (treeOid !== source.input.treeOid) throw new AppError('planning_mutation', 'The read-only planner changed its input', 409);
+    return { result: workResultSchema.parse(proposal), treeOid };
+  } else if (proposal.modules || proposal.affectedTaskIds) throw new AppError('planning_binding', 'Only a read-only planner can propose modules', 409);
   signal.throwIfAborted(); authorize();
   let checkpoint = await readCheckpoint(options.config, frame);
   if (checkpoint && (stableJson(checkpoint.proposal) !== stableJson(proposal) || checkpoint.worktreePath !== project.root)) throw new AppError('verification_checkpoint', 'This admitted execution already has a different frozen verification proposal', 409);

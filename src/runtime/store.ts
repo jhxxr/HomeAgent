@@ -8,6 +8,14 @@ import type { DeferredCall, OutboxItem, RuntimeEvent, RuntimeSession, RuntimeSes
 export const OUTBOX_DEDUPE_MS = 48 * 60 * 60 * 1000;
 export const OUTBOX_MAX_ATTEMPTS = 5;
 
+/** Queue policies see only eligible events. The final claim repeats these
+ * checks in the same write transaction, before reserving any allowance. */
+export const claimableEvent = `e.scope_key=? AND e.status='pending'
+  AND (?=0 OR e.source='approval' OR NOT EXISTS (SELECT 1 FROM runtime_sessions s
+    WHERE s.id=e.session_id AND s.scope_key=e.scope_key AND s.status='waiting_approval'))
+  AND NOT EXISTS (SELECT 1 FROM runtime_events busy WHERE busy.session_id=e.session_id AND busy.status='running')`;
+export type EventOrder = (scopeKey: string, active: RuntimeEvent[]) => string[];
+
 // Keep schema-v2.sql in sync. Embedding the schema makes compiled/npm installs independent of SQL asset copying.
 export const runtimeSchema = `
 PRAGMA journal_mode=WAL;
@@ -272,7 +280,10 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
       return { event: value, inserted: true };
     });
   }
-  claimNextPendingEvent(scopeKey: string, now = Date.now(), deferWaitingSessions = false, admit?: (candidate: RuntimeEvent, active: RuntimeEvent[]) => string | null | false): RuntimeEvent | undefined {
+  hasClaimableEvent(scopeKey: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM runtime_events e WHERE ${claimableEvent} LIMIT 1`).get(scopeKey, 1);
+  }
+  claimNextPendingEvent(scopeKey: string, now = Date.now(), deferWaitingSessions = false, admit?: (candidate: RuntimeEvent, active: RuntimeEvent[]) => string | null | false, order?: EventOrder): RuntimeEvent | undefined {
     integer(now, 'claim time');
     bool(deferWaitingSessions, 'defer waiting sessions');
     return this.transaction(() => {
@@ -280,12 +291,12 @@ export class RuntimeStore extends EventEmitter<{ event: [RuntimeEvent] }> {
       const active = this.db.prepare("SELECT * FROM runtime_events WHERE scope_key=? AND status='running'").all(scopeKey).map(event);
       // The legacy ScopeWorker keeps its historical exclusive claim contract.
       if (!admit && active.length) return;
-      const rows = this.db.prepare(`SELECT e.* FROM runtime_events e WHERE e.scope_key=? AND e.status='pending'
-        AND (?=0 OR e.source='approval' OR NOT EXISTS (SELECT 1 FROM runtime_sessions s
-          WHERE s.id=e.session_id AND s.scope_key=e.scope_key AND s.status='waiting_approval'))
-        AND NOT EXISTS (SELECT 1 FROM runtime_events busy WHERE busy.session_id=e.session_id AND busy.status='running')
-        ORDER BY e.created_at,e.rowid LIMIT 200`).all(scopeKey, +deferWaitingSessions);
-      for (const row of rows) {
+      const ids = order ? order(scopeKey, active) : this.db.prepare(`SELECT e.id FROM runtime_events e
+        WHERE ${claimableEvent} ORDER BY e.created_at,e.rowid LIMIT 200`).all(scopeKey, +deferWaitingSessions).map(row => String(row.id));
+      const read = this.db.prepare(`SELECT e.* FROM runtime_events e WHERE e.id=? AND ${claimableEvent}`);
+      for (const id of ids) {
+        const row = read.get(id, scopeKey, +deferWaitingSessions);
+        if (!row) continue;
         const candidate = event(row), group = admit ? admit(candidate, active) : null;
         if (group === false) continue;
         if (active.some(item => group === null || !item.runGroup || item.runGroup !== group)) continue;

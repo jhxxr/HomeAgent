@@ -2,6 +2,7 @@ import { lstat, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { HarnessProcess, deferred, queryHarness } from './harness-process.js';
 import { toSpawnSpec } from './resolve-cli.js';
+import { failureCategory, usageSnapshot } from './turn-usage.js';
 import { BRIDGE_TOOL_NAMES, boundedText, harnessEnvironment, harnessModel, record, sessionId, validateTurn, type HarnessTurnOptions, type HarnessTurnResult } from './types.js';
 
 const COMMAND_APPROVAL = 'item/commandExecution/requestApproval';
@@ -178,7 +179,16 @@ export async function codexLaunch(options: HarnessTurnOptions, environment = har
     }));
   } catch { throw new Error('Cannot safely inspect Codex MCP configuration'); }
   if (!Array.isArray(configured) || configured.length > 256 || configured.some(entry => !entry || typeof entry.name !== 'string' || !entry.name || entry.name.length > 256 || /[\0\r\n]/.test(entry.name))) throw new Error('Invalid Codex MCP configuration inventory');
-  const disabled = configured.filter(entry => entry.name !== 'ha_bridge').map(entry => `${tomlString(entry.name)}={enabled=false}`);
+  // Some registrations are injected by the CLI and are not in the settings
+  // file. A bare {enabled=false} then has no transport and prevents startup.
+  // Keep the transport kind without copying private URLs, commands or headers.
+  const disabled = configured.filter(entry => entry.name !== 'ha_bridge').map(entry => {
+    const transport = entry.transport?.type;
+    if (transport !== undefined && !['stdio', 'streamable_http'].includes(transport)) throw new Error('Unsupported Codex MCP configuration transport');
+    const stub = transport === 'streamable_http' ? ',url="http://127.0.0.1:1/disabled"'
+      : transport === 'stdio' ? ',command="homeagent-disabled"' : '';
+    return `${tomlString(entry.name)}={enabled=false${stub}}`;
+  });
   const bridgeEnv = Object.entries(env).filter(([key]) => key.startsWith('HA_')).map(([key, value]) => `${key}=${tomlString(value!)}`).join(',');
   const bridgeArgs = (options.bridgeArgs ?? [options.bridgeScriptPath]).map(tomlString).join(',');
   // Override the entire MCP map, so only this run's bound local bridge is supplied.
@@ -332,10 +342,22 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
       } else itemSnapshots.delete(snapshotKey(threadId, itemTurnId, itemId));
       return;
     }
+    if (method === 'thread/tokenUsage/updated' && options.onUsage && !options.vendorSessionId) {
+      // Totals on a resumed thread include earlier turns. A last-request
+      // counter is not a whole turn either, so omit both for resumes.
+      const params = message.params as { threadId?: string; turnId?: string; tokenUsage?: { total?: unknown } } | undefined;
+      if (!threadId || params?.threadId !== threadId || !turnId || params.turnId !== turnId) return;
+      const usage = usageSnapshot('codex', params.tokenUsage?.total);
+      if (usage) options.onUsage(usage);
+      return;
+    }
     if (method === 'error') {
       const params = record(message.params);
       checkTurn(params);
-      if (params.willRetry !== true) throw new Error('Codex reported a turn error');
+      if (params.willRetry !== true) {
+        options.onFailureCategory?.(failureCategory((params.error as { message?: unknown })?.message));
+        throw new Error('Codex reported a turn error');
+      }
       return;
     }
     if (!['item/started', 'item/completed', 'item/agentMessage/delta', 'turn/started', 'turn/completed'].includes(method)) return;
@@ -353,7 +375,10 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
       rememberItem(params);
       if (method === 'item/started' && typeof item.type === 'string' && TOOL_ITEMS.has(item.type)) {
         tools.add(sessionId(item.id));
-        if (tools.size > options.maxTurns) throw new Error('Codex exceeded the tool turn limit');
+        if (tools.size > options.maxTurns) {
+          options.onFailureCategory?.('turn_limit');
+          throw new Error('Codex exceeded the tool turn limit');
+        }
         options.onProgress(boundedText(`调用工具: ${item.type}`, 2048));
       }
       if (method === 'item/completed' && item.type === 'agentMessage') {
@@ -361,7 +386,10 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
       }
     } else if (method === 'turn/completed') {
       const turn = record(params.turn);
-      if (turn.status !== 'completed' || turn.error) throw new Error('Codex turn failed or was interrupted');
+      if (turn.status !== 'completed' || turn.error) {
+        options.onFailureCategory?.(failureCategory((turn.error as { message?: unknown })?.message));
+        throw new Error('Codex turn failed or was interrupted');
+      }
       if (turn.items !== undefined) {
         if (!Array.isArray(turn.items)) throw new Error('Invalid Codex completed turn items');
         for (const raw of turn.items) {
@@ -386,7 +414,7 @@ export async function runCodexTurn(options: HarnessTurnOptions): Promise<Harness
       ...policy, ...(options.vendorSessionId ? { threadId: options.vendorSessionId, excludeTurns: true } : { ephemeral: false }),
     });
     const thread = record(threadResult.thread);
-    reportModel(thread.model ?? thread.modelId ?? thread.model_id);
+    reportModel(thread.model ?? thread.modelId ?? thread.model_id ?? threadResult.model);
     threadId = sessionId(thread.id);
     if (options.vendorSessionId && threadId !== options.vendorSessionId) throw new Error('Codex resumed a different thread');
     options.onInitSession(threadId);

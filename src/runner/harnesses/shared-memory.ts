@@ -3,8 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, lstat, open, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { spawnOwnedProcess, stopOwnedProcess } from '../process-tree.js';
-import { localGitArgs, localGitEnvironment } from './local-git.js';
+import { gitOperation, runLocalGit } from './local-git-process.js';
 import { MEMORY_INDEX_MAX_LINES, MEMORY_INDEX_MAX_BYTES, memoryIndexLineCount } from '../../shared/memory-limits.js';
 export { MEMORY_INDEX_MAX_LINES, MEMORY_INDEX_MAX_BYTES } from '../../shared/memory-limits.js';
 
@@ -29,8 +28,9 @@ const recentAlertSchema = z.object({
 const recentAlertsSchema = z.array(recentAlertSchema).max(MAX_ALERTS);
 export interface RecentAlertInput { fingerprint: string; level: 'info' | 'warn' | 'critical'; title: string; body: string; createdAt?: number }
 
+export const DEFAULT_MEMORY_INDEX = '# Shared project memory\n\nKeep this index concise; add durable findings and pointers to the supporting notes below.\n';
 const defaults: Record<SharedMemoryFile, string> = {
-  'MEMORY.md': '# Shared project memory\n\nKeep this index concise; add durable findings and pointers to the supporting notes below.\n',
+  'MEMORY.md': DEFAULT_MEMORY_INDEX,
   'env-gotchas.md': '# Environment gotchas\n',
   'recent-alerts.md': '[]\n',
 };
@@ -146,31 +146,12 @@ async function atomicWrite(directory: string, filename: string, content: string)
 }
 
 async function gitText(cwd: string, args: string[]) {
-  return new Promise<string>((resolve, reject) => {
-    let output = Buffer.alloc(0), failure: Error | undefined;
-    const child = spawnOwnedProcess('git', localGitArgs(args), { cwd, shell: false, windowsHide: true, env: localGitEnvironment() });
-    const timer = setTimeout(() => {
-      failure = new Error('Git worktree lookup timed out');
-      void stopOwnedProcess(child).catch(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
-    }, 5_000);
-    child.stdout?.on('data', (chunk: Buffer) => {
-      if (output.byteLength + chunk.byteLength > 64 * 1024) {
-        failure = new Error('Git worktree lookup output exceeds limit');
-        void stopOwnedProcess(child).catch(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
-      } else output = Buffer.concat([output, chunk]);
-    });
-    child.stderr?.on('data', () => {});
-    child.once('error', error => { failure ??= error; });
-    child.once('close', code => {
-      clearTimeout(timer);
-      if (failure) { reject(failure); return; }
-      if (code !== 0) { reject(new Error('Unable to locate the primary Git worktree')); return; }
-      resolve(output.toString('utf8'));
-    });
-  });
+  const result = await runLocalGit(cwd, args, { timeoutMs: 5000, maxBytes: 64 * 1024 });
+  if (result.code !== 0) throw new Error('Unable to locate the primary Git worktree');
+  return result.stdout.toString('utf8');
 }
 
-async function primaryWorktree(worktreeRoot: string) {
+const primaryWorktree = gitOperation(async (worktreeRoot: string) => {
   const marker = await lstat(path.join(worktreeRoot, '.git'));
   if (marker.isSymbolicLink() || !marker.isDirectory() && (!marker.isFile() || marker.nlink !== 1)) throw new Error('Worktree Git directory marker is unsafe');
   const output = await gitText(worktreeRoot, ['worktree', 'list', '--porcelain', '-z']);
@@ -190,7 +171,7 @@ async function primaryWorktree(worktreeRoot: string) {
   const gitRoot = path.resolve((await gitText(primary, ['rev-parse', '--show-toplevel'])).trim());
   if (path.relative(primary, gitRoot) !== '') throw new Error('Primary worktree Git root has changed');
   return primary;
-}
+});
 
 function pruneAlerts(content: string, now = Date.now()) {
   const parsed = recentAlertsSchema.parse(JSON.parse(content));
@@ -270,7 +251,7 @@ export interface EnsureSharedMemoryOptions {
 }
 
 /** Reconciles plain-file snapshots with the primary worktree; never edits agent instructions. */
-export async function ensureSharedMemory(worktreePath: string, options: EnsureSharedMemoryOptions = {}): Promise<{ index: string }> {
+export async function ensureSharedMemory(worktreePath: string, options: EnsureSharedMemoryOptions = {}): Promise<{ index: string; rawIndex: string }> {
   if (options.initialIndex !== undefined) validateContent('MEMORY.md', options.initialIndex);
   const index = await withSharedMemory(worktreePath, async memory => {
     let index = '';
@@ -284,7 +265,16 @@ export async function ensureSharedMemory(worktreePath: string, options: EnsureSh
     }
     return index;
   });
-  return { index: `Shared project memory (.homeagent/MEMORY.md):\n${index ?? ''}` };
+  return { index: `Shared project memory (.homeagent/MEMORY.md):\n${index}`, rawIndex: index };
+}
+
+/** Read the isolated copies only. Calling readSharedMemory here would publish
+ * edits from a failed observer into the operator's shared notes. */
+export async function localNotesFingerprint(worktreePath: string) {
+  const { directory } = await memoryDirectory(worktreePath, false);
+  const notes = await Promise.all(SHARED_MEMORY_FILES.map(file => safeRead(path.join(directory, file), file)));
+  if (notes.some(value => value === undefined)) throw new Error('Missing local project notes');
+  return digest(JSON.stringify(notes));
 }
 
 export async function readSharedMemory(worktreePath: string, file: SharedMemoryFile = 'MEMORY.md'): Promise<string> {

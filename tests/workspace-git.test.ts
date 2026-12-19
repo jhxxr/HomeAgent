@@ -47,6 +47,22 @@ function assertSourcesUnchanged(root: string, snapshots: WorkspaceGitSnapshot[])
   for (const snapshot of snapshots) assert.equal(git(root, 'rev-parse', '--verify', snapshot.ref), snapshot.commitOid);
 }
 
+test('planned writes constrain the full tree, not just the files named in a report', async t => {
+  const f = await fixture(t), input = await f.pin(), local = await f.task(input);
+  const scope = { ...local.options, input, writePaths: ['out'], taskId: 'write', executionId: randomUUID() };
+  await mkdir(path.join(local.root, 'out')); await writeFile(path.join(local.root, 'out', 'content.txt'), 'new');
+  await assert.rejects(captureWorkspaceOutput({ ...scope, paths: ['out/content.txt'] }), { code: 'workspace_write_scope' });
+  await writeFile(path.join(local.root, 'outside.txt'), 'unrelated');
+  await assert.rejects(fingerprintWorkspaceTree(scope), { code: 'workspace_write_scope' });
+  await assert.rejects(captureWorkspaceOutput(scope), { code: 'workspace_write_scope' });
+  assert.equal(git(f.root, 'for-each-ref', '--format=%(refname)', `refs/homeagent/workspaces/${f.workId}/r1/tasks`), '');
+  assert.equal(await readFile(path.join(local.root, 'outside.txt'), 'utf8'), 'unrelated');
+  await rm(path.join(local.root, 'outside.txt')); await rm(path.join(local.root, 'README.md'));
+  await assert.rejects(captureWorkspaceOutput(scope), { code: 'workspace_write_scope' });
+  await writeFile(path.join(local.root, 'README.md'), 'base\n');
+  assert.equal(contents(f.root, await captureWorkspaceOutput(scope), 'out/content.txt'), 'new');
+});
+
 // One composition test exercises actual registered worktrees and a dependent
 // worktree checked out at the combined commit, rather than a mocked filesystem.
 test('pinned worktrees and deterministic dependency composition preserve the dirty primary/index', async t => {
@@ -62,6 +78,7 @@ test('pinned worktrees and deterministic dependency composition preserve the dir
   assert.notEqual(a.root, b.root);
   assert.equal(git(a.root, 'rev-parse', 'HEAD'), base.commitOid); assert.equal(git(b.root, 'rev-parse', 'HEAD'), base.commitOid);
   await writeFile(path.join(a.root, 'a.txt'), 'module A\n'); await writeFile(path.join(b.root, 'b.txt'), 'module B\n');
+  await writeFile(path.join(a.root, 'README.md'), 'updated by A\n');
   await mkdir(path.join(a.root, 'z')); await writeFile(path.join(a.root, 'z', 'nested.txt'), 'nested A\n');
   await writeFile(path.join(b.root, 'z.txt'), 'file sorted before directory\n');
   const [outputA, outputB] = await Promise.all([
@@ -73,16 +90,27 @@ test('pinned worktrees and deterministic dependency composition preserve the dir
   assert.equal(first.status, 'composed'); assert.equal(second.status, 'composed');
   if (first.status !== 'composed' || second.status !== 'composed') return;
   assert.deepEqual(first, second); assert.deepEqual(first.snapshot.manifest.sources.map(item => item.taskId), ['A', 'B']);
+  assert.deepEqual(first.changes, [
+    { path: 'README.md', status: 'M' }, { path: 'a.txt', status: 'A' }, { path: 'b.txt', status: 'A' },
+    { path: 'z.txt', status: 'A' }, { path: 'z/nested.txt', status: 'A' },
+  ]);
+  assert.equal('changes' in first.snapshot, false, 'discovery data never changes Git identity');
   assert.equal(contents(f.root, first.snapshot, 'a.txt'), 'module A'); assert.equal(contents(f.root, first.snapshot, 'b.txt'), 'module B');
   const dependent = await f.task(first.snapshot);
   assert.equal(await readFile(path.join(dependent.root, 'a.txt'), 'utf8'), 'module A\n');
   assert.equal(await readFile(path.join(dependent.root, 'b.txt'), 'utf8'), 'module B\n');
   // A lexically earlier ID still follows its inputs in canonical topology.
   await writeFile(path.join(dependent.root, 'a.txt'), 'module A + dependent\n');
+  await rm(path.join(dependent.root, 'README.md'));
+  await rm(path.join(dependent.root, 'z.txt'));
   const outputC = await captureWorkspaceOutput({ ...dependent.options, input: first.snapshot, taskId: '0-dependent', executionId: randomUUID() });
   const final = await composeWorkspaceOutputs({ ...f.options, base, outputs: [outputC] });
   assert.equal(final.status, 'composed');
   if (final.status === 'composed') {
+    assert.deepEqual(final.changes, [
+      { path: 'README.md', status: 'D' }, { path: 'a.txt', status: 'A' }, { path: 'b.txt', status: 'A' },
+      { path: 'z/nested.txt', status: 'A' },
+    ], 'changes are relative to the pinned base, without reverted additions or operator files');
     assert.deepEqual(final.snapshot.manifest.sources.map(item => item.taskId), ['A', 'B', '0-dependent']);
     assert.equal(contents(f.root, final.snapshot, 'a.txt'), 'module A + dependent');
     assert.equal(contents(f.root, final.snapshot, 'b.txt'), 'module B');
@@ -98,6 +126,11 @@ test('pinned worktrees and deterministic dependency composition preserve the dir
 
 test('registered initial base stays pinned across primary branch moves and legacy registrations remain readable', async t => {
   const f = await fixture(t), base = await f.pin(), first = await f.task(base);
+  const assigned = { ...f.options, workId: f.workId, revision: 1, expectedBase: base };
+  assert.deepEqual(await pinWorkspaceBase(assigned), base);
+  await assert.rejects(pinWorkspaceBase({ ...assigned, expectedBase: { ...base, manifest: { ...base.manifest, revision: 2 } } }), { code: 'work_base_binding' });
+  await assert.rejects(pinWorkspaceBase({ ...assigned, revision: 2 }), { code: 'work_base_binding' });
+  assert.equal(git(f.root, 'for-each-ref', '--format=%(refname)', `refs/homeagent/workspaces/${f.workId}/r2`), '', 'never recreate a missing assigned base from HEAD');
   await writeFile(path.join(f.root, 'later.txt'), 'primary branch moved\n'); git(f.root, 'add', 'later.txt'); git(f.root, 'commit', '-m', 'Move primary');
   assert.deepEqual(await f.pin(), base);
   const second = await f.task(base);
@@ -266,15 +299,37 @@ test('whole allowed tree fingerprints bind verification to output without publis
     assert.ok(!(await readdir(path.join(a.root, '.homeagent'))).some(name => name.startsWith('workspace-git-')), 'fingerprinting must not allocate a temporary index');
   } });
   const first = await fingerprint();
+  const originalBlob = git(a.root, 'hash-object', '--no-filters', 'source.ts');
+  assert.throws(() => git(a.root, 'cat-file', '-e', originalBlob), 'a verification scan must not persist unverified source bytes');
   assert.equal(git(f.root, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/homeagent'), refs);
   await writeFile(path.join(a.root, '.homeagent', 'checkpoint.json'), 'private checkpoint\n');
   assert.deepEqual(await fingerprint(), first);
   await writeFile(path.join(a.root, 'source.ts'), 'export const value = 2;\n');
   const changed = await fingerprint();
   assert.notEqual(changed.treeOid, first.treeOid);
-  const output = await captureWorkspaceOutput({ ...a.options, input: base, taskId: 'verified', executionId: randomUUID() });
+  const capture = { ...a.options, input: base, taskId: 'verified', executionId: randomUUID() };
+  await assert.rejects(captureWorkspaceOutput({ ...capture, verifiedTreeOid: first.treeOid }), { code: 'verification_stale' });
+  assert.equal(git(f.root, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/homeagent'), refs, 'a stale capture must not consume the execution ref');
+  const output = await captureWorkspaceOutput({ ...capture, verifiedTreeOid: changed.treeOid });
   assert.equal(output.treeOid, changed.treeOid);
   assert.deepEqual(await readFile(indexPath), beforeIndex);
+});
+
+test('single-file delivery rejects ignored or mismatched artifacts before reserving the immutable output', async t => {
+  const f = await fixture(t), input = await f.pin(), a = await f.task(input);
+  const filename = 'result.txt', bytes = 'verified output\n';
+  const options = { ...a.options, input, taskId: 'single', executionId: randomUUID(), writePaths: [filename],
+    directFile: { path: filename, sha256: createHash('sha256').update(bytes).digest('hex') } };
+  await writeFile(path.join(a.root, filename), bytes);
+  const exclude = path.join(f.root, '.git', 'info', 'exclude');
+  const original = await readFile(exclude, 'utf8');
+  await writeFile(exclude, `${original}\nresult.txt\n`);
+  await assert.rejects(captureWorkspaceOutput(options), { code: 'direct_delivery_binding' });
+  await writeFile(exclude, original);
+  await assert.rejects(captureWorkspaceOutput({ ...options, directFile: { path: filename, sha256: '0'.repeat(64) } }), { code: 'direct_delivery_binding' });
+  assert.equal(git(f.root, 'for-each-ref', '--format=%(refname)', `refs/homeagent/workspaces/${f.workId}/r1/tasks`), '');
+  const final = await captureWorkspaceOutput(options);
+  assert.equal(contents(a.root, final, filename), bytes.trim());
 });
 
 test('SHA-256 repositories retain full object IDs through fingerprints, captures and compositions', async t => {

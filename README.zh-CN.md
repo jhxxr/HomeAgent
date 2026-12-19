@@ -38,7 +38,7 @@
 
 **Runner** 主动连接你部署的 **HomeAgent Server**，在开发机上调用已安装、已登录的 Claude Code、Codex 或 Pi。Server 负责排队、会话指针、审批、定时器、共享记忆和通知回执。本地 CLI 模式不需要在 Server 上配置模型 API 密钥；发送给外部模型服务的提示与工具结果仍会由该服务接收。
 
-> **工作空间入口**：控制台默认进入 **设备总览**，网页交办与追加要求统一在 **工作空间** 中进行。独立 Agent 页面已移除；项目绑定、共享记忆和定时计划在「设备与项目」，旧会话与未完成审批在「执行与输出」。工作空间保留完整方案、成果和待确认事项，最终成果须满足已保存的完成条件。详见 [更新日志](CHANGELOG.md) 和 [云助手接入流程](docs/CLIENTS.zh-CN.md)。
+> **多 Agent 协作**：在「工作空间」提交目标或手动制定方案。独立任务可以并行，写入范围重叠的任务依次执行。你可以查看阻塞原因、设置运行次数上限，追加要求时只重做受影响的任务，最终仍须完整验收。项目绑定在「设备与项目」，审批在「执行与输出」。详见 [更新日志](CHANGELOG.md) 和 [云助手接入流程](docs/CLIENTS.zh-CN.md)。
 
 ## 核心特性
 
@@ -117,7 +117,7 @@ Server 与 Runner 是两个独立的 npm 包：
 准备 Docker Engine、Docker Compose v2 和 Git，将你的域名解析到服务器并放行 TCP `80` / `443`。示例固定到一个已发布的标签，更新版本见 [GitHub Releases](https://github.com/jhxxr/HomeAgent/releases)。
 
 ```sh
-git clone --branch v2.4.0 --depth 1 https://github.com/jhxxr/HomeAgent.git
+git clone --branch v2.5.0 --depth 1 https://github.com/jhxxr/HomeAgent.git
 cd HomeAgent
 
 # 用容器生成管理员密码与会话密钥，无需在宿主机安装 Node.js。

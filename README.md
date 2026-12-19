@@ -38,7 +38,7 @@
 
 An outbound **Runner** connects to your **HomeAgent Server** and launches locally installed, signed-in Claude Code, Codex, or Pi. The Server queues work and keeps session pointers, approvals, timers, shared memory, and delivery records. In local CLI mode, the Server needs no model API key; the CLI's own model provider still receives the prompts and tool results it is sent.
 
-> **Workspace entry:** The Dashboard opens on **Device Overview**, with **Workspaces** as the browser entry for new work and revisions. The standalone Agent page has been removed. Manage project bindings, shared memory and schedules under **Devices & Projects**, and inspect old conversations or pending approvals under **Execution & Output**. Workspaces retain plans, artifacts and decisions; final results must satisfy their saved acceptance conditions. See the [release notes](CHANGELOG.md) and [cloud-client workflow](docs/CLIENTS.md).
+> **Multi-agent workspaces:** Start with a goal or a manual plan in **Workspaces**. Independent tasks can run in parallel; tasks that write to the same files run in sequence. Review blockers, set a run budget and revise affected tasks without skipping final verification. Manage project bindings under **Devices & Projects** and approvals under **Execution & Output**. See the [release notes](CHANGELOG.md) and [cloud-client workflow](docs/CLIENTS.md).
 
 ## Key Features
 
@@ -117,7 +117,7 @@ The basic sequence is **deploy the Server → pair a Runner → start a workspac
 Requires Docker Engine, Docker Compose v2, and Git. Point your domain at the server and allow inbound TCP `80` and `443`. The example pins a released tag; see [GitHub Releases](https://github.com/jhxxr/HomeAgent/releases) for newer versions.
 
 ```sh
-git clone --branch v2.4.0 --depth 1 https://github.com/jhxxr/HomeAgent.git
+git clone --branch v2.5.0 --depth 1 https://github.com/jhxxr/HomeAgent.git
 cd HomeAgent
 
 # Generate the administrator password and session secret without installing Node.js on the host.

@@ -2,8 +2,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, lstat, open, readFile, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { spawnOwnedProcess, stopOwnedProcess } from '../process-tree.js';
-import { localGitArgs, localGitEnvironment, localGitCheckoutOverrides } from './local-git.js';
+import { localGitCheckoutOverrides } from './local-git.js';
+import { gitOperation, runLocalGit } from './local-git-process.js';
 
 const REGISTRY_VERSION = 1;
 const COMMAND_TIMEOUT_MS = 20_000;
@@ -48,36 +48,8 @@ function delay(ms: number, signal?: AbortSignal) {
 
 async function runGit(cwd: string, args: string[], signal?: AbortSignal, timeoutMs = COMMAND_TIMEOUT_MS) {
   if (signal?.aborted) throw abortError(signal);
-  return new Promise<{ stdout: string; stderr: string; code: number }>((resolve, reject) => {
-    let stdout = Buffer.alloc(0), stderr = Buffer.alloc(0), failure: Error | undefined, terminating = false;
-    const child = spawnOwnedProcess('git', localGitArgs(args), {
-      cwd, shell: false, windowsHide: true, env: localGitEnvironment(),
-    });
-    const stop = (reason: Error) => {
-      if (terminating) return;
-      terminating = true;
-      failure = reason;
-      void stopOwnedProcess(child).catch(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
-    };
-    const timer = setTimeout(() => stop(new Error(`git ${args[0] ?? 'command'} timed out`)), timeoutMs);
-    const onAbort = () => stop(abortError(signal));
-    signal?.addEventListener('abort', onAbort, { once: true });
-    child.stdout?.on('data', (chunk: Buffer) => {
-      if (stdout.byteLength + chunk.byteLength > MAX_GIT_OUTPUT_BYTES) { stop(new Error('Git command output exceeds limit')); return; }
-      stdout = Buffer.concat([stdout, chunk]);
-    });
-    child.stderr?.on('data', (chunk: Buffer) => {
-      if (stderr.byteLength < 64 * 1024) stderr = Buffer.concat([stderr, chunk.subarray(0, 64 * 1024 - stderr.byteLength)]);
-    });
-    child.once('error', error => { failure ??= error; });
-    child.once('close', code => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      if (failure) { reject(failure); return; }
-      resolve({ stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8'), code: code ?? -1 });
-    });
-    if (signal?.aborted) onAbort();
-  });
+  const result = await runLocalGit(cwd, args, { signal, timeoutMs, maxBytes: MAX_GIT_OUTPUT_BYTES });
+  return { ...result, stdout: result.stdout.toString('utf8') };
 }
 
 async function requireGit(cwd: string, args: string[], signal?: AbortSignal) {
@@ -283,9 +255,9 @@ async function validateBaseCommit(projectRoot: string, commit: string, signal?: 
 }
 
 /** Inspect the original base without creating a registration or changing a worktree. */
-export async function inspectWorktreeBase(options: {
+export const inspectWorktreeBase = gitOperation(async (options: {
   projectRoot: string; stateDir: string; sessionId: string; resumePath?: string; signal?: AbortSignal;
-}): Promise<string | undefined> {
+}): Promise<string | undefined> => {
   z.string().uuid().parse(options.sessionId);
   const projectRoot = await canonicalProjectRoot(options.projectRoot, options.signal);
   const stateRoot = await ensureRealDirectory(path.resolve(options.stateDir), false);
@@ -295,9 +267,9 @@ export async function inspectWorktreeBase(options: {
   if (!registration) throw new Error('Worktree is not registered to this session');
   await validateRegisteredWorktree(registration, projectRoot, stateRoot, options.sessionId, options.resumePath ?? registration.worktreePath, options.signal);
   return registration.baseCommit === undefined ? undefined : validateBaseCommit(projectRoot, registration.baseCommit, options.signal);
-}
+});
 
-export async function prepareWorktree(options: PrepareWorktreeOptions): Promise<PreparedWorktree> {
+export const prepareWorktree = gitOperation(async (options: PrepareWorktreeOptions): Promise<PreparedWorktree> => {
   const input = z.object({
     projectRoot: z.string().min(1).max(8192), stateDir: z.string().min(1).max(8192), sessionId: z.string().uuid(),
     isolated: z.boolean(), resumePath: z.string().min(1).max(8192).optional(), branchName: z.string().min(1).max(256).optional(),
@@ -381,4 +353,4 @@ export async function prepareWorktree(options: PrepareWorktreeOptions): Promise<
       throw error;
     }
   } finally { await release(); }
-}
+});

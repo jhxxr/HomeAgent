@@ -163,6 +163,7 @@ test('initializes, injects and bounds the three shared memory files without over
   await writeFile(path.join(f.root, 'CLAUDE.md'), userInstructions);
   const initial = await ensureSharedMemory(f.root);
   assert.match(initial.index, /Shared project memory/);
+  assert.equal(initial.rawIndex, await readFile(path.join(f.root, '.homeagent', 'MEMORY.md'), 'utf8'));
   await writeSharedMemory(f.root, 'MEMORY.md', '# Durable memory\nRun the focused suite before commit.\n');
   await writeSharedMemory(f.root, 'env-gotchas.md', '# Environment\nUse the checked-in venv.\n');
   await writeSharedMemory(f.root, 'recent-alerts.md', '[]\n');

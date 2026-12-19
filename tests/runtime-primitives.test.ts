@@ -271,6 +271,8 @@ test('runtime config defaults disabled and secret values never serialize into AP
 
 test('runtime config rejects ambiguous enablement, unsafe URLs, missing active credentials and unbounded limits', () => {
   const invalid: Record<string, string>[] = [
+    { HOMEAGENT_MAX_CONCURRENT_RUNS: '49' }, { HOMEAGENT_MAX_CONCURRENT_RUNS_PER_DEVICE: '17' },
+    { HOMEAGENT_MAX_CONCURRENT_RUNS_PER_DEVICE: '0' },
     { HOMEAGENT_RUNTIME_ENABLED: 'yes' }, { HOMEAGENT_LLM_PROVIDER: 'unknown' },
     { HOMEAGENT_EXECUTION_MODE: 'legacy', HOMEAGENT_RUNTIME_ENABLED: 'true', HOMEAGENT_LLM_PROVIDER: 'anthropic', HOMEAGENT_LLM_MODEL: 'model' },
     { HOMEAGENT_EXECUTION_MODE: 'legacy', HOMEAGENT_RUNTIME_ENABLED: 'true', HOMEAGENT_LLM_PROVIDER: 'openai', HOMEAGENT_LLM_API_KEY: 'secret' },

@@ -11,8 +11,9 @@ import { loadRuntimeConfig } from '../src/runtime/config.js';
 import { hash, type ClientToken, type Device } from '../src/server/store.js';
 import type { Work, WorkRun, WorkResult } from '../src/shared/workspace.js';
 import { RUNNER_PROTOCOL } from '../src/shared/protocol.js';
-import { LOCAL_HARNESS_CAPABILITY, LOCAL_WORKSPACE_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, type RunExecute } from '../src/shared/protocol-v2.js';
+import { LOCAL_HARNESS_CAPABILITY, LOCAL_WORKSPACE_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, LOCAL_WORKSPACE_REVIEW_CAPABILITY, LOCAL_WORKSPACE_PLANNING_CAPABILITY, LOCAL_WORKSPACE_INCREMENTAL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, type RunExecute } from '../src/shared/protocol-v2.js';
 import type { WorkspaceGitReceipt } from '../src/shared/workspace-git.js';
+import { LOCAL_WORKSPACE_FAILOVER_CAPABILITY } from '../src/shared/protocol-v2.js';
 import { fixture, freePort, setDeviceProjects, waitFor } from './helpers.js';
 
 type PublicWork = Omit<Work, 'sessionId'>;
@@ -80,7 +81,7 @@ async function harness(t: TestContext) {
     goal: 'Produce a preview while preserving the original files.',
     plan: 'Inspect the saved sample, produce a preview, then verify the original files are unchanged.',
     constraints: ['Do not change original files.'],
-    acceptanceConditions: [{ id: 'preview', text: 'The preview is available and original files are unchanged.' }],
+    acceptanceConditions: [{ id: 'preview', text: 'The preview is available and original files are unchanged.', command: { executable: 'verify-preview', args: [] } }],
     tasks: [{ id: 'implement', title: 'Build and verify the preview', instructions: 'Follow the saved plan.', conditionIds: ['preview'] }],
     preferences: { allowedHarnesses: ['codex'], preferredHarness: 'codex', maxRuns: 4 },
   });
@@ -180,6 +181,43 @@ test('workspace acceptance: browser CSRF and MCP project/read-only grants apply 
   assert.equal(unchanged.work.revision, 1);
 });
 
+test('project queue survives restart; only a browser operator may reprioritize and inspect competing work', async t => {
+  const h = await harness(t), client = await h.connect();
+  const normal = await h.create('Standard assignment'), input = { ...h.plan('Background assignment'), priority: 'background' };
+  const other = await h.create('Different project', 1);
+  type Queued = WorkResponse & { work: { queue: { waiting: number; position: number; priority: string; version: number; capacity: { reason: string } } } };
+  const inspect = async (id: string) => (await h.request(`/api/workspaces/${id}`)).json() as Promise<Queued>;
+  const { work: background } = await (await h.request('/api/workspaces', input)).json() as Queued;
+  assert.equal(background.queue.position, 2); assert.equal(background.queue.priority, 'background');
+  assert.equal(background.queue.capacity.reason, 'unavailable');
+  assert.equal((await inspect(other.id)).work.queue.waiting, 1);
+  assert.equal((await h.request('/api/workspaces', { ...input, priority: 'high' })).status, 409);
+  await denied(client, 'handoff_work', { ...h.plan('Client cannot jump the queue'), priority: 'high' });
+  assert.equal('queue' in (await call<WorkResponse>(client, 'inspect_work', { workId: normal.id })).work, false);
+  const route = `/api/workspaces/${background.id}/priority`;
+  const edit = { expectedRevision: 1, expectedVersion: background.queue.version, requestKey: randomUUID(), priority: 'high' };
+  const noCsrf = { ...h.headers }; delete noCsrf['x-csrf-token'];
+  assert.equal((await fetch(h.base + route, { method: 'POST', headers: noCsrf, body: JSON.stringify(edit) })).status, 403);
+  assert.equal((await h.request(route, { ...edit, priority: 'unlimited' })).status, 400);
+  const saved = await (await h.request(route, edit)).json() as Queued;
+  assert.equal(saved.inserted, true); assert.equal(saved.work.queue.position, 1);
+  assert.equal((await inspect(normal.id)).work.queue.position, 2);
+  assert.equal((await h.request(route, { ...edit, priority: 'normal', requestKey: randomUUID() })).status, 409);
+  await h.restart();
+  const replay = await (await h.request(route, edit)).json() as Queued;
+  assert.equal(replay.inserted, false); assert.equal(replay.work.queue.priority, 'high'); assert.equal(replay.work.queue.position, 1);
+  assert.equal(replay.work.usage.runs, 0); assert.equal(replay.work.revision, 1);
+  assert.equal(replay.work.history.filter(item => item.kind === 'priority_changed').length, 1);
+  const peer = await protocolPeer(t, h);
+  for (const [index, id] of [background.id, normal.id, background.id, normal.id].entries()) {
+    const run = await waitFor(() => peer.runs[index]);
+    assert.equal(run.work?.workId, id); assert.equal(run.work?.delivery, index >= 2);
+    peer.complete(run, verifiedResult(run, id));
+  }
+  await settled(h, normal.id, 'completed'); await settled(h, background.id, 'completed');
+  assert.equal((await h.request(route, { ...edit, expectedVersion: replay.work.queue.version, requestKey: randomUUID() })).status, 409);
+});
+
 test('workspace acceptance: a handoff credential remains confined to one work even within the same project', async t => {
   const h = await harness(t), work = await h.create('Shared work'), sibling = await h.create('Private sibling work');
   const issued = await h.request(`/api/workspaces/${work.id}/access-token`, { name: 'Second cloud assistant', expiresDays: 1 });
@@ -213,7 +251,7 @@ test('workspace acceptance: a handoff credential remains confined to one work ev
 
 // A deterministic protocol peer tests the real Server/HTTP/MCP receipt path.
 // It does not invoke a model, execute verification commands or claim live-client acceptance.
-async function protocolPeer(t: TestContext, h: Awaited<ReturnType<typeof harness>>, harnesses: Array<'claude' | 'codex' | 'pi'> = ['codex']) {
+async function protocolPeer(t: TestContext, h: Awaited<ReturnType<typeof harness>>, harnesses: Array<'claude' | 'codex' | 'pi'> = ['codex'], reviews = false, planning = false, incremental = false, failover = false) {
   const deviceId = h.devices[0]!, token = randomUUID();
   const device = h.server.store.get<Device>('devices', deviceId)!;
   device.tokenHash = hash(token); h.server.store.put('devices', deviceId, device);
@@ -243,18 +281,23 @@ async function protocolPeer(t: TestContext, h: Awaited<ReturnType<typeof harness
   });
   await once(socket, 'open');
   send({ type: 'hello', protocol: RUNNER_PROTOCOL, name: 'Workspace protocol acceptance', platform: process.platform,
-    version: 'fixture', instanceId: randomUUID(), projects: [], capabilities: [LOCAL_HARNESS_CAPABILITY, LOCAL_WORKSPACE_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY] });
+    version: 'fixture', instanceId: randomUUID(), projects: [], capabilities: [LOCAL_HARNESS_CAPABILITY, LOCAL_WORKSPACE_CAPABILITY, LOCAL_WORKSPACE_PARALLEL_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, ...(reviews ? [LOCAL_WORKSPACE_REVIEW_CAPABILITY] : []), ...(planning ? [LOCAL_WORKSPACE_PLANNING_CAPABILITY] : []), ...(incremental ? [LOCAL_WORKSPACE_INCREMENTAL_CAPABILITY] : []), ...(failover ? [LOCAL_WORKSPACE_FAILOVER_CAPABILITY] : [])] });
   await waitFor(() => all.some(frame => frame.type === 'welcome'));
   await waitFor(() => h.server.store.get<Device>('devices', deviceId)?.permissionAppliedRevision === 0);
   send({ type: 'runner.hello', runnerId: deviceId, platform: process.platform,
     harnesses: harnesses.map(kind => ({ kind, executablePath: process.execPath, version: 'acceptance-fixture' })), workspaces: { workspace: h.root } });
   await waitFor(() => harnesses.every(kind => h.server.hub.localHarnessInfo(deviceId)?.harnesses.includes(kind)));
-  const complete = (frame: RunExecute, result: WorkResult, outcome: 'completed' | 'failed' | 'cancelled' = 'completed') => send({
-    type: 'run.finished', eventId: frame.eventId, sessionId: frame.sessionId,
-    outcome, finalText: 'Structured acceptance fixture receipt', workResult: result,
-    ...(result.status === 'completed' ? { workOutput: protocolOutput(frame, protocolBase(frame, bases)) } : {}),
-  });
-  return { runs, send, complete };
+  const complete = (frame: RunExecute, result: WorkResult, outcome: 'completed' | 'failed' | 'cancelled' = 'completed', workMetrics?: WorkRun['metrics']) => {
+    const output = result.status === 'completed' ? protocolOutput(frame, protocolBase(frame, bases)) : undefined;
+    if (output) bases.set(output.commitOid, output);
+    send({
+      type: 'run.finished', eventId: frame.eventId, sessionId: frame.sessionId,
+      outcome, finalText: 'Structured acceptance fixture receipt', workResult: result, workMetrics,
+      ...(frame.work?.reviewOnly ? { memoryIndex: 'Stale reviewer memory' } : {}),
+      ...(output ? { workOutput: output } : {}),
+    });
+  };
+  return { runs, send, complete, all };
 }
 
 // These are authenticated protocol fixture receipts, not claims that Git ran in this peer.
@@ -273,7 +316,7 @@ function protocolBase(frame: RunExecute, bases: Map<string, WorkspaceGitReceipt>
   const key = `${frame.work.workId}:${frame.work.revision}`;
   let base = bases.get(key);
   if (!base) {
-    const treeOid = hash(`base-tree:${frame.work.baseCommit ?? frame.work.workId}`).slice(0, 40);
+    const treeOid = bases.get(frame.work.baseCommit ?? '')?.treeOid ?? hash(`base-tree:${frame.work.baseCommit ?? frame.work.workId}`).slice(0, 40);
     base = protocolSnapshot(`refs/homeagent/workspaces/${frame.work.workId}/r${frame.work.revision}/base`, {
       version: 1, kind: 'base', workId: frame.work.workId, revision: frame.work.revision, treeOid,
       base: { commitOid: frame.work.baseCommit ?? '1'.repeat(40), treeOid },
@@ -288,14 +331,14 @@ function protocolOutput(frame: RunExecute, base: WorkspaceGitReceipt) {
   let input = base;
   if (frame.work.inputs.length) {
     const sources = frame.work.inputs.map(item => ({ ...protocolSource(item), taskId: item.manifest.taskId, executionId: item.manifest.executionId }));
-    const treeOid = hash(JSON.stringify(sources)).slice(0, 40);
+    const treeOid = frame.work.inputs.length === 1 ? frame.work.inputs[0]!.treeOid : hash(JSON.stringify(sources)).slice(0, 40);
     input = protocolSnapshot(`refs/homeagent/workspaces/${workId}/r${revision}/compositions/${hash(JSON.stringify(sources))}`, {
       version: 1, kind: 'composition', workId, revision, treeOid, base: protocolSource(base), sources,
     });
   }
   return protocolSnapshot(`refs/homeagent/workspaces/${workId}/r${revision}/tasks/${taskId}/executions/${executionId}`, {
     version: 1, kind: 'task', workId, revision, taskId, executionId,
-    treeOid: hash(`${executionId}:${taskId}`).slice(0, 40), base: protocolSource(base), input: protocolSource(input),
+    treeOid: frame.work.reviewOnly || frame.work.planOnly ? input.treeOid : hash(`${executionId}:${taskId}`).slice(0, 40), base: protocolSource(base), input: protocolSource(input),
   });
 }
 
@@ -307,7 +350,7 @@ function verifiedResult(frame: RunExecute, html: string, conditions = ['preview'
     status: 'completed', summary: 'Captured result and command verification receipt', questions: [],
     artifacts: [{ path: 'preview.html', title: 'Preview', mediaType: 'text/html', contentBase64: content.toString('base64'), bytes: content.length, sha256: hash(html) }],
     evidence: [{ id: 'check', conditionIds: conditions, summary: 'Protocol verification receipt', kind: 'command', passed: true,
-      sha256: hash(output), command: { executable: process.execPath, args: ['--version'], exitCode: 0, output } }],
+      sha256: hash(output), command: { executable: 'verify-preview', args: [], exitCode: 0, output } }],
   };
 }
 
@@ -319,6 +362,420 @@ async function settled(h: Awaited<ReturnType<typeof harness>>, id: string, statu
     return detail.work.status === status ? detail.work : undefined;
   }, 15_000);
 }
+
+test('workspace acceptance: project lessons survive restart but stay operator-only and require an exact command in the same project', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h);
+  const source = await h.create('Private source title'), path = `/api/workspaces/${source.id}/lessons`;
+  const first = await waitFor(() => peer.runs[0]); peer.complete(first, verifiedResult(first, 'source'));
+  const final = await waitFor(() => peer.runs[1]);
+  const body = { requestKey: randomUUID(), expectedRevision: 1, deliveryRunId: final.eventId,
+    conditionId: 'preview', kind: 'environment', note: 'Check the preview locale before rendering.' };
+  assert.equal((await h.request(path, body)).status, 409, 'an unfinished final check cannot be a source');
+  peer.complete(final, verifiedResult(final, 'published'));
+  await settled(h, source.id, 'completed');
+  assert.equal((await h.request(path, { ...body, deliveryRunId: first.eventId })).status, 409);
+  assert.equal((await h.request(path, { ...body, expectedRevision: 2 })).status, 409);
+  assert.equal((await h.request(path, { ...body, note: '中'.repeat(401) })).status, 400);
+  const noCsrf = { ...h.headers }; delete noCsrf['x-csrf-token'];
+  assert.equal((await fetch(h.base + path, { method: 'POST', headers: noCsrf, body: JSON.stringify(body) })).status, 403);
+  const receipt = { id: body.requestKey, inserted: true, active: true };
+  assert.deepEqual(await (await h.request(path, body)).json(), receipt);
+  assert.equal((await h.request(path, { ...body, note: 'different' })).status, 409);
+  assert.equal((await h.request(path, { ...body, requestKey: randomUUID() })).status, 409);
+  await h.restart();
+  assert.deepEqual(await (await h.request(path, body)).json(), { ...receipt, inserted: false });
+  const inspect = async (id: string) => (await h.request(`/api/workspaces/${id}`)).json() as Promise<{
+    projectLessons?: { eligible: string[]; enabled: boolean; entries: Array<{ note: string; selected: boolean }> };
+  }>;
+  const { projectLessons } = await inspect(source.id);
+  assert.deepEqual(projectLessons?.eligible, ['preview']);
+  assert.equal(projectLessons?.entries[0]?.note, body.note);
+  const cloud = await h.connect();
+  await denied(cloud, 'handoff_work', { ...h.plan('Do not enable from MCP'), useProjectLessons: true });
+  const external = await call<WorkResponse>(cloud, 'inspect_work', { workId: source.id });
+  assert.ok(!('projectLessons' in external)); assert.ok(!JSON.stringify(external).includes(body.note));
+  assert.ok(!JSON.stringify(h.server.store.audits(100)).includes(body.note));
+  const createOpted = async (title: string, project = 0, args: string[] = []) => {
+    const plan = h.plan(title, project);
+    const response = await h.request('/api/workspaces', { ...plan, useProjectLessons: true,
+      acceptanceConditions: [{ ...plan.acceptanceConditions[0], command: { executable: 'verify-preview', args } }] });
+    assert.equal(response.status, 201, await response.clone().text());
+    return (await response.json() as WorkResponse).work.id;
+  };
+  const other = await createOpted('Same path, different device', 1);
+  assert.deepEqual((await inspect(other)).projectLessons?.entries, []);
+  assert.equal((await h.request(`/api/workspaces/${other}/lessons/${receipt.id}/revoke`, {})).status, 404);
+  const withdrawn = { ...body, requestKey: randomUUID(), note: 'This was withdrawn while offline.' };
+  assert.equal((await h.request(path, withdrawn)).status, 200);
+  const next = await createOpted('New work');
+  await h.restart();
+  assert.equal((await inspect(next)).projectLessons?.entries.filter(item => item.selected).length, 2);
+  assert.equal((await h.request(`/api/workspaces/${next}/lessons/${withdrawn.requestKey}/revoke`, {})).status, 200);
+  const scoped = await (await h.request(`/api/workspaces/${next}/access-token`, { name: 'Work-only', expiresDays: 1 })).json() as { token: string };
+  const delegated = await call<WorkResponse>(await h.connect(scoped.token), 'inspect_work', { workId: next });
+  assert.ok(!JSON.stringify(delegated).includes(body.note)); assert.ok(!('projectLessons' in delegated));
+  const resumed = await protocolPeer(t, h);
+  const writer = await waitFor(() => resumed.runs[0]);
+  assert.equal(writer.work?.workId, next); assert.ok(writer.prompt.includes(body.note));
+  assert.ok(!writer.prompt.includes(withdrawn.note), 'revoking a selected note before dispatch must take effect');
+  assert.doesNotMatch(writer.prompt, /Private source title|Protocol fixture: verification succeeded/);
+  resumed.complete(writer, verifiedResult(writer, 'new'));
+  const verify = await waitFor(() => resumed.runs[1]);
+  assert.equal(verify.work?.delivery, true); assert.ok(!verify.prompt.includes(body.note));
+  resumed.complete(verify, verifiedResult(verify, 'verified again'));
+  const delivered = await settled(h, next, 'completed');
+  assert.ok(delivered.evidence.some(item => item.runId === verify.eventId && item.passed));
+  const changed = await createOpted('Different arguments', 0, ['--different']);
+  assert.equal((await inspect(changed)).projectLessons?.entries[0]?.selected, false);
+  const different = await waitFor(() => resumed.runs[2]);
+  assert.equal(different.work?.workId, changed); assert.ok(!different.prompt.includes(body.note));
+  const completeDifferent = (frame: RunExecute) => {
+    const result = verifiedResult(frame, 'different arguments');
+    result.evidence[0]!.command!.args = ['--different'];
+    resumed.complete(frame, result);
+  };
+  completeDifferent(different); completeDifferent(await waitFor(() => resumed.runs[3]));
+  await settled(h, changed, 'completed');
+  const stop = `${path}/${receipt.id}/revoke`;
+  for (let attempt = 0; attempt < 2; attempt++) assert.deepEqual(await (await h.request(stop, {})).json(), { id: receipt.id, active: false });
+  assert.deepEqual(await (await h.request(path, body)).json(), { ...receipt, inserted: false, active: false });
+  assert.deepEqual((await inspect(next)).projectLessons?.entries, []);
+  const scope = h.server.runtime.store.getScope(source.scopeKey)!;
+  h.server.runtime.store.upsertScope({ ...scope, enabled: false });
+  assert.equal((await inspect(next)).projectLessons, undefined);
+  assert.equal((await h.request(path, body)).status, 409);
+});
+
+test('workspace acceptance: economy pauses before an unfunded correction; only a guarded browser increase can continue it', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h, ['codex', 'pi'], true), cloud = await h.connect();
+  const plan = h.plan('Budgeted review');
+  const { work } = await call<WorkResponse>(cloud, 'handoff_work', { ...plan,
+    tasks: [{ ...plan.tasks[0], reviewHarness: 'pi' }],
+    preferences: { economy: true, preferredHarness: 'codex', allowedHarnesses: ['codex', 'pi'], maxRuns: 3 } });
+  const writer = await waitFor(() => peer.runs[0]); peer.complete(writer, verifiedResult(writer, 'before'));
+  const review = await waitFor(() => peer.runs[1]);
+  assert.equal(review.work?.reviewOnly, true); assert.equal(review.harness, 'pi');
+  const verdict = verifiedResult(review, 'before', []);
+  verdict.evidence = [{ id: 'file', conditionIds: [], summary: 'Checked original output', kind: 'file',
+    passed: true, path: 'preview.html', sha256: hash('before') }];
+  verdict.review = { verdict: 'changes_requested', findings: ['Fix the total'] };
+  peer.complete(review, verdict);
+  const stopped = await settled(h, work.id, 'budget_exhausted');
+  assert.equal(stopped.usage.runs, 2); assert.equal(stopped.published, undefined);
+  const route = `/api/workspaces/${work.id}/budget`, body = { requestKey: randomUUID(), expectedRevision: 1, expectedMaxRuns: 3, expectedRuns: 2, maxRuns: 4 };
+  const noCsrf = { ...h.headers }; delete noCsrf['x-csrf-token'];
+  assert.equal((await fetch(h.base + route, { method: 'POST', headers: noCsrf, body: JSON.stringify(body) })).status, 403);
+  assert.equal((await h.request(route, { ...body, expectedRuns: 1 })).status, 409);
+  assert.equal((await h.request(route, { ...body, maxRuns: 2 })).status, 400);
+  await denied(cloud, 'revise_work', { requestKey: randomUUID(), workId: work.id, expectedRevision: 1,
+    request: 'Raise cap without the operator', preferences: { ...stopped.preferences, maxRuns: 6 } });
+  assert.equal(peer.runs.length, 2);
+  await h.restart();
+  const recovered = await call<{ work: PublicWork & { runBudget: { spare: number } } }>(await h.connect(), 'inspect_work', { workId: work.id });
+  assert.equal(recovered.work.runBudget.spare, -1);
+  assert.equal((await h.request(route, body)).status, 200);
+  const replay = await (await h.request(route, body)).json() as WorkResponse;
+  assert.equal(replay.inserted, false); assert.equal(replay.work.revision, 1); assert.equal(replay.work.preferences.maxRuns, 4);
+  const resumed = await protocolPeer(t, h, ['codex', 'pi'], true);
+  const fix = await waitFor(() => resumed.runs[0]);
+  assert.match(fix.work!.taskId, /^integrate_/); assert.match(fix.prompt, /Fix the total/);
+  resumed.complete(fix, verifiedResult(fix, 'fixed'));
+  const delivery = await waitFor(() => resumed.runs[1]); assert.equal(delivery.work?.delivery, true);
+  resumed.complete(delivery, verifiedResult(delivery, 'verified'));
+  const done = await settled(h, work.id, 'completed');
+  assert.equal(done.usage.runs, 4); assert.equal(done.revision, 1);
+  assert.equal(done.history.filter(item => item.kind === 'budget_increased').length, 1);
+  assert.equal(done.tasks.find(task => task.reviewFor)?.attempts, 1);
+});
+
+test('workspace acceptance: goal-only MCP handoff plans once, isolates parallel roots, serializes overlapping paths and verifies the actual delivery', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h, ['codex'], true, true), cloud = await h.connect();
+  const input = { scopeKey: h.scopeKeys[0]!, requestKey: randomUUID(), goal: 'Build an export page', planning: {} };
+  assert.equal(h.server.runtime.state().scopeEngines.find(item => item.scopeKey === input.scopeKey)?.planningAvailable, true);
+  const handoff = (await cloud.listTools()).tools.find(tool => tool.name === 'handoff_work')!;
+  assert.deepEqual(handoff.inputSchema.required, ['scopeKey', 'requestKey', 'goal'], 'discovery must not require server-supplied defaults');
+  assert.ok(handoff.inputSchema.properties?.planning);
+  const runners = await call<Array<{ scopes: Array<{ scope_key: string; planningAvailable: boolean }> }>>(cloud, 'list_runners', {});
+  assert.equal(runners.flatMap(item => item.scopes).find(item => item.scope_key === input.scopeKey)?.planningAvailable, true);
+  const { work } = await call<WorkResponse>(cloud, 'handoff_work', input);
+  const planner = await waitFor(() => peer.runs[0]);
+  assert.equal(planner.work?.planOnly, true); assert.equal(planner.readOnly, true);
+  assert.equal(planner.work?.automation, undefined); assert.deepEqual(planner.work?.declaredChecks, []);
+  assert.equal(planner.work?.taskId, '__plan'); assert.deepEqual(planner.work.inputs, []);
+  assert.match(planner.prompt, /Build an export page/); assert.equal(work.acceptanceConditions[0]?.verification, 'artifact');
+  const requestId = randomUUID();
+  peer.send({ type: 'run.bridge_request', eventId: planner.eventId, sessionId: planner.sessionId, scopeKey: planner.scopeKey,
+    requestId, action: { kind: 'delegate_peer', targetHarness: 'codex', prompt: 'Bypass the planner' } });
+  const denied = await waitFor(() => peer.all.find(item => item.type === 'run.bridge_response' && item.requestId === requestId));
+  assert.equal(denied.ok, false);
+  assert.equal(peer.runs.length, 1);
+  const proposal: WorkResult = { workId: work.id, revision: 1, taskId: '__plan', status: 'completed', summary: 'Build data and UI separately',
+    modules: [
+      { id: 'data', title: 'Export data', instructions: 'Define format', writePaths: ['src/data'], dependsOn: [], conditionIds: [] },
+      { id: 'csv', title: 'CSV', instructions: 'Write CSV', writePaths: ['src/data/export.ts'], dependsOn: [], conditionIds: [] },
+      { id: 'page', title: 'Export page', instructions: 'Write page', writePaths: ['preview.html'], dependsOn: [], conditionIds: ['goal'] },
+    ], evidence: [], artifacts: [], questions: [] };
+  peer.complete(planner, proposal);
+  const data = await waitFor(() => peer.runs.find(run => run.work?.taskId === 'data'));
+  const page = await waitFor(() => peer.runs.find(run => run.work?.taskId === 'page'));
+  assert.notEqual(data.sessionId, page.sessionId); assert.equal(peer.runs.length, 3);
+  assert.deepEqual(data.work?.writePaths, ['src/data']); assert.deepEqual(page.work?.inputs, []);
+  assert.equal(data.work?.base?.treeOid, page.work?.base?.treeOid);
+  assert.equal((await call<WorkResponse>(cloud, 'handoff_work', input)).inserted, false);
+  const snapshot = await call<{ revisionPlans: Array<{ plan: { generatedPlan: { modules: unknown[] } } }> }>(cloud, 'inspect_work', { workId: work.id });
+  assert.equal(snapshot.revisionPlans[0]!.plan.generatedPlan.modules.length, 3);
+  peer.complete(data, { ...verifiedResult(data, 'schema', []), summary: 'data contract: format v1' });
+  const csv = await waitFor(() => peer.runs.find(run => run.work?.taskId === 'csv'));
+  assert.deepEqual(csv.work?.inputs.map(item => item.manifest.taskId), ['data']); assert.match(csv.prompt, /data contract: format v1/);
+  const fileResult = (run: RunExecute, text: string) => ({ ...verifiedResult(run, text, []), evidence: [{
+    id: 'export', conditionIds: ['goal'], kind: 'file' as const, summary: 'Export page', path: 'preview.html', sha256: hash(text), passed: true,
+  }] });
+  peer.complete(page, fileResult(page, 'interface')); peer.complete(csv, verifiedResult(csv, 'csv', []));
+  const delivery = await waitFor(() => peer.runs.find(run => run.work?.delivery));
+  assert.deepEqual(delivery.work?.inputs.map(item => item.manifest.taskId), ['csv', 'page']);
+  assert.deepEqual(delivery.work?.writePaths, ['src/data', 'src/data/export.ts', 'preview.html']);
+  peer.complete(delivery, fileResult(delivery, 'candidate'));
+  const pending = await settled(h, work.id, 'blocked');
+  assert.equal(pending.published, undefined); assert.equal(pending.usage.runs, 5);
+  const response = await h.request(`/api/workspaces/${work.id}/decisions/${pending.decisions.find(item => item.acceptance)!.id}/resolve`,
+    { expectedRevision: 1, requestKey: randomUUID(), answer: '确认通过' });
+  assert.equal(response.status, 200);
+  const accepted = await settled(h, work.id, 'completed');
+  await call(cloud, 'revise_work', { workId: work.id, requestKey: randomUUID(), expectedRevision: 1, request: 'Change one label' });
+  const revised = await waitFor(() => peer.runs.find(run => run.work?.revision === 2));
+  assert.equal(revised.work?.planOnly, true); assert.equal(revised.work?.baseCommit, accepted.published?.commitOid);
+  assert.match(revised.prompt, /Change one label/);
+  assert.equal(revised.work?.incrementalCandidates, undefined); assert.doesNotMatch(revised.prompt, /previousDelivery/);
+});
+
+test('adaptive MCP routing spreads parallel modules, chooses an independent verifier and pins the next scoped revision', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h, ['codex', 'pi', 'claude'], true, true, true), cloud = await h.connect();
+  const plan = h.plan('Incremental export'), { work } = await call<WorkResponse>(cloud, 'handoff_work', {
+    ...plan, tasks: undefined, planning: {}, preferences: { routing: 'adaptive', allowedHarnesses: ['codex', 'pi', 'claude'], maxRuns: 12 },
+  });
+  const next = (index: number) => waitFor(() => peer.runs[index]);
+  const planner = await next(0);
+  const proposal: WorkResult = { workId: work.id, revision: 1, taskId: '__plan', status: 'completed', summary: 'Separate modules', modules: [
+    { id: 'data', title: 'Data', instructions: 'Prepare data', dependsOn: [], writePaths: ['src/data'], conditionIds: [] },
+    { id: 'page', title: 'Page', instructions: 'Prepare page', dependsOn: [], writePaths: ['preview.html'], conditionIds: ['preview'] },
+  ], evidence: [], questions: [], artifacts: [] };
+  peer.complete(planner, proposal);
+  const a = await next(1), b = await next(2);
+  assert.notEqual(a.harness, b.harness);
+  for (const run of [a, b]) peer.complete(run, verifiedResult(run, 'module', run.work?.taskId === 'page' ? ['preview'] : []));
+  const final = await next(3);
+  assert.ok(![a.harness, b.harness].includes(final.harness));
+  peer.complete(final, verifiedResult(final, 'published'));
+  const accepted = await settled(h, work.id, 'completed');
+  assert.equal(accepted.tasks.find(task => task.id === '__delivery')?.route?.reason, 'independent');
+  const detail = await call<WorkResponse & { runs: WorkRun[] }>(cloud, 'inspect_work', { workId: work.id });
+  assert.equal(detail.runs.find(item => item.eventId === b.eventId)?.route?.reason, 'load');
+  assert.ok(detail.runs.every(run => !run.sessionId && run.verified === true));
+  const settings = { workId: work.id, expectedRevision: 1, requestKey: 'pin-preference', request: 'Change future engine', preferencesOnly: { expectedVersion: 0 },
+    preferences: { ...accepted.preferences, preferredHarness: 'pi', model: 'fixture/pi' } };
+  const saved = await call<WorkResponse>(cloud, 'revise_work', settings);
+  assert.equal(saved.work.preferencesVersion, 1); assert.equal(saved.work.revision, 1); assert.equal(saved.work.status, 'completed');
+  assert.equal(peer.runs.length, 4);
+  await denied(cloud, 'revise_work', { ...settings, requestKey: 'stale-version' });
+  await call(cloud, 'revise_work', { workId: work.id, expectedRevision: 1, requestKey: 'new-label', request: 'Rename the button' });
+  const replan = await next(4);
+  assert.deepEqual(replan.work?.incrementalCandidates, ['data', 'page']); assert.match(replan.prompt, /previousDelivery/);
+  assert.equal(replan.harness, 'pi'); assert.equal(replan.model, 'fixture/pi');
+  peer.complete(replan, { ...proposal, revision: 2, modules: undefined, affectedTaskIds: ['page'] });
+  const page = await next(5);
+  assert.equal(page.work?.taskId, 'page'); assert.deepEqual(page.work.inputs, []); assert.deepEqual(page.work.writePaths, ['preview.html']);
+  assert.equal(page.work.base?.treeOid, accepted.published!.treeOid);
+  peer.complete(page, verifiedResult(page, 'new page'));
+  const final2 = await next(6);
+  assert.equal(final2.harness, 'pi'); assert.deepEqual(final2.work?.inputs.map(input => input.manifest.taskId), ['page']);
+  assert.deepEqual(final2.work?.writePaths, ['preview.html']); peer.complete(final2, verifiedResult(final2, 'new published version'));
+  const done = await settled(h, work.id, 'completed');
+  assert.deepEqual(done.incremental?.reusedTaskIds, ['data']); assert.equal(done.usage.runs, 7);
+  assert.equal(done.delivery?.runId, final2.eventId);
+});
+
+for (const by of ['latency', 'tokens'] as const) test(`adaptive dispatch uses settled ${by} measurements and preserves its explanation across restart`, async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h, ['codex', 'pi']), client = await h.connect();
+  const engines = ['codex', 'pi', 'codex', 'pi'];
+  const sources = engines.map((harness, i) => ({ id: `source${i}`, title: `Module ${i}`, instructions: 'Supply a preview component', harness }));
+  const { work } = await call<WorkResponse>(client, 'handoff_work', {
+    ...h.plan('Measured scheduling'), preferences: { routing: 'adaptive', allowedHarnesses: ['codex', 'pi'], maxConcurrentTasks: 1, maxRuns: 6 },
+    tasks: [...sources, { id: 'combine', title: 'Combine', instructions: 'Combine the components', dependsOn: sources.map(item => item.id), conditionIds: ['preview'] }],
+  });
+  for (const [i, harness] of engines.entries()) {
+    const run = await waitFor(() => peer.runs[i]);
+    assert.equal(run.harness, harness, 'explicit assignments must win even once a history exists');
+    peer.complete(run, verifiedResult(run, `component${i}`, []), 'completed', {
+      kind: 'adapter', adapterMs: by === 'latency' && harness === 'pi' ? 1100 : 4000, promptBytes: 3500,
+      usage: { inputTokens: by === 'tokens' && harness === 'pi' ? 800 : 2100, outputTokens: 100 },
+    });
+  }
+  const chosen = await waitFor(() => peer.runs[4]);
+  assert.equal(chosen.harness, 'pi'); assert.equal(chosen.work?.taskId, 'combine');
+  assert.doesNotMatch(chosen.prompt, /medianMs|medianTokens|promptBytes|selection":/);
+  const selected = h.server.runtime.workspaces.store.run(chosen.eventId)!.route!;
+  assert.equal(selected.reason, by); assert.equal(selected.selection?.by, by);
+  assert.deepEqual(selected.selection?.candidates.map(item => [item.harness, item.passed, item.measured]), [['codex', 2, 2], ['pi', 2, 2]]);
+  assert.deepEqual(h.server.runtime.workspaces.store.route(chosen.eventId, ['pi', 'codex'], 'pi'), selected);
+  peer.complete(chosen, verifiedResult(chosen, 'combined'), 'completed', {
+    kind: 'adapter', adapterMs: 90000, promptBytes: 3800, usage: { inputTokens: 50000, outputTokens: 500 },
+  });
+  const final = await waitFor(() => peer.runs[5]);
+  assert.equal(final.work?.delivery, true);
+  peer.complete(final, verifiedResult(final, 'published'));
+  const settledWork = await settled(h, work.id, 'completed');
+  assert.equal(settledWork.usage.runs, 6, 'the policy must not dispatch exploratory calls');
+  await h.restart();
+  const saved = await call<WorkResponse & { runs: WorkRun[] }>(await h.connect(), 'inspect_work', { workId: work.id });
+  assert.deepEqual(saved.work.tasks.find(item => item.id === 'combine')?.route, selected);
+  assert.deepEqual(saved.runs.find(run => run.eventId === chosen.eventId)?.route, selected);
+});
+
+test('workspace acceptance: a Runner without planning support receives no writable fallback', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h);
+  const input = { scopeKey: h.scopeKeys[0], requestKey: randomUUID(), goal: 'Do not downgrade', planning: {} };
+  const response = await h.request('/api/workspaces', input);
+  assert.equal(response.status, 201);
+  const work = await settled(h, (await response.json() as WorkResponse).work.id, 'stalled');
+  assert.match(work.tasks[0]!.lastFailure!, /Upgrade/);
+  assert.equal(peer.runs.length, 0);
+});
+
+test('workspace acceptance: a scoped but older Runner must not receive direct delivery as an ordinary writer', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h, ['codex'], true, true, true);
+  const plan = h.plan('Direct result');
+  const scope = h.server.runtime.state().scopeEngines.find(item => item.scopeKey === plan.scopeKey)!;
+  assert.equal(scope.planningAvailable, true); assert.equal(scope.directDeliveryAvailable, false);
+  const response = await h.request('/api/workspaces', { ...plan, directDelivery: true,
+    acceptanceConditions: [{ id: 'preview', text: 'File exists', verification: 'artifact', artifactPath: 'preview.html' }],
+    tasks: [{ ...plan.tasks[0], conditionIds: ['preview'], writePaths: ['preview.html'] }] });
+  assert.equal(response.status, 201, await response.clone().text());
+  const work = await settled(h, (await response.json() as WorkResponse).work.id, 'stalled');
+  assert.match(work.tasks[0]!.lastFailure!, /Upgrade.*direct/i);
+  assert.equal(peer.runs.length, 0); assert.equal(work.published, undefined);
+});
+
+test('MCP correction rechecks retain the reviewer after a budget pause and restart, without delegating delivery authority', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h, ['codex', 'claude'], true), client = await h.connect();
+  const spec = h.plan('Recheck before releasing a dependent');
+  const preferences = { ...spec.preferences, recheckFixes: true, allowedHarnesses: ['codex', 'claude'], maxRuns: 5 };
+  await denied(client, 'handoff_work', { ...spec, preferences });
+  const { work } = await call<WorkResponse>(client, 'handoff_work', {
+    ...spec, preferences, tasks: [{ ...spec.tasks[0], reviewHarness: 'claude' },
+      { id: 'consumer', title: 'Consume', instructions: 'Use the output', dependsOn: ['implement'] }],
+  });
+  const vote = (frame: RunExecute, text: string, pass = false) => {
+    const receipt = verifiedResult(frame, text, []);
+    receipt.review = pass ? { verdict: 'pass' } : { verdict: 'changes_requested', findings: ['Missing header'] };
+    receipt.evidence = [{ id: pass ? 'finding_1' : 'source', kind: 'file', conditionIds: [], passed: true,
+      path: 'preview.html', sha256: hash(text), summary: pass ? 'Header present' : 'Header absent' }];
+    return receipt;
+  };
+  const first = await waitFor(() => peer.runs[0]); peer.complete(first, verifiedResult(first, 'draft'));
+  const review = await waitFor(() => peer.runs[1]); peer.complete(review, vote(review, 'draft'));
+  const paused = await settled(h, work.id, 'budget_exhausted');
+  assert.equal(paused.usage.runs, 2); assert.equal(peer.runs.length, 2);
+  assert.ok(paused.tasks.some(task => task.recheckOf === review.work?.taskId));
+  await h.restart();
+  const cloud = await h.connect();
+  await denied(cloud, 'revise_work', { workId: work.id, expectedRevision: 1, requestKey: randomUUID(),
+    request: 'Skip mandatory checks', preferences: { ...preferences, recheckFixes: undefined } });
+  const increased = await h.request(`/api/workspaces/${work.id}/budget`, { requestKey: randomUUID(), expectedRevision: 1,
+    expectedMaxRuns: 5, expectedRuns: 2, maxRuns: 6 });
+  assert.equal(increased.status, 200, await increased.text());
+  const resumed = await protocolPeer(t, h, ['codex', 'claude'], true);
+  const fix = await waitFor(() => resumed.runs[0]); assert.match(fix.work!.taskId, /^integrate_/);
+  resumed.complete(fix, { ...verifiedResult(fix, 'fixed'), summary: 'The header is restored' });
+  const check = await waitFor(() => resumed.runs[1]);
+  assert.equal(check.harness, 'claude'); assert.ok(check.readOnly && check.work?.reviewOnly);
+  assert.notEqual(check.sessionId, review.sessionId); assert.notEqual(check.sessionId, fix.sessionId);
+  assert.equal(check.work.automation, undefined); assert.deepEqual(check.work.declaredChecks, []);
+  assert.deepEqual(check.work.inputs.map(item => item.manifest.taskId), [fix.work!.taskId]);
+  assert.match(check.prompt, /finding_1/); assert.match(check.prompt, /Missing header/);
+  resumed.complete(check, vote(check, 'fixed', true));
+  const consumer = await waitFor(() => resumed.runs[2]);
+  assert.equal(consumer.work?.taskId, 'consumer');
+  assert.deepEqual(consumer.work.inputs.map(item => item.manifest.taskId), [check.work.taskId]);
+  assert.match(consumer.prompt, /The header is restored/); assert.doesNotMatch(consumer.prompt, /Missing header/);
+  resumed.complete(consumer, verifiedResult(consumer, 'consumer', []));
+  const final = await waitFor(() => resumed.runs[3]);
+  const current = await call<{ work: PublicWork & { reviewQuality: { confirmed: number; score: number } } }>(cloud, 'inspect_work', { workId: work.id });
+  assert.equal(current.work.reviewQuality.confirmed, 1); assert.equal(current.work.reviewQuality.score, 100);
+  assert.equal(current.work.published, undefined); assert.notEqual(current.work.status, 'completed');
+  assert.equal(final.work?.delivery, true); resumed.complete(final, verifiedResult(final, 'published'));
+  const done = await settled(h, work.id, 'completed');
+  assert.equal(done.usage.runs, 6); assert.equal(done.delivery?.runId, final.eventId);
+});
+
+test('workspace acceptance: an explicit review gates the consumer and supplies the corrected source and handoff', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h, ['codex', 'claude'], true), cloud = await h.connect();
+  h.server.runtime.config.safeTestAliases = ['verify-preview'];
+  const plan = h.plan('Review an API before using it');
+  const { work } = await call<WorkResponse>(cloud, 'handoff_work', {
+    ...plan, preferences: { ...plan.preferences, allowedHarnesses: ['codex', 'claude'], maxRuns: 5 },
+    tasks: [{ ...plan.tasks[0], reviewHarness: 'claude' }, { id: 'web', title: 'Web', instructions: 'Use the API', dependsOn: ['implement'] }],
+  });
+  const next = (index: number) => waitFor(() => peer.runs[index]);
+  const first = await next(0);
+  assert.deepEqual(first.work?.declaredChecks, [plan.acceptanceConditions[0]!.command]);
+  peer.complete(first, { ...verifiedResult(first, 'first'), summary: 'PRE_FIX_DESCRIPTION' });
+  const review = await next(1);
+  assert.match(review.prompt, /PRE_FIX_DESCRIPTION/);
+  assert.equal(review.work?.reviewOnly, true); assert.equal(review.harness, 'claude'); assert.equal(review.readOnly, true);
+  assert.equal(review.work?.automation, undefined); assert.deepEqual(review.work?.declaredChecks, []);
+  const verdict = verifiedResult(review, 'first', []);
+  verdict.evidence = [{ id: 'source', kind: 'file', conditionIds: [], summary: 'Observed source', path: 'preview.html', sha256: hash('first'), passed: true }];
+  verdict.review = { verdict: 'changes_requested', findings: ['Missing export column'] };
+  peer.complete(review, verdict);
+  const fix = await next(2);
+  assert.match(fix.work!.taskId, /^integrate_/); assert.equal(fix.harness, 'codex'); assert.match(fix.prompt, /Missing export column/);
+  assert.match(fix.prompt, /PRE_FIX_DESCRIPTION/);
+  assert.notEqual(fix.memoryIndex, 'Stale reviewer memory');
+  peer.complete(fix, { ...verifiedResult(fix, 'fixed'), summary: 'Corrected API delivered' });
+  const web = await next(3);
+  assert.equal(web.work?.taskId, 'web'); assert.match(web.prompt, /Corrected API delivered/);
+  assert.doesNotMatch(web.prompt, /PRE_FIX_DESCRIPTION|verify-preview/);
+  assert.match(web.prompt, /Missing export column/);
+  assert.ok(web.prompt.includes(`"correctedBy":"${fix.work!.taskId}"`));
+  assert.ok(web.prompt.includes(plan.acceptanceConditions[0]!.text));
+  assert.deepEqual(web.work?.declaredChecks, [], 'an unrelated consumer never inherits another module’s automatic check');
+  assert.deepEqual(web.work?.inputs.map(item => item.manifest.taskId), [fix.work!.taskId]);
+  peer.complete(web, verifiedResult(web, 'page', []));
+  const final = await next(4); assert.equal(final.work?.delivery, true);
+  assert.match(final.prompt, /verify-preview/);
+  assert.deepEqual(final.work?.inputs.map(item => item.manifest.taskId), ['web']);
+  peer.complete(final, verifiedResult(final, 'all done'));
+  assert.equal((await settled(h, work.id, 'completed')).usage.runs, 5);
+});
+
+test('workspace acceptance: a prior Runner cannot silently downgrade an explicitly requested read-only review', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h);
+  const plan = h.plan('Requires review');
+  const response = await h.request('/api/workspaces', { ...plan, tasks: [{ ...plan.tasks[0], reviewHarness: 'codex' }] });
+  const { work } = await response.json() as WorkResponse;
+  const first = await waitFor(() => peer.runs[0]); peer.complete(first, verifiedResult(first, 'first'));
+  const stopped = await settled(h, work.id, 'stalled');
+  assert.equal(peer.runs.length, 1); assert.equal(stopped.published, undefined);
+  assert.match(stopped.tasks.find(task => task.kind === 'review')!.lastFailure!, /Upgrade/);
+});
+
+test('workspace acceptance: only the browser operator can accept an unbound final candidate without another run', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h), cloud = await h.connect();
+  const { work } = await call<WorkResponse>(cloud, 'handoff_work', { ...h.plan('Verify manually'), acceptanceConditions: [{ id: 'preview', text: 'Visually matches the reference' }] });
+  const first = await waitFor(() => peer.runs[0]); peer.complete(first, verifiedResult(first, 'first'));
+  const final = await waitFor(() => peer.runs[1]); peer.complete(final, verifiedResult(final, 'candidate'));
+  const pending = await settled(h, work.id, 'blocked'), decision = pending.decisions.find(item => item.acceptance)!;
+  assert.equal(pending.artifacts.length, 0); assert.equal(pending.published, undefined);
+  const answer = { expectedRevision: 1, requestKey: randomUUID(), answer: '确认通过' };
+  await denied(cloud, 'resolve_work_decision', { ...answer, workId: work.id, decisionId: decision.id });
+  const preview = await h.request(`/api/workspaces/${work.id}/artifacts/${decision.acceptance!.artifacts[0]!.id}/content`);
+  assert.equal(await preview.text(), 'candidate');
+  const accepted = await h.request(`/api/workspaces/${work.id}/decisions/${decision.id}/resolve`, answer);
+  assert.equal(accepted.status, 200); assert.equal((await settled(h, work.id, 'completed')).artifacts.length, 1);
+  assert.equal((await h.request(`/api/workspaces/${work.id}/lessons`, { requestKey: randomUUID(), expectedRevision: 1,
+    deliveryRunId: final.eventId, conditionId: 'preview', kind: 'project', note: 'Manual acceptance is not a bound check.' })).status, 409);
+  assert.equal(peer.runs.length, 2);
+});
 
 test('workspace acceptance: fixed module engines never inherit another preferred engine model or thinking settings', async t => {
   const h = await harness(t), peer = await protocolPeer(t, h, ['claude', 'pi']);
@@ -385,8 +842,8 @@ test('workspace acceptance: one missing decision leaves independent modules runn
   const response = await h.request('/api/workspaces', {
     ...input,
     acceptanceConditions: [
-      { id: 'preview', text: 'The chosen classification is verified.' },
-      { id: 'other', text: 'Independent original-file preservation check passes.' },
+      { id: 'preview', text: 'The chosen classification is verified.', command: { executable: 'verify-preview', args: [] } },
+      { id: 'other', text: 'Independent original-file preservation check passes.', command: { executable: 'verify-preview', args: [] } },
     ],
     tasks: [
       { id: 'choose', title: 'Classify photos', instructions: 'Use the saved classification decision.', conditionIds: ['preview'] },
@@ -445,6 +902,54 @@ test('workspace acceptance: concurrent reservations respect the shared work budg
   assert.equal(stopped.usage.runs, 2);
   assert.equal(peer.runs.filter(run => run.work?.workId === work.id).length, 2);
   assert.equal(stopped.artifacts.length, 0, 'Without final delivery, intermediate files are not the published result');
+});
+
+for (const capable of [true, false]) test(`failover requires negotiated capability and cannot contradict an acknowledged checkout (${capable})`, async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h, ['codex', 'pi'], false, false, false, capable);
+  const client = await h.connect(), plan = h.plan('Do not retry an acknowledged writer');
+  const { work } = await call<WorkResponse>(client, 'handoff_work', {
+    ...plan, preferences: { allowedHarnesses: ['codex', 'pi'], routing: 'adaptive', failover: true, maxRuns: 4 },
+  });
+  const first = await waitFor(() => peer.runs[0]);
+  assert.equal(first.work?.allowFailover, capable ? true : undefined);
+  assert.equal(h.server.runtime.state().scopeEngines.find(item => item.scopeKey === work.scopeKey)?.failoverAvailable, capable);
+  await waitFor(() => h.server.runtime.workspaces.store.require(work.id).base);
+  peer.send({ type: 'run.finished', eventId: first.eventId, sessionId: first.sessionId, outcome: 'failed', finalText: '',
+    workMetrics: { kind: 'runner' }, workFailure: 'engine_unavailable', workRetrySafety: 'not_started' });
+  const stopped = await settled(h, work.id, 'stalled');
+  assert.equal(stopped.tasks[0]?.diagnosis?.requiresInspection, true);
+  assert.equal(stopped.tasks[0]?.failover, undefined); assert.equal(peer.runs.length, 1);
+  assert.equal(stopped.usage.runs, 1); assert.equal(h.server.runtime.store.pendingScopes().length, 0);
+});
+
+test('MCP inspects sanitized failure categories, checks the selected attempts, and never silently replays a failed call', async t => {
+  const h = await harness(t), peer = await protocolPeer(t, h), client = await h.connect(), work = await h.create('Recover network fault');
+  const run = await waitFor(() => peer.runs[0]);
+  const privateText = 'untrusted-provider-body-not-for-the-next-agent';
+  peer.send({ type: 'run.finished', eventId: run.eventId, sessionId: run.sessionId, outcome: 'failed', workFailure: 'network',
+    finalText: privateText, error: privateText, diffStat: privateText });
+  const stopped = await settled(h, work.id, 'stalled');
+  assert.equal(stopped.tasks[0]?.diagnosis?.code, 'network');
+  const detail = await call<WorkResponse & { runs: WorkRun[] }>(client, 'inspect_work', { workId: work.id, runId: run.eventId });
+  assert.equal(detail.runs[0]?.diagnosis?.requiresInspection, true);
+  assert.ok(!JSON.stringify(detail).includes(privateText));
+  assert.ok(!JSON.stringify(h.server.runtime.store.getEvent(run.eventId)).includes(privateText));
+  assert.ok(!JSON.stringify(h.server.runtime.store.getSession(run.sessionId)).includes(privateText));
+  const input = { workId: work.id, requestKey: randomUUID(), expectedRevision: 1, taskIds: ['implement'], evidence: 'Checked the file; only verify what is left.' };
+  await denied(client, 'resume_work', input);
+  await denied(client, 'resume_work', { ...input, inspected: true, expectedAttempts: { implement: 2 } });
+  assert.equal(peer.runs.length, 1);
+  const confirmed = { ...input, inspected: true, expectedAttempts: { implement: 1 } };
+  assert.equal((await call<WorkResponse>(client, 'resume_work', confirmed)).inserted, true);
+  assert.equal((await call<WorkResponse>(client, 'resume_work', confirmed)).inserted, false);
+  const next = await waitFor(() => peer.runs[1]);
+  assert.equal(next.sessionId, run.sessionId); assert.notEqual(next.work?.executionId, run.work?.executionId);
+  assert.equal(next.oneShotApprovedDigest, undefined);
+  assert.ok(!next.prompt.includes(privateText)); assert.match(next.prompt, /Checked the file/);
+  peer.complete(next, verifiedResult(next, 'fixed'));
+  const delivery = await waitFor(() => peer.runs[2]);
+  peer.complete(delivery, verifiedResult(delivery, 'verified'));
+  assert.equal((await settled(h, work.id, 'completed')).usage.runs, 3);
 });
 
 test('workspace acceptance: a failed outer Runner receipt cannot publish an apparently successful inner report', async t => {

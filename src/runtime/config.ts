@@ -13,6 +13,8 @@ export const defaultRuntimeLimits: RuntimeLimits = Object.freeze({
   compactAtTokens: 68000,
   runTimeoutMs: 5 * 60 * 1000,
   maxRunsPerHour: MAX_RUNS_PER_HOUR,
+  maxConcurrentRuns: 16,
+  maxConcurrentRunsPerDevice: 4,
 });
 
 type Env = Record<string, string | undefined>;
@@ -74,6 +76,8 @@ export function loadRuntimeConfig(env: Env = process.env, dbPath = './data/serve
     compactAtTokens: ['COMPACT_AT_TOKENS', 1, 200000],
     runTimeoutMs: ['RUN_TIMEOUT_MS', 1000, 15 * 60 * 1000],
     maxRunsPerHour: ['MAX_RUNS_PER_HOUR', 1, MAX_RUNS_PER_HOUR],
+    maxConcurrentRuns: ['MAX_CONCURRENT_RUNS', 1, 48],
+    maxConcurrentRunsPerDevice: ['MAX_CONCURRENT_RUNS_PER_DEVICE', 1, 16],
   };
   const limits = { ...defaultRuntimeLimits };
   for (const key of Object.keys(bounds) as (keyof RuntimeLimits)[]) {

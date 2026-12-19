@@ -2,14 +2,32 @@
 
 [简体中文](RUNTIME.zh-CN.md)
 
-Enable the runtime using [.env.example](../.env.example), pair a Runner and install/sign into a supported CLI under its account. In **Devices & Projects → Project Execution Settings**, bind the exact project and configure autonomous rights. Recheck and save its binding after device directories or permissions change. Local CLI execution needs no Server model API key.
+Enable the runtime using [.env.example](../.env.example). Pair a Runner, install and sign into its CLI. Bind the project and set rights in **Devices & Projects → Project Execution Settings**. Rebind after path or permission changes. No Server model key is needed.
 
-**Workspaces** is the browser entry for new goals and revisions. Review the plan and acceptance conditions, choose engine/model/thinking preferences in the expandable settings, and inspect artifacts or handle decisions under the same work. Available models come from the target Runner's scoped catalog; an absent catalog offers CLI defaults without claiming discovered models. Model and thinking preferences apply to the selected engine; modules assigned another engine use its CLI defaults. Temporary discovery failures preserve selected settings and drafts. Per-work automation grants remain bounded by project permissions and exact operation approvals.
+Planning costs one read-only run. Long chains go first; overlapping writes serialize. Scope violations block delivery, not shell access.
 
-**Execution & Output** retains read-only conversation history, reported engine/model/session details, notification receipts and pending approvals, including operations outside persistent work. It offers no conversation composer. Existing records remain intact; they are not converted into works with invented plans or completion conditions. Inspect saved state after uncertain outcomes before retrying. Old `/#runtime` and `/#console-view-runtime` links redirect to Workspaces.
+**Collaboration** sets work priority within a project. Batches rotate without preemption. Waiting costs no runs. Local CLI defaults: 4 concurrent runs per device, 16 per Server. See [.env.example](../.env.example) for overrides.
 
-Manage project-wide shared memory and schedules in **Devices & Projects**. Memory is shared across that project's works; MEMORY.md is a small Server index synchronized to the Runner before execution, with supporting notes kept separately. Check nightly changes for accuracy. Review exact commands, working directories and diffs before approving operations. Manage browser notifications and view runtime limits in **Connection & Security**. Notifications and the PWA open Workspaces; old-session approvals remain accessible in Execution & Output. A delivery receipt describes the channel's result, not human attention.
+Handoffs focus on assigned commands and changed paths. Hints are partial, not grants or proof. Delivery rechecks all conditions.
 
-The native full-access browser entry has been retired. Existing `native_full` and legacy `full` backend contracts remain for compatibility; autonomous work does not inherit native access. Native compatibility retains local Runner opt-in, exact scope/project policy checks and authenticated operator-send restrictions. Historical access labels describe the recorded turn and grant no new permissions.
+Resume only affected modules with new evidence. For uncertain outcomes, inspect effects before confirming `expectedAttempts` and `inspected:true`. This never grants tool approval.
+
+Optional first-revision `directDelivery` verifies one scoped file in the writer turn. Bind every other check to an exact command. No planning, peer review or adaptive routing.
+
+Bind checks to exact commands and arguments or nonempty relative files. Otherwise inspect and accept the candidate or request changes. Optional **Recheck fixes** requires fresh read-only file evidence per blocker. Rejection pauses the writer. Closure is not final acceptance.
+
+**Verification → Project lessons** saves revocable notes on verified final checks. Opt in per work: same project, exact file or command and arguments, first revision, three hints per first attempt. Not evidence. Expires after 90 days, source revision or rebinding. No MCP access; client routing changes stop sharing.
+
+**Workspaces** reuses files, not evidence. Dependents, overlapping writers, reviews and checks rerun. Adaptive routing favors independence, results and load. Allowed providers may see work. Pins and resumes win.
+
+Optional adaptive **failover** spends one spare run on another engine only before launch or after a network/quota failure on a verified unchanged read-only plan. No write retries.
+
+**Economy** compacts same-scope auto plans and limits optional reviews and parallelism. **Collaboration** shows blockers, timing and the shared run cap across revisions (not price or tokens). Missing usage is unknown. Raising the cap may start pending tasks, not replay stalled ones.
+
+**Execution & Output** retains read-only history, session and model details, receipts and external approvals. No composer or automatic conversion. `/#runtime` and `/#console-view-runtime` redirect to Workspaces.
+
+Manage memory and schedules in **Devices & Projects**. Runner syncs MEMORY.md before execution; lessons stay separate. Check nightly edits, commands, directories and diffs. **Connection & Security** shows limits and notifications. Receipts do not prove human attention.
+
+The full-access browser entry is retired. Legacy `native_full` and `full` remain; autonomous work never inherits native access. Native mode requires local opt-in, project policy and an authenticated operator. Historical labels grant nothing.
 
 Use matching Server and Runner versions. Argument schemas and bounds are in the [generated contracts](contracts.json); [MCP onboarding](CLIENTS.md) describes client access. The [external acceptance checklist](ALWAYS_ON_V2_EXTERNAL_ACCEPTANCE.md) separates local fixtures from real-account and phone evidence.

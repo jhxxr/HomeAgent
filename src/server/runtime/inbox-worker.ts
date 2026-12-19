@@ -1,15 +1,21 @@
-import type { RuntimeStore } from '../../runtime/store.js';
+import type { EventOrder, RuntimeStore } from '../../runtime/store.js';
+import type { FailoverOffer } from '../../runtime/workspace-failover.js';
 import type { RuntimeEvent, RuntimeSession, ScopeBinding } from '../../runtime/types.js';
 import type { RunFinished } from '../../shared/protocol-v2.js';
+import { AppError } from '../../shared/protocol.js';
+import { workFailureFromError, type WorkFailure } from '../../shared/workspace-failure.js';
 
+export type LocalReceipt = RunFinished & { failoverOffer?: FailoverOffer };
 interface Options {
   store: RuntimeStore;
   canDrain: (scopeKey: string) => boolean;
-  execute: (scope: ScopeBinding, event: RuntimeEvent, session: RuntimeSession, signal: AbortSignal) => Promise<RunFinished>;
+  execute: (scope: ScopeBinding, event: RuntimeEvent, session: RuntimeSession, signal: AbortSignal) => Promise<LocalReceipt>;
   maxRunsPerHour: number; timeoutMs: number;
-  admit?: (event: RuntimeEvent, active: RuntimeEvent[]) => string | null | false;
-  onFinished?: (event: RuntimeEvent, receipt: RunFinished, session: RuntimeSession) => void;
-  onFailed?: (event: RuntimeEvent, message: string) => void;
+  order?: EventOrder;
+  maxConcurrentRuns?: number; maxConcurrentRunsPerDevice?: number;
+  admit?: (event: RuntimeEvent, active: RuntimeEvent[], freeSlots: number) => string | null | false;
+  onFinished?: (event: RuntimeEvent, receipt: LocalReceipt, session: RuntimeSession) => void | 'failover';
+  onFailed?: (event: RuntimeEvent, message: string, failure?: WorkFailure) => void;
 }
 interface Active { controller: AbortController; promise: Promise<void> }
 interface Job { promise: Promise<void>; requested: boolean; active: Map<string, Active>; notify?: () => void }
@@ -30,13 +36,37 @@ export class InboxWorker {
   private jobs = new Map<string, Job>();
   private paused = new Set<string>();
   private cancelling = new Set<string>();
+  private waiting = new Map<string, string>();
+  private deviceUsage = new Map<string, number>();
+  private used = 0;
   private closed = false;
   constructor(private options: Options) {}
+  capacity(deviceId: string) {
+    const deviceUsed = this.deviceUsage.get(deviceId) ?? 0;
+    const deviceLimit = this.options.maxConcurrentRunsPerDevice ?? 4, limit = this.options.maxConcurrentRuns ?? 16;
+    const reason = this.used >= limit ? 'server' : deviceUsed >= deviceLimit ? 'device' : undefined;
+    return { reason, deviceUsed, deviceLimit, used: this.used, limit };
+  }
+  // One released slot wakes one compatible project, in insertion order.
+  // A busy device must not hold up another device with available slots.
+  private wakeWaiting() {
+    if (this.closed) return;
+    for (const [key, device] of this.waiting) {
+      if (this.capacity(device).reason) continue;
+      this.waiting.delete(key);
+      if (this.paused.has(key) || !this.options.canDrain(key)) continue;
+      void this.wake(key).catch(() => {});
+      return;
+    }
+  }
   activeScopeKeys() { return [...this.jobs.keys()]; }
   wake(key: string): Promise<void> {
     if (this.closed) return Promise.resolve();
     if (this.cancelling.has(key)) return this.jobs.get(key)?.promise ?? Promise.resolve();
     this.paused.delete(key);
+    const waitingDevice = this.waiting.get(key);
+    if (waitingDevice && this.capacity(waitingDevice).reason) return this.jobs.get(key)?.promise ?? Promise.resolve();
+    this.waiting.delete(key);
     const active = this.jobs.get(key);
     if (active) { active.requested = true; active.notify?.(); return active.promise; }
     const job: Job = { promise: Promise.resolve(), requested: true, active: new Map() };
@@ -46,6 +76,7 @@ export class InboxWorker {
   }
   async cancelScope(key: string) {
     this.paused.add(key); this.cancelling.add(key);
+    this.waiting.delete(key);
     const job = this.jobs.get(key);
     for (const active of job?.active.values() ?? []) active.controller.abort(new Error('Scope authority changed; interrupted effects are uncertain'));
     job?.notify?.();
@@ -53,7 +84,7 @@ export class InboxWorker {
     finally { this.cancelling.delete(key); }
   }
   async close() {
-    this.closed = true;
+    this.closed = true; this.waiting.clear();
     for (const job of this.jobs.values()) {
       for (const active of job.active.values()) active.controller.abort(new Error('Server shutdown'));
       job.notify?.();
@@ -66,17 +97,38 @@ export class InboxWorker {
       while (true) {
         job.requested = false;
         while (!this.closed && !this.paused.has(key) && this.options.canDrain(key)) {
+          const scope = store.getScope(key);
+          if (!scope?.enabled) break;
           if (store.runsStarted(key) >= this.options.maxRunsPerHour) {
-            store.enqueueOutbox({ scopeKey: key, sessionId: null, channel: 'dashboard', kind: 'alert', dedupeKey: `run-limit:${key}:${Math.floor(Date.now() / 3600000)}`, payload: { text: 'This project reached its hourly run limit. Pending events will resume in the next hour.' } });
+            if (store.hasClaimableEvent(key)) store.enqueueOutbox({ scopeKey: key, sessionId: null, channel: 'dashboard', kind: 'alert', dedupeKey: `run-limit:${key}:${Math.floor(Date.now() / 3600000)}`, payload: { text: 'This project reached its hourly run limit. Pending events will resume in the next hour.' } });
             break;
           }
-          const event = store.claimNextPendingEvent(key, Date.now(), true, this.options.admit);
+          const { deviceId } = scope, capacity = this.capacity(deviceId);
+          if (capacity.reason) {
+            if (store.hasClaimableEvent(key)) this.waiting.set(key, deviceId);
+            break;
+          }
+          // Synchronous through admission and accounting: a waiting event
+          // never reserves a run, and two pumps cannot take the same slot.
+          const freeSlots = Math.min(capacity.deviceLimit - capacity.deviceUsed, capacity.limit - capacity.used);
+          const admit = this.options.admit;
+          const event = store.claimNextPendingEvent(key, Date.now(), true,
+            admit && ((candidate, active) => admit(candidate, active, freeSlots)), this.options.order);
           if (!event) break;
+          this.waiting.delete(key);
+          this.used++; this.deviceUsage.set(deviceId, capacity.deviceUsed + 1);
           const controller = new AbortController();
           const active: Active = { controller, promise: Promise.resolve() };
           job.active.set(event.id, active);
           active.promise = this.executeEvent(key, event, controller).finally(() => {
-            job.active.delete(event.id); job.requested = true; job.notify?.();
+            job.active.delete(event.id); this.used--;
+            const left = this.deviceUsage.get(deviceId)! - 1;
+            if (left) this.deviceUsage.set(deviceId, left); else this.deviceUsage.delete(deviceId);
+            // Rejoin behind other waiting scopes instead of taking the
+            // next slot back immediately when a busy project has a backlog.
+            this.waiting.delete(key);
+            this.wakeWaiting();
+            job.requested = true; job.notify?.();
           });
         }
         if (!job.active.size) { if (job.requested && !this.closed && !this.paused.has(key)) continue; break; }
@@ -85,13 +137,14 @@ export class InboxWorker {
         job.notify = undefined;
       }
     } finally {
-      await Promise.allSettled([...job.active.values()].map(active => active.promise));
+      if (job.active.size) await Promise.allSettled([...job.active.values()].map(active => active.promise));
       if (this.jobs.get(key) === job) this.jobs.delete(key);
+      this.wakeWaiting();
     }
   }
   private async executeEvent(key: string, event: RuntimeEvent, controller: AbortController) {
     const store = this.options.store;
-    const timer = setTimeout(() => controller.abort(new Error('CLI run time limit exceeded')), this.options.timeoutMs).unref();
+    const timer = setTimeout(() => controller.abort(new AppError('run_timeout', 'CLI run time limit exceeded', 408)), this.options.timeoutMs).unref();
     let session: RuntimeSession | undefined, settled = false;
     try {
       const scope = store.getScope(key)!;
@@ -114,14 +167,14 @@ export class InboxWorker {
       current.lastSummary = receipt.finalText.slice(0, 16384); current.lastDiffStat = receipt.diffStat?.slice(0, 16384);
       current.turnCount = (current.turnCount ?? 0) + 1; current.updatedAt = Date.now(); store.saveSession(current);
       const failed = receipt.outcome === 'failed' || receipt.outcome === 'cancelled';
-      store.transaction(() => {
+      const action = store.transaction(() => {
         store.markEvent(event.id, failed ? 'failed' : 'done', receipt.error);
-        this.options.onFinished?.(event, receipt, current);
+        return this.options.onFinished?.(event, receipt, current);
       });
       settled = true;
       // A trusted composition conflict has already queued its bounded repair in onFinished.
       // Its provenance stays in work history; ordinary automatic recovery needs no alert card.
-      if (failed && !receipt.workConflict) throw new Error(receipt.error || `CLI run ${receipt.outcome}`);
+      if (failed && !receipt.workConflict && action !== 'failover') throw new Error(receipt.error || `CLI run ${receipt.outcome}`);
       if (receipt.outcome === 'completed' && receipt.finalText.trim() && !['timer', 'peer_handoff', 'approval', 'workspace'].includes(event.source)) store.enqueueOutbox({
         scopeKey: key, sessionId: session.id, channel: 'dashboard', kind: 'outcome', dedupeKey: `outcome:${event.id}`, payload: { text: receipt.finalText, diffStat: receipt.diffStat, harness: current.harness, runId: session.id },
       });
@@ -129,7 +182,7 @@ export class InboxWorker {
       const text = error instanceof Error ? error.message : 'CLI run failed';
       store.markEvent(event.id, 'failed', text);
       if (!settled) {
-        try { this.options.onFailed?.(event, text); }
+        try { this.options.onFailed?.(event, text, workFailureFromError(error) ?? (controller.signal.aborted ? 'interrupted' : undefined)); }
         catch { /* Preserve the failed inbox event even if a diagnostic observer is unavailable. */ }
       }
       if (session) {

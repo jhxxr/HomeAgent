@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+/** Both arguments are canonical repository-relative Git paths. A directory is a segment prefix, never a glob. */
+export function withinPlannedWrites(filename: string, roots?: readonly string[]) {
+  return !roots || roots.some(root => filename === root || filename.startsWith(`${root}/`));
+}
+
 export const gitObjectIdSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 /** Only authenticated Runner plumbing emits these receipts; model reports contain no Git authority. */
 export const workspaceGitSnapshotSchema = z.object({

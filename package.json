@@ -1,6 +1,6 @@
 {
   "name": "homeagent-server",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "type": "module",
   "description": "Event-driven self-hosted agent runtime, MCP access and outbound Runner dashboard",
   "license": "MIT",
@@ -54,6 +54,7 @@
     "contracts:check": "node scripts/generate-contracts.mjs --check",
     "check:harnesses": "node scripts/check-harnesses.mjs",
     "test:harness-resume": "node scripts/test-harness-resume.mjs",
+    "test:workspace-live": "node scripts/test-workspace-live.mjs",
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "server": "node --env-file-if-exists=.env dist/server/cli.js",
     "runner": "node dist/runner/cli.js",
