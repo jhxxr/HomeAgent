@@ -116,6 +116,16 @@ async function denied(client: Client, name: string, args: Record<string, unknown
   assert.equal(response.isError, true, `Unexpectedly allowed ${name}`);
 }
 
+async function workReceipt(response: Response, { status = 200, inserted = true } = {}) {
+  // Drain the full snapshot before the connection closes. An unread large body
+  // can leave Undici's HTTP parser paused when it receives EOF on Windows.
+  const body = await response.text();
+  assert.equal(response.status, status, body);
+  const receipt = JSON.parse(body) as WorkResponse;
+  assert.equal(receipt.inserted, inserted);
+  return receipt.work;
+}
+
 test('workspace acceptance: cloud handoff and revision survive replay, a second assistant and server restart', async t => {
   const h = await harness(t), cloudA = await h.connect(), input = h.plan('Offline handoff');
   const first = await call<WorkResponse>(cloudA, 'handoff_work', input);
@@ -473,9 +483,9 @@ test('workspace acceptance: economy pauses before an unfunded correction; only a
   await h.restart();
   const recovered = await call<{ work: PublicWork & { runBudget: { spare: number } } }>(await h.connect(), 'inspect_work', { workId: work.id });
   assert.equal(recovered.work.runBudget.spare, -1);
-  assert.equal((await h.request(route, body)).status, 200);
-  const replay = await (await h.request(route, body)).json() as WorkResponse;
-  assert.equal(replay.inserted, false); assert.equal(replay.work.revision, 1); assert.equal(replay.work.preferences.maxRuns, 4);
+  await workReceipt(await h.request(route, body));
+  const replay = await workReceipt(await h.request(route, body), { inserted: false });
+  assert.equal(replay.revision, 1); assert.equal(replay.preferences.maxRuns, 4);
   const resumed = await protocolPeer(t, h, ['codex', 'pi'], true);
   const fix = await waitFor(() => resumed.runs[0]);
   assert.match(fix.work!.taskId, /^integrate_/); assert.match(fix.prompt, /Fix the total/);
@@ -539,7 +549,9 @@ test('workspace acceptance: goal-only MCP handoff plans once, isolates parallel 
   assert.equal(pending.published, undefined); assert.equal(pending.usage.runs, 5);
   const response = await h.request(`/api/workspaces/${work.id}/decisions/${pending.decisions.find(item => item.acceptance)!.id}/resolve`,
     { expectedRevision: 1, requestKey: randomUUID(), answer: '确认通过' });
-  assert.equal(response.status, 200);
+  const receipt = await workReceipt(response);
+  assert.equal(receipt.status, 'completed');
+  assert.equal(receipt.delivery?.runId, delivery.eventId);
   const accepted = await settled(h, work.id, 'completed');
   await call(cloud, 'revise_work', { workId: work.id, requestKey: randomUUID(), expectedRevision: 1, request: 'Change one label' });
   const revised = await waitFor(() => peer.runs.find(run => run.work?.revision === 2));
@@ -682,7 +694,7 @@ test('MCP correction rechecks retain the reviewer after a budget pause and resta
     request: 'Skip mandatory checks', preferences: { ...preferences, recheckFixes: undefined } });
   const increased = await h.request(`/api/workspaces/${work.id}/budget`, { requestKey: randomUUID(), expectedRevision: 1,
     expectedMaxRuns: 5, expectedRuns: 2, maxRuns: 6 });
-  assert.equal(increased.status, 200, await increased.text());
+  assert.equal((await workReceipt(increased)).preferences.maxRuns, 6);
   const resumed = await protocolPeer(t, h, ['codex', 'claude'], true);
   const fix = await waitFor(() => resumed.runs[0]); assert.match(fix.work!.taskId, /^integrate_/);
   resumed.complete(fix, { ...verifiedResult(fix, 'fixed'), summary: 'The header is restored' });
@@ -771,7 +783,8 @@ test('workspace acceptance: only the browser operator can accept an unbound fina
   const preview = await h.request(`/api/workspaces/${work.id}/artifacts/${decision.acceptance!.artifacts[0]!.id}/content`);
   assert.equal(await preview.text(), 'candidate');
   const accepted = await h.request(`/api/workspaces/${work.id}/decisions/${decision.id}/resolve`, answer);
-  assert.equal(accepted.status, 200); assert.equal((await settled(h, work.id, 'completed')).artifacts.length, 1);
+  assert.equal((await workReceipt(accepted)).delivery?.runId, final.eventId);
+  assert.equal((await settled(h, work.id, 'completed')).artifacts.length, 1);
   assert.equal((await h.request(`/api/workspaces/${work.id}/lessons`, { requestKey: randomUUID(), expectedRevision: 1,
     deliveryRunId: final.eventId, conditionId: 'preview', kind: 'project', note: 'Manual acceptance is not a bound check.' })).status, 409);
   assert.equal(peer.runs.length, 2);
@@ -802,7 +815,7 @@ test('workspace acceptance: an obsolete Runner result cannot finish revised work
   const revision = await h.request(`/api/workspaces/${first.work.id}/revisions`, {
     expectedRevision: 1, requestKey: randomUUID(), request: 'The second revision must show a different preview.',
   });
-  assert.ok(revision.ok, await revision.clone().text());
+  assert.equal((await workReceipt(revision, { status: 202 })).revision, 2);
   peer.complete(oldRun, verifiedResult(oldRun, '<p>Obsolete preview</p>'));
   const currentRun = await waitFor(() => peer.runs.find(run => run.work?.workId === first.work.id && run.work.revision === 2));
   const pending = await (await h.request(`/api/workspaces/${first.work.id}`)).json() as WorkResponse;
@@ -864,11 +877,11 @@ test('workspace acceptance: one missing decision leaves independent modules runn
   const question = blocked.decisions.find(item => !item.answer)!;
   const answer = { expectedRevision: 1, requestKey: randomUUID(), answer: 'Include color-adjusted copies.' };
   const answered = await h.request(`/api/workspaces/${blocked.id}/decisions/${question.id}/resolve`, answer);
-  assert.ok(answered.ok, await answered.clone().text());
+  await workReceipt(answered);
   const resume = await waitFor(() => peer.runs.find(run => run.work?.taskId === 'choose' && run.eventId !== blockedRun.eventId));
   assert.match(resume.prompt, /Include color-adjusted copies/);
   const replay = await h.request(`/api/workspaces/${blocked.id}/decisions/${question.id}/resolve`, answer);
-  assert.ok(replay.ok, await replay.clone().text());
+  await workReceipt(replay, { inserted: false });
   peer.complete(resume, verifiedResult(resume, '<p>Classification complete</p>'));
   const delivery = await waitFor(() => peer.runs.find(run => run.work?.workId === blocked.id && run.work.delivery));
   assert.equal(delivery.work!.inputs.length, 2, 'Final delivery receives both verified module sources');
