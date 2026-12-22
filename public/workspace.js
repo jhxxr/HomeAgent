@@ -267,10 +267,14 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
     changed('filters', $('wsFilters'), [filter, counts], () => {
       $('wsFilters').replaceChildren();
       for (const [key, label] of [['all', '全部'], ['attention', '需要我'], ['active', '进行中'], ['completed', '已完成']]) {
-        const control = button(`${label} ${counts[key]}`, () => { filter = key; renderOverview(); }, `filter:${key}`, 'ws-filter');
+        const control = button(`${label} ${counts[key]}`, () => { filter = key; renderOverview(); }, `filter:${key}`, `ws-filter${key === 'attention' && counts.attention ? ' has-attention' : ''}`);
         control.setAttribute('aria-pressed', String(filter === key)); $('wsFilters').append(control);
       }
     });
+    const searchQuery = $('wsSearch').value.trim(), hasFilter = !!searchQuery || !!activeScope;
+    $('wsFilterMenu').classList.toggle('is-active', hasFilter);
+    $('wsFilterMenuSummary').textContent = hasFilter ? '查找与筛选 · 已筛选' : '查找与筛选';
+    $('wsClearFilter').hidden = !hasFilter;
     const subset = all.filter(work => filter === 'all' || filter === 'attention' && needsAttention(work) || filter === 'active' && ['accepted', 'running'].includes(work.status) || filter === 'completed' && workState(work).complete);
     const works = workspaceGroups(subset, $('wsSearch').value);
     const byQueue = filter === 'active' && queued && new Set(works.map(work => work.scopeKey)).size === 1;
@@ -280,18 +284,28 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
     }
     $('wsListStatus').textContent = !list ? '正在读取工作…' : `${works.length} 项工作${byQueue ? ' · 按项目队列排列' : ''}${list.works.length >= 200 ? ' · 最近记录' : ''}`;
     $('wsConnectCloud').hidden = !list || all.length > 0;
-    changed('work-list', $('wsWorkList'), [works, devices, filter], () => {
+    changed('work-list', $('wsWorkList'), [works, devices, filter, activeScope], () => {
       const target = $('wsWorkList'); target.replaceChildren();
       if (!works.length) return empty(target, !list ? '正在读取工作记录…' : all.length ? '这里暂时没有符合条件的工作。' : '写下目标并核对完成条件。云助手已交办的工作也会直接出现在这里。');
       for (const work of works) {
-        const row = node('article', '', 'ws-work-card'), copy = node('div', '', 'ws-work-copy'), state = workState(work), artifacts = workArtifacts(work), decisions = pendingWorkDecisions(work);
-        copy.append(node('h3', work.title), node('p', decisions.length ? `${decisions.length} 项决定待确认` : artifacts.length ? `${artifacts[0].title}${artifacts[0].revision < work.revision ? ' · 新要求已保存，上一版仍可查看' : ' · 成果可查看'}` : state.description, 'ws-card-result'));
+        const attention = needsAttention(work), running = work.tasks.some(task => task.status === 'running');
+        const row = node('article', '', `ws-work-card${attention ? ' is-attention' : ''}`), copy = node('div', '', 'ws-work-copy'), state = workState(work), artifacts = workArtifacts(work), decisions = pendingWorkDecisions(work);
+        const heading = node('div', '', 'ws-card-head');
+        heading.append(node('h3', work.title), node('span', state.label, `ws-card-badge is-${state.tone}${running ? ' is-running' : ''}`));
+        copy.append(heading, node('p', decisions.length ? `${decisions.length} 项决定待确认` : artifacts.length ? `${artifacts[0].title}${artifacts[0].revision < work.revision ? ' · 新要求已保存，上一版仍可查看' : ' · 成果可查看'}` : state.description, 'ws-card-result'));
         const queue = workspaceQueue(work);
         if (queue && (queue.position || queue.priority !== 'normal')) copy.append(node('p', queue.label, 'ws-queue-label'));
         const last = work.history.at(-1);
-        copy.append(node('p', `${last?.text || state.label} · ${timestamp(last?.at || work.updatedAt)}`, 'ws-card-change'));
-        const action = button(decisions.length ? '处理决定 →' : artifacts.length ? '查看成果 →' : '查看进展 →', () => void openWorkspace(work.id, work.scopeKey, needsAttention(work)), `open:${work.id}`, 'ws-card-open');
+        const metaParts = [!activeScope ? labelFor(work.scopeKey) : '', work.revision > 1 ? `第 ${work.revision} 版` : '', last?.text || state.label, timestamp(last?.at || work.updatedAt)].filter(Boolean);
+        copy.append(node('p', metaParts.join(' · '), 'ws-card-change'));
+        const openWork = () => void openWorkspace(work.id, work.scopeKey, attention);
+        const action = button(decisions.length ? '处理决定 →' : artifacts.length ? '查看成果 →' : '查看进展 →', openWork, `open:${work.id}`, 'ws-card-open');
         action.setAttribute('aria-label', `${work.title}，${decisions.length ? '处理决定' : artifacts.length ? '查看成果' : '查看进展'}`);
+        row.addEventListener('click', event => {
+          if (event.target?.closest?.('button,a,input,select,textarea,summary,label')) return;
+          if (typeof window !== 'undefined' && window.getSelection?.()?.toString()) return;
+          openWork();
+        });
         row.append(copy, action); target.append(row);
       }
     });
@@ -345,9 +359,19 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
     }
     $('wsStartGoalStep').hidden = confirm; $('wsStartConfirmStep').hidden = !confirm; $('wsStartPrevious').hidden = !confirm;
     $('wsStartStep').textContent = `开始工作 · ${confirm ? 2 : 1} / 2`;
+    const progressBars = [...($('wsStartProgress')?.children ?? [])];
+    if (progressBars[1]) progressBars[1].classList.toggle('is-active', confirm);
     $('wsStartTitle').textContent = confirm ? '核对方案，再开始。' : '这次，要完成什么？';
     $('wsStartDescription').textContent = confirm ? '执行会沿着你认可的方案推进，完成条件会保留验证记录。' : '写下目标，也可以粘贴已经讨论好的完整方案。';
     $('wsGoalReview').textContent = draft.goal;
+    const deliveryTags = [
+      draft.autoPlan ? '自动分工' : '',
+      draft.directDelivery ? '单文件直接交付' : '',
+      draft.useProjectLessons ? '参考项目经验' : '',
+      draft.reviewHarness ? `独立复核（${draft.reviewHarness}）` : '',
+      draft.reviewHarness && draft.recheckFixes ? '修复后复验' : '',
+    ].filter(Boolean);
+    $('wsDeliverySummary').textContent = `分工、复核与交付方式 · ${deliveryTags.length ? deliveryTags.join(' · ') : '标准单路执行'}`;
     const automation = [draft.allowFileWrites ? '允许在隔离工作目录内修改文件' : '', draft.allowDeclaredChecks ? '自动运行已配置的验证命令' : ''].filter(Boolean);
     $('wsAutomationSummary').hidden = !automation.length; $('wsAutomationSummary').textContent = automation.length ? `本项工作已选择：${automation.join('；')}。` : '';
     $('wsAllowFileWrites').disabled = $('wsAllowDeclaredChecks').disabled = startBusy || !confirm;
@@ -552,6 +576,7 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
       const running = work.tasks.filter(task => task.status === 'running');
       $('wsBeforeDescription').textContent = running.length ? `${running.map(task => task.title).join('、')}${running.length > 1 ? '正在同时执行。' : '正在执行。'}` : workState(work).description;
       $('wsArtifactActions').replaceChildren();
+      $('wsArtifactQuickOpen').hidden = true;
       return;
     }
     changed('artifact-options', $('wsArtifactSelect'), artifacts.map(item => [item.id, item.title, item.revision]), () => {
@@ -561,6 +586,8 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
     $('wsArtifactSelect').value = artifact.id;
     $('wsArtifactSelect').hidden = artifacts.length < 2;
     $('wsArtifactHeading').textContent = artifact.title;
+    $('wsArtifactQuickOpen').href = artifactContentUrl(work.id, artifact.id);
+    $('wsArtifactQuickOpen').hidden = false;
     $('wsArtifactMeta').textContent = `成果第 ${artifact.revision} 版 · ${timestamp(artifact.createdAt)}\n文件：${artifact.path}\n大小：${Number.isFinite(artifact.bytes) ? `${artifact.bytes.toLocaleString('zh-CN')} 字节` : '未记录'}\nSHA-256：${artifact.sha256}`;
     changed('artifact-content', $('wsArtifactContent'), [artifact.id, artifact.mediaType, artifact.sha256], () => {
       cancelArtifactSelection(); selectedRegion = undefined;
@@ -1121,11 +1148,13 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
   function renderDetail() {
     const work = activeWork();
     $('wsDetailContent').hidden = !work; $('wsDetail').setAttribute('aria-busy', String(detailLoading));
-    if (!work) { renderLessons(); $('wsAttention').hidden = true; $('wsTitle').textContent = detailFailed ? '暂时无法读取这项工作' : '正在读取这项工作…'; $('wsGoalDescription').textContent = ''; $('wsState').textContent = '等待记录'; $('wsRevisionNotice').hidden = true; return; }
+    if (!work) { renderLessons(); $('wsAttention').hidden = true; $('wsTitle').textContent = detailFailed ? '暂时无法读取这项工作' : '正在读取这项工作…'; $('wsDetailMeta').textContent = ''; $('wsGoalDescription').textContent = ''; $('wsState').textContent = '等待记录'; $('wsState').className = 'ws-state'; $('wsRevisionNotice').hidden = true; return; }
     $('wsTitle').textContent = work.title; $('wsGoalDescription').textContent = work.goal === work.title ? '' : work.goal;
+    $('wsDetailMeta').textContent = `${labelFor(work.scopeKey)} · 第 ${work.revision} 版要求`;
     $('wsSource').textContent = `持续工作 · 第 ${work.revision} 版要求`;
     $('wsIdentity').textContent = `${labelFor(work.scopeKey)} · ${work.id.slice(0, 8)}`;
-    const state = workState(work); $('wsState').textContent = state.label; $('wsState').className = `ws-state is-${state.tone}`; $('wsState').title = state.description;
+    const state = workState(work), running = work.tasks.some(task => task.status === 'running');
+    $('wsState').textContent = state.label; $('wsState').className = `ws-state is-${state.tone}${running ? ' is-running' : ''}`; $('wsState').title = state.description;
     renderArtifact(work);
     const artifact = currentArtifact(work), pending = work.revisions.at(-1);
     $('wsRevisionNotice').hidden = !artifact || artifact.revision === work.revision;
@@ -1223,7 +1252,11 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
       if (draft.directDelivery && !choices.directDeliveryAvailable) throw new Error('单文件直接交付需要支持该模式的 Runner，请等待设备恢复或取消直接交付。');
       payload = workspaceCreateInput({ ...intent, scopeKey, execution: choices.preference, routingHarnesses: choices.engines.map(item => item.id) });
     }
-    catch (error) { if (workspaceStartBudget(draft).error) $('wsBudgetOptions').open = true; draft.message = error.message; draft.error = true; renderStart(); return; }
+    catch (error) {
+      if (workspaceStartBudget(draft).error) $('wsBudgetOptions').open = true;
+      if (/复核|分工|直接交付/.test(error.message)) $('wsDeliveryOptions').open = true;
+      draft.message = error.message; draft.error = true; renderStart(); return;
+    }
     const channel = `create:${scopeKey}`, body = requests.prepare(channel, payload, { ...intent, executionIntent: draft.executionIntent });
     startBusy = true; draft.message = '正在保存目标、方案与完成条件…'; draft.error = false; render();
     try {
@@ -1334,6 +1367,11 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
   $('wsScope').addEventListener('change', () => changeScope('wsScope'));
   $('wsStartScope').addEventListener('change', () => changeScope('wsStartScope'));
   $('wsSearch').addEventListener('input', renderOverview);
+  $('wsClearFilter').addEventListener('click', () => {
+    $('wsSearch').value = '';
+    if (activeScope) { $('wsScope').value = ''; changeScope('wsScope'); }
+    else renderOverview();
+  });
   $('wsNew').addEventListener('click', () => { if ($('wsNew').disabled) return; if (!scopeFor(activeScope)?.enabled) { activeScope = list.scopes.find(item => item.enabled)?.scopeKey || ''; selection++; } show('start', true); $('wsGoal').focus(); });
   function returnToList() { selection++; pendingRestore = ''; writeSelection(); activeScope = overviewScope; selectedId = ''; detail = undefined; detailFailed = false; show('overview', true); void refresh(true).catch(() => {}); }
   $('wsCancelStart').addEventListener('click', returnToList);
@@ -1437,6 +1475,12 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
   $('wsShowVersions').addEventListener('click', () => { $('wsMoreMenu').open = false; openContext('plan'); contextOpener = $('wsMoreMenu').querySelector('summary'); $('wsRevisionHistorySection').open = true; });
   $('wsCloseContext').addEventListener('click', () => closeContext());
   $('wsContextDrawer').addEventListener('cancel', event => { event.preventDefault(); closeContext(); });
+  $('wsContextDrawer').addEventListener('click', event => {
+    const drawer = $('wsContextDrawer');
+    if (event.target !== drawer || !drawer.open) return;
+    const rect = drawer.getBoundingClientRect?.();
+    if (rect && rect.width > 0 && rect.height > 0 && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) closeContext();
+  });
   $('wsContextDrawer').addEventListener('close', () => { if (contextOpener) { const opener = contextOpener; contextOpener = undefined; if (visible && root.contains(opener)) opener.focus({ preventScroll: true }); } });
   for (const tab of $('wsContextTabs').querySelectorAll('[data-ws-tab]')) tab.addEventListener('click', () => setContextTab(tab.dataset.wsTab, true));
   $('wsContextTabs').addEventListener('keydown', event => {
@@ -1447,6 +1491,17 @@ export function createWorkspaceConsole({ api, notify = () => {}, onManageScopes 
     setContextTab(tabs[next].dataset.wsTab, true);
   });
   root.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing && event.target?.tagName?.toUpperCase() === 'TEXTAREA') {
+      const form = event.target.closest?.('form');
+      const submit = [...(form?.querySelectorAll?.('button') ?? [])].find(item => item.type === 'submit' && !item.disabled);
+      if (form && submit) {
+        event.preventDefault();
+        if (typeof form.requestSubmit === 'function') form.requestSubmit(submit);
+        else if (typeof form.dispatchEvent === 'function') form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        else form.emit?.('submit');
+        return;
+      }
+    }
     if (event.key === 'Escape') {
       if (selectionMode) { event.preventDefault(); cancelArtifactSelection(true); }
       else if ($('wsContextDrawer').open) { event.preventDefault(); closeContext(); }

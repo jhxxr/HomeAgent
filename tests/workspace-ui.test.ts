@@ -1611,6 +1611,51 @@ test('workspace query restoration, opening and scope management remain inside th
   assert.deepEqual(h.scopeFormRequests, ['runtimeManageScopes']); assert.deepEqual(h.fullNavigations, []);
 });
 
+test('overview card click, filter clearing, delivery option summaries, keyboard submit and drawer backdrop close work together', async t => {
+  const ready = completed(), pending = work({ title: 'Draft notes', scopeKey: scopeB, status: 'blocked' });
+  pending.decisions = [decision(pending)];
+  const h = await harness(t, [ready, pending]);
+  assert.equal(h.$('wsClearFilter').hidden, true);
+  assert.equal(h.$('wsFilterMenu').classList.contains('is-active'), false);
+  await h.fill('wsSearch', 'Draft');
+  assert.equal(h.$('wsClearFilter').hidden, false);
+  assert.equal(h.$('wsFilterMenu').classList.contains('is-active'), true);
+  assert.match(h.$('wsFilterMenuSummary').textContent, /已筛选/);
+  assert.equal(h.$('wsWorkList').querySelectorAll('.ws-work-card').length, 1);
+  await h.$('wsClearFilter').click();
+  assert.equal(h.$('wsSearch').value, '');
+  assert.equal(h.$('wsClearFilter').hidden, true);
+  assert.equal(h.$('wsWorkList').querySelectorAll('.ws-work-card').length, 2);
+
+  const cards = h.$('wsWorkList').querySelectorAll('.ws-work-card');
+  const readyCard = cards.find((card: any) => card.textContent.includes(ready.title));
+  assert.ok(readyCard);
+  await readyCard.querySelector('h3').click(); await settle();
+  assert.equal(h.$('wsDetail').hidden, false);
+  assert.equal(h.$('wsTitle').textContent, ready.title);
+  assert.match(h.$('wsDetailMeta').textContent, /第 1 版要求/);
+  assert.equal(h.$('wsArtifactQuickOpen').hidden, false);
+  assert.match(h.$('wsArtifactQuickOpen').href, new RegExp(ready.artifacts[0].id));
+
+  await h.$('wsOpenContext').click();
+  assert.equal(h.$('wsContextDrawer').open, true);
+  h.$('wsContextDrawer').getBoundingClientRect = () => ({ left: 400, right: 980, top: 0, bottom: 800, width: 580, height: 800 });
+  await h.$('wsContextDrawer').emit('click', { target: h.$('wsContextDrawer'), clientX: 120, clientY: 200 });
+  assert.equal(h.$('wsContextDrawer').open, false);
+
+  await h.$('wsBack').click(); await settle();
+  Object.assign(h.runtime.scopeEngines[0], { planningAvailable: true, reviewHarnesses: ['claude'] });
+  await h.controller.refresh();
+  await h.$('wsNew').click();
+  await h.fill('wsGoal', 'Ship polished docs');
+  await h.$('wsGoal').emit('keydown', { key: 'Enter', ctrlKey: true, target: h.$('wsGoal') });
+  assert.equal(h.$('wsStartConfirmStep').hidden, false);
+  assert.match(h.$('wsDeliverySummary').textContent, /标准单路执行/);
+  h.$('wsAutoPlan').checked = true; await h.$('wsAutoPlan').emit('change');
+  h.$('wsStartReviewer').value = 'claude'; await h.$('wsStartReviewer').emit('change');
+  assert.match(h.$('wsDeliverySummary').textContent, /自动分工.*独立复核（claude）/);
+});
+
 test('view and stylesheet provide isolated accessible mobile controls without executable data insertion', async () => {
   assert.equal(typeof (await import('../public/workspace.js')).createWorkspaceConsole, 'function');
   const [controller, model, css] = await Promise.all(['public/workspace.js', 'public/workspace-model.js', 'public/workspace.css'].map(source));

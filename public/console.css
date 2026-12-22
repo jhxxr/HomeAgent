@@ -65,7 +65,7 @@ body.console-page::before { display: none; }
 .ha-console .console-nav-button { gap: 7px; }
 .ha-console .console-nav-button > .icon { width: 15px; height: 15px; }
 .ha-console .console-nav-count { flex-shrink: 0; min-width: 18px; margin-left: 1px; padding: 0 5px; color: #7a8ca5; background: #ffffffa8; border: 1px solid #dfe7f3; border-radius: 5px; font-size: 10px; line-height: 1.55; font-variant-numeric: tabular-nums; }
-.ha-console .console-nav-button[aria-current="page"] .console-nav-count { color: #316aca; background: #fff; border-color: #ccddfb; }
+.ha-console .console-nav-button:is([aria-current="page"], [aria-selected="true"], .is-selected) .console-nav-count { color: #316aca; background: #fff; border-color: #ccddfb; }
 .ha-console .console-tools { flex-shrink: 0; }
 .ha-console .console-tools button { font-size: 11px; }
 .ha-console .console-tools #logout { color: #9a7777; }
