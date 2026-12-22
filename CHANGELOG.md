@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.2 — Calmer Workspaces UI and faster everyday interactions
+
+- Group advanced creation options (automatic planning, project lessons, single-file direct delivery, independent review and correction rechecks) into a collapsible section with a live strategy summary and a two-step progress indicator, keeping the main flow focused on the goal, plan and acceptance criteria.
+- Make Workspaces list cards clickable across the whole card with status badges, attention indicators, active filter feedback and a one-click filter reset.
+- Surface project and revision metadata in the work header, add a direct open-in-new-tab link in the artifact bar, anchor decision, recovery and revision panels in distinct cards, support Ctrl+Enter / Cmd+Enter form submission in textareas, and allow closing the context drawer by clicking its backdrop.
+- Keep the shared console navigation and existing backend contracts intact; this release does not change the Runner protocol or execution policies.
+
 ## 2.5.1 — Multi-agent planning, review and verified delivery
 
 - Start with a goal and a read-only planning run, or provide a manual plan. Independent modules can run in parallel in isolated Git worktrees. The scheduler respects dependencies and serializes overlapping writes.
