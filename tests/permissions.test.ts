@@ -33,12 +33,7 @@ test('Web edits existing client permissions and device limits without rotating c
   t.after(async () => { await client.close(); await agent.close(); await relay.close(); await f.cleanup(); });
   await waitFor(() => relay.store.get<Device>('devices', deviceId)?.permissionAppliedRevision === 0);
   await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { Authorization: `Bearer ${raw}` } } }));
-  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['delegate_run', 'handoff_work', 'inspect_runs', 'inspect_work', 'list_runners', 'resolve_approval', 'resolve_work_decision', 'resume_work', 'revise_work', 'steer_or_reply']);
-  const call = (name: string, args: object = {}) => {
-    const principal = relay.store.token(raw)!;
-    return relay.hub.invoke(principal, name, { deviceId, projectId: 'workspace', ...args }, undefined,
-      { family: principal.family, tokenHash: principal.tokenHash });
-  };
+  const call = (name: string, args: object = {}) => client.callTool({ name, arguments: { deviceId, projectId: 'workspace', ...args } }) as Promise<ToolResult>;
   const login = await fetch(base + '/login', { method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ password: 'permissions-test-password' }), redirect: 'manual' });
   const cookie = login.headers.getSetCookie()[0]!.split(';')[0]!;
   const state = await (await fetch(base + '/api/state', { headers: { cookie } })).json() as any;
@@ -53,7 +48,7 @@ test('Web edits existing client permissions and device limits without rotating c
   assert.equal((await api(`/api/devices/${deviceId}/permissions`, { expectedRevision: 0, projects, durationMinutes: 15 })).status, 200);
   await waitFor(() => relay.store.get<Device>('devices', deviceId)?.permissionAppliedRevision === 1);
   assert.equal(data(await call('read_file', { path: outside })).error, 'path_escape', 'Old client grants must not gain machine access from a device edit');
-  const discover = () => relay.hub.devices(relay.store.token(raw)!)[0]!.projects[0]!;
+  const discover = async () => data(await client.callTool({ name: 'list_devices', arguments: {} }) as ToolResult)[0].projects[0];
   const limited = await discover();
   const context = data(await call('get_project_context'));
   assert.equal(limited.commandMode, 'allowlist');
@@ -115,14 +110,14 @@ test('Web edits existing client permissions and device limits without rotating c
 
   assert.equal(data(await call('run_command', { executable: process.execPath, args: ['-e', 'console.log("web-permissions")'], waitMs: 20000 })).state, 'exited');
   assert.equal(data(await call('run_command', { executable: 'verify', environment: 'web', waitMs: 20000 })).output.trim(), 'web-profile-delivered');
-  await assert.rejects(call('git_status'), { code: 'tool_forbidden' });
-  assert.deepEqual((await client.listTools()).tools, [], 'An authorization limited to internal Runner tools must not expose delegation tools');
+  assert.equal(data(await call('git_status')).error, 'tool_forbidden');
+  assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'git_status'));
   const job = data(await call('start_process', { executable: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] }));
   assert.ok(job.id);
   assert.equal((await api(`/api/authorizations/${family}/permissions`, { expectedRevision: 3, permissions: { ...permissions, scopes: ['read'], machineAccess: false, unrestrictedExecution: false }, durationMinutes: null })).status, 200);
   await waitFor(() => agent.tools.processes.snapshot().find(item => item.id === job.id)?.state === 'stopped');
   assert.equal(data(await call('read_file', { path: outside })).error, 'path_escape');
-  await assert.rejects(call('run_command', { executable: process.execPath }), { code: 'forbidden' });
+  assert.equal(data(await call('run_command', { executable: process.execPath })).error, 'forbidden');
   assert.deepEqual(relay.store.get<ClientToken>('tokens', hash(raw))!.scopes, ['read', 'write', 'execute'], 'Effective temporary grants must not be written into base token rows');
   assert.equal((await api(`/api/authorizations/${family}/permissions`, { expectedRevision: 0, permissions, durationMinutes: 15 })).status, 409);
   assert.equal((await api(`/api/devices/${deviceId}/permissions`, { expectedRevision: 1, projects: [], durationMinutes: null })).status, 200);

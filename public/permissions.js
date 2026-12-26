@@ -4,7 +4,7 @@ import {
 } from './ui.js';
 
 const defaults = ['.git', '.env', '.ssh', '.aws', '.homeagent'];
-const scopeLabels = { read: '读取文件与状态', write: '修改项目文件', execute: '执行与管理程序', git: 'Git 操作' };
+const scopeLabels = { read: '读取文件与状态', write: '修改项目文件', execute: '执行与管理任务', git: 'Git 操作' };
 const date = value => new Date(value).toLocaleString();
 const button = (caption, callback, danger = false) => {
   const node = element('button', caption, danger ? 'danger' : 'secondary');
@@ -190,8 +190,6 @@ export function createPermissionEditors({ api, refresh, notify, ask }) {
     $('authorizationPermissionTitle').textContent = `客户端权限 · ${state.clients.find(client => client.id === grant.clientId)?.name ?? grant.clientId}`;
     grantForm.replaceChildren();
     const role = select('访问权限', 'access', [['read', '只读查看'], ['full', '完整开发'], ['custom', '高级自定义']], accessRole(grant.permissions));
-    const displayName = field('客户端显示名称', 'displayName', grant.permissions.displayName ?? grant.clientId);
-    displayName.input.maxLength = 128; displayName.input.required = true;
     const roleDescription = element('p', '', 'permission-description permission-role-description');
     const describeRole = () => { roleDescription.textContent = role.input.value === 'read'
       ? '可读取所选项目文件和任务状态，不能修改文件或启动程序。'
@@ -200,9 +198,9 @@ export function createPermissionEditors({ api, refresh, notify, ask }) {
     describeRole();
     const targets = element('div', '', 'project-targets'), targetLegend = element('p', '选择访问范围。勾选设备会选中这里列出的全部项目；暂不可用项目保留原授权，但不能访问。后续新增项目需要单独授权。', 'permission-description');
     const advanced = details('高级权限与具体工具'), scopeField = element('fieldset'), toolsField = element('fieldset');
-    const controls = { scopes: [], tools: [], role, displayName, targets: createProjectTargets(targets, state.devices, grant.permissions.projectGrants, () => {}, true) };
+    const controls = { scopes: [], tools: [], role, targets: createProjectTargets(targets, state.devices, grant.permissions.projectGrants, () => {}, true) };
     scopeField.append(element('legend', '权限类别'));
-    for (const scope of Object.keys(scopeLabels)) {
+    for (const scope of ['read', 'write', 'execute', 'git']) {
       const control = field(scopeLabels[scope], scope, grant.permissions.scopes.includes(scope), 'checkbox');
       controls.scopes.push([scope, control.input]); scopeField.append(control.label);
     }
@@ -237,7 +235,7 @@ export function createPermissionEditors({ api, refresh, notify, ask }) {
     });
     controls.duration = durationField(grant.temporaryExpiresAt).input;
     const durationLabel = controls.duration.parentElement;
-    grantForm.append(displayName.label, role.label, roleDescription, execution.label, machine.label, targetLegend, targets, durationLabel, advanced);
+    grantForm.append(role.label, roleDescription, execution.label, machine.label, targetLegend, targets, durationLabel, advanced);
     grantControls = controls;
     $('cancelTemporaryAuthorization').hidden = !grant.temporaryExpiresAt;
     grantDialog.open();
@@ -251,10 +249,9 @@ export function createPermissionEditors({ api, refresh, notify, ask }) {
     const editing = grantEditing;
     try {
       const projectGrants = grantControls.targets.value(), devices = Object.keys(projectGrants);
-      if (!restoreTemporary && !devices.length) throw new Error('请至少选择一个设备项目。');
+      if (!restoreTemporary && !devices.length) throw new Error('请至少选择一个项目；如需关闭访问，请撤销此授权。');
       const permissions = {
         scopes: grantControls.scopes.filter(([, input]) => input.checked).map(([scope]) => scope), devices, projectGrants,
-        displayName: grantControls.displayName.input.value.trim(),
         tools: grantControls.allTools.checked ? null : grantControls.tools.filter(([, input]) => input.checked).map(([name]) => name),
         machineAccess: grantControls.machine.checked, unrestrictedExecution: grantControls.execution.checked,
       };

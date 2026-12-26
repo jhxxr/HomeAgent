@@ -16,8 +16,6 @@ export interface RunnerCardInfo {
   device: string;
   server: string;
   config: string;
-  harnesses?: string[];
-  workspaces?: number;
 }
 
 export interface RenderOptions {
@@ -109,12 +107,6 @@ function safeText(text: string): string {
   return stripAnsi(text).replace(/[\p{Cc}\p{Cf}]/gu, char => char === '\u200d' ? char : '');
 }
 
-function engineSummary(info: RunnerCardInfo): string | undefined {
-  if (info.harnesses === undefined && typeof info.workspaces !== 'number') return undefined;
-  const engines = info.harnesses?.map(safeText).filter(engine => engine.trim()).join(' · ') || '—';
-  return engines + (typeof info.workspaces === 'number' ? `  范围 ${info.workspaces} 个` : '');
-}
-
 function cellWidth(segment: string): number {
   if (/^[\p{Mark}\p{Cf}]+$/u.test(segment)) return 0;
   if (/\p{Emoji_Presentation}|\uFE0F|\u20E3/u.test(segment)) return 2;
@@ -198,8 +190,6 @@ export function renderRunnerCard(info: RunnerCardInfo, options: RenderOptions = 
     ['设备', info.device], ['服务', info.server], ['配置', info.config],
     ['环境', `${info.node} · ${info.platform}/${info.arch}`],
   ];
-  const engines = engineSummary(info);
-  if (engines !== undefined) entries.push(['引擎', engines]);
   const hint = 'Ctrl+C 停止 · 项目与权限在网页端配置';
   if (width < 32) return [
     `HomeAgent Runner v${safeText(info.version ?? VERSION)}`,
@@ -310,7 +300,6 @@ export function renderRunnerScreen(
     version: safeText(info.version ?? VERSION), device: safeText(info.device),
     server: safeText(info.server), config: safeText(info.config),
     node: safeText(info.node), platform: safeText(info.platform), arch: safeText(info.arch),
-    harnesses: info.harnesses?.map(safeText), workspaces: info.workspaces,
   };
   const width = Math.max(0, Math.min(available, Math.floor(options.width ?? 96)));
   const left = Math.max(0, Math.floor((available - width) / 2));
@@ -479,11 +468,9 @@ export function renderRunnerScreen(
   const showLogo = width >= 72 && bodyHeight >= 20;
   const logoWidth = width >= 92 && bodyHeight >= 28 ? 40 : 32;
   const logo = showLogo ? renderLogo(color, logoWidth) : [];
-  const engines = engineSummary(clean);
   const details = state === 'unpaired' ? [
     styled('欢迎使用 HomeAgent', `${BRAND.bold};${BRAND.blue}`),
     styled('连接你的机器，开始协作'),
-    ...(engines === undefined ? [] : [styled('引擎  ') + engines]),
     '',
     styled('尚未登录。请先登录并在浏览器中批准设备。'),
     '',
@@ -496,7 +483,6 @@ export function renderRunnerScreen(
     styled('设备  ') + clean.device,
     styled('服务  ') + clean.server,
     styled('环境  ') + `${clean.node} · ${clean.platform}/${clean.arch}`,
-    ...(engines === undefined ? [] : [styled('引擎  ') + engines]),
     '',
     status,
   ];

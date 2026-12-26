@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0 — Return to pure MCP service
+
+- Remove the v2 event-driven runtime, local CLI harnesses (Claude Code, Codex and Pi), Workspaces/multi-agent orchestration, Agent conversations UI, WebPush/PWA, webhooks, delegation MCP tools, and the v0.4.20–v0.5.0 Kanban board, Project Memory, Agent dispatch and Calendar features.
+- Restore the direct Streamable HTTP `/mcp` service exposing `list_devices` and all 45 built-in development tools (files, diffs, transactions, persistent shells, process jobs, Git and lightweight LSP), along with Runner, Web Console, Remote Assist, XAuth OIDC, OAuth 2.1/PAT, Pairing and Audit.
+- Preserve foundational improvements: the complete Dashboard device and client overview (v0.5.1), console design-token / WCAG AA refresh and Runner TUI scrollable `?` help overlay, 200-line activity scrollback and diagnostics screen (v2.1.0), atomic file commit guard with `expectedSha256: null` create-if-absent semantics, Windows persistent-shell async test fix, three-layer architecture lint (`npm run lint`), clean `dist/` builds, `scripts/backup.mjs --help`, `node:24.22.1-bookworm-slim` Dockerfile, and updated dependencies (`ws@8.23.1`).
+- Breaking change from v2.x: upgrade Server and Runner together; v2 runtime, local CLI harness and Workspace features are removed in favor of direct MCP tools.
+
 ## 2.5.2 — Calmer Workspaces UI and faster everyday interactions
 
 - Group advanced creation options (automatic planning, project lessons, single-file direct delivery, independent review and correction rechecks) into a collapsible section with a live strategy summary and a two-step progress indicator, keeping the main flow focused on the goal, plan and acceptance criteria.
@@ -128,7 +135,7 @@
 - Extend the Web board to five columns with Agent perspectives, directory-aware
   assignment, risk/deadline badges and selected 30-minute unblock permissions.
 - Add optional Google/CalDAV busy/deadline caches and isolated task-calendar writeback,
-  disabled by default, with no new dependencies. See [Agent dispatch](docs/RUNTIME.md).
+  disabled by default, with no new dependencies. (Historical Agent dispatch documentation was removed when returning to the pure MCP service.)
 - Cover cloud credentials, role/scope enforcement, compatibility aliases, review gates,
   OAuth rotation, calendar failures and a real protocol-v2 Runner dispatch workflow.
 

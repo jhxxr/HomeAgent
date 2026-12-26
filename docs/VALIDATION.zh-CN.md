@@ -2,25 +2,11 @@
 
 [English](VALIDATION.md) · **简体中文**
 
-本文件是按时间顺序的验证记录。各历史版本的计数、日期、环境与结论均按原文保留；当前发布版本为 v2.0.0。
-
-2026-12-04 的继续施工以[当前验收记录](ALWAYS_ON_V2_ACCEPTANCE_2026-12-04.md)为准，真实账号、手机与跨平台步骤见[外部验收操作单](ALWAYS_ON_V2_EXTERNAL_ACCEPTANCE.md)。下文 456 项测试为此前历史记录。
+本文件是按时间顺序的验证记录。各历史版本的计数、日期、环境与结论均按原文保留；当前发布版本为 v3.0.0（纯净 MCP 服务；`npm run verify` 同时执行 `npm run lint` 检查三层模块边界）。
 
 日期：2026-10-27。测试使用临时目录、临时凭据和项目自己的 MCP SDK 客户端，不使用真实项目密钥。
 
 本文件保留本地、临时 Linux 环境和公开 CI 的验证事实，按版本标明执行范围。Git 历史已为公开发布整理，历史记录使用版本标识，不引用旧私有提交号。发布源码以对应 Git 标签和归档 manifest 为准。
-
-## v2.0.0 本地 CLI 编排
-
-2026-12-04，本地 Windows Node 24.14.1 执行 `npm run verify`：类型检查、干净构建、**592/592 测试**及发布文件／凭据／Markdown 链接检查通过。发布清单覆盖 242 个文件，`npm run notices:check` 匹配 112 个锁定生产依赖，`npm audit --omit=dev --audit-level=high` 为 0 漏洞，0 失败、0 跳过。
-
-`licenses/http_ece-1.2.0-LICENSE.txt` 曾丢失文件末尾换行，导致 SHA-256 与已审核的上游文件不一致。已按固定上游提交将其逐字节恢复（SHA-256 `717363ac0c7f0883042868db171cfed1f4b423119249eac9bce5131291017ea8`），而不是修改校验记录。
-
-覆盖三引擎 JSON/RPC 模拟子进程、Windows 垫片安全解析、进程树清理、真实临时 Git 工作树、本地 MCP/IPC 上下文绑定、出站 WSS 执行、会话指针、跨引擎接力、冷热审批恢复、一次性摘要、补丁受保护路径、小时预算、共享记忆上限、五工具 MCP 授权、面板模型及通知回执和去重。手机渠道使用模拟响应，未发送真实消息或调用付费模型。
-
-`npm run release:npm` 生成本地 Server/Runner 2.0.0 安装包；`npm run test:package` 在隔离目录安装双包并验证 CLI 垫片、新运行时／适配器模块、真实 Server、页面资源、配对、配置路径记忆及 Runner 项目配置应用。依赖声明匹配 112 个锁定生产依赖。发布由 `v2.0.0` 标签驱动：发布工作流会在该提交上于 Linux 与 Windows 重跑同样的检查，然后才发布源码归档、两个 npm 包和 GitHub Release。
-
-Pi 的写入和命令现通过 Runner 权限门控及 Server 审批；真实账号 CLI 验收仍待完成。v2.0.0 的检查未涵盖真实手机投递、Linux/macOS 实机、Docker 构建、浏览器布局或公开 CI 验收。详见[施工记录](ALWAYS_ON_V2_EXECUTION.md)和[运行时指南](RUNTIME.zh-CN.md)。
 
 ## 早期双包验证（当时未发布）
 
@@ -179,42 +165,9 @@ v0.1 的 14 组测试覆盖：
 
 非默认映射端口的第一次手动探测使用了与 PUBLIC_URL 不同的 Host，按配置返回 403；使用 PUBLIC_URL 的 `localhost` 后通过。这是预期 Host 边界，反代必须保留配置域名。
 
-## v0.5.0 Agent 调度与日历联动
-
-2026-11-27，本地 Windows 验证通过：类型检查、构建、**224/224 测试**、0 失败、
-0 跳过及发布文件清单检查。依赖许可证声明与锁文件一致。生产依赖 audit 通过 high
-级别门槛；现有锁定依赖树中仍有两个来自上游依赖的 moderate 问题。
-
-测试覆盖无目录 PAT/OAuth 主管、角色／scope 与目录交集、负责人／revision／租约隔离、
-阻塞任务临时授权、高风险及证据过期审批门控、收件箱历史大小边界和 Google/CalDAV
-失败处理。真实协议 v2 Runner 跑通派单／收件箱／认领／笔记／提审／批准链路；另有
-独立线协议回归按 v0.4.21 的四值枚举校验转发 Principal，确保任务／日历 scope 不会
-使旧 Runner 的调用消息失效。
-
-日历 Provider 使用模拟响应，未连接真实个人日历账户。本节仅记录本地验证；标签对应的
-Linux、Windows、Docker 与包发布结果由发布工作流提供。
-
-## v0.5.1 首页完整设备与客户端总览
-
-2026-12-03，本地 Windows 验证通过：类型检查、构建、**224/224 测试**、0 失败、
-0 跳过、发布文件清单检查，以及 99 个锁定生产依赖的许可证声明一致性检查。
-将 `ws` 升级到 8.23.1，并更新兼容范围内的 `cross-spawn`、`hono` 和
-`@hono/node-server` 间接依赖后，生产依赖 audit 为 **0 漏洞**。
-
-隔离的无头 Chrome 演示环境加载实际 Dashboard 模板、CSS 和控制台模块，通过
-**60 组布局场景**：35 组设备场景覆盖 320 至 1920 像素的 7 种视口宽度，另有
-25 组客户端场景；设备或客户端数量从 0 到 37。检查包括完整展示、状态统计、设备卡片
-无重叠、无横向溢出、全部客户端连线、第 4 项之后的设置回调、刷新保留焦点、运行任务数、
-设备移除，以及同步失败后清除活跃状态。
-
-两个 v0.5.1 npm 归档均通过独立临时目录的安装验证，包括 CLI shim、版本和帮助输出、
-实际 Server 启动、Dashboard 静态资源、Runner 登录、记住配置位置和 `homeagent run`。
-浏览器验证使用生成的演示数据，不代表生产部署验收；Linux、Windows、Docker 和 registry
-发布由标签对应的发布工作流验证。
-
 ## 尚未进行的环境验收
 
-仓库现已提供 Linux/Windows CI 与 Docker 构建/Compose 健康检查工作流（`.github/workflows/ci.yml` 与 `release.yml`，带 push/PR 触发），`release/` 下也已有截至 v0.4.21 的源码归档和 npm tgz。但以下环境验收仍未完成：
+仓库现已提供 Linux/Windows CI 与 Docker 构建/Compose 健康检查工作流（`.github/workflows/ci.yml` 与 `release.yml`，带 push/PR 触发），`release/` 下也已有截至 v3.0.0 的源码归档和 npm tgz。但以下环境验收仍未完成：
 
 - 没有登录真实 ChatGPT、Claude 或 Cursor 账户做交互验收。客户端文档引用 2026-10-26 查到的官方指南；协议与 OAuth 链路使用真实 SDK 和 HTTP/WS 自动化测试。
 - Linux systemd、Windows Task Scheduler 的安装/卸载与重启持久性未执行，以免修改测试机或开发机的登录任务和服务。

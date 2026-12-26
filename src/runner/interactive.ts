@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { prepareAssist } from './assist.js';
-import { Agent, type AgentInfo } from './agent.js';
+import { Agent } from './agent.js';
 import { loadRunnerConfig, parseRunnerSettings, saveRunnerSettings, type RunnerConfig } from './config.js';
 import { defaultRunnerConfigPath, rememberRunnerConfigPath, resolveRunnerConfigPath } from './config-location.js';
 import { loadCredential, pair, secureStateDirectory, type Credential } from './credentials.js';
@@ -35,11 +35,11 @@ export interface InteractiveOptions {
   force?: boolean;
 }
 type InteractiveUi = Pick<RunnerTui, 'start' | 'stop' | 'setState' | 'updateInfo' | 'log' | 'select' | 'ask' | 'waitForAction' | 'showProgress' | 'progress' | 'requestExit' | 'activity'>;
-interface RunningAgent { start(): void; close(): Promise<void>; installedHarnesses?(): ReturnType<Agent['installedHarnesses']> }
+interface RunningAgent { start(): void; close(): Promise<void> }
 export interface InteractiveDependencies {
   home?: string;
   ui?: InteractiveUi;
-  createAgent?: (config: RunnerConfig, credential: Credential, log: (text: string) => void, onState: (state: RunnerState, detail?: string) => void, onInfo: (info: AgentInfo) => void) => RunningAgent;
+  createAgent?: (config: RunnerConfig, credential: Credential, log: (text: string) => void, onState: (state: RunnerState, detail?: string) => void) => RunningAgent;
   pair?: typeof pair;
   service?: typeof service;
   openWeb?: typeof openRunnerWeb;
@@ -56,14 +56,11 @@ export async function runInteractiveApplication(options: InteractiveOptions = {}
   let agent: RunningAgent | undefined;
   let running = false;
   let connectionGeneration = 0;
-  let sessionOpen = true;
-  let harnessNames: string[] | undefined;
-  let harnessDetectionFailed = false;
   const ui = dependencies.ui ?? new RunnerTui({
     version: VERSION, node: process.version, platform: process.platform, arch: process.arch,
     device: options.name ?? os.hostname(), server: '尚未设置服务地址', config: filename,
   }, { interactive: true, keepOpenOnStop: true });
-  const createAgent = dependencies.createAgent ?? ((settings, identity, log, state, info) => new Agent(settings, identity, log, state, undefined, undefined, info));
+  const createAgent = dependencies.createAgent ?? ((settings, identity, log, state) => new Agent(settings, identity, log, state));
   const pairDevice = dependencies.pair ?? pair;
   const manageService = dependencies.service ?? service;
   const openWeb = dependencies.openWeb ?? openRunnerWeb;
@@ -76,26 +73,17 @@ export async function runInteractiveApplication(options: InteractiveOptions = {}
     if (error instanceof TuiCancelError) ui.log('操作已取消。');
     else await notice('操作未完成', [message(error), '可以返回后重试，或在设置中调整配置。']);
   };
-  const detectHarnesses = (runner: RunningAgent) => {
-    void Promise.resolve().then(() => runner.installedHarnesses?.()).then(harnesses => {
-      if (!harnesses || !sessionOpen) return;
-      harnessDetectionFailed = false;
-      harnessNames = harnesses.map(harness => harness.kind);
-      ui.updateInfo({ harnesses: harnessNames });
-    }, () => { if (sessionOpen) harnessDetectionFailed = true; });
-  };
   const diagnostics = async () => {
     await notice('诊断信息', [
       `版本：${VERSION}`, `Node：${process.version}`, `平台：${process.platform}/${process.arch}`,
       `配置：${filename}`, `服务：${config?.server ?? options.server ?? '尚未设置服务地址'}`,
       `设备：${config?.name ?? options.name ?? os.hostname()}`, `并发：${config?.maxProcesses ?? 8}`,
       `输出：${(config?.maxOutputBytes ?? 8388608) / 1048576} MiB`, `历史：${config?.maxJobHistory ?? 500} 条`,
-      `引擎：${harnessDetectionFailed ? '检测失败' : harnessNames ? harnessNames.join(' / ') || '未检测到' : '尚未检测'}`,
     ]);
   };
   const remember = () => rememberRunnerConfigPath(filename, home).catch(() => ui.log('无法记录配置位置；可在设置中选择配置文件。'));
   const syncInfo = () => {
-    ui.updateInfo({ config: filename, device: config?.name ?? options.name ?? os.hostname(), server: config?.server ?? '尚未设置服务地址', workspaces: undefined });
+    ui.updateInfo({ config: filename, device: config?.name ?? options.name ?? os.hostname(), server: config?.server ?? '尚未设置服务地址' });
     ui.setState(credential ? 'stopped' : 'unpaired');
   };
   const load = async () => {
@@ -114,7 +102,6 @@ export async function runInteractiveApplication(options: InteractiveOptions = {}
     connectionGeneration++;
     await previous?.close();
     if (previous) {
-      ui.updateInfo({ workspaces: undefined });
       ui.setState(credential ? 'stopped' : 'unpaired');
     }
   };
@@ -128,11 +115,9 @@ export async function runInteractiveApplication(options: InteractiveOptions = {}
       if (generation !== connectionGeneration) return;
       if (state === 'stopped') running = false;
       ui.setState(state, detail);
-    }, info => {
-      if (generation === connectionGeneration) ui.updateInfo(info);
     });
     running = true;
-    try { agent.start(); detectHarnesses(agent); await remember(); }
+    try { agent.start(); await remember(); }
     catch (error) { await stopRunner(); throw error; }
   };
   const chooseConfig = async () => {
@@ -272,13 +257,11 @@ export async function runInteractiveApplication(options: InteractiveOptions = {}
             if (generation !== connectionGeneration) return;
             if (state === 'stopped') running = false;
             ui.setState(state, detail);
-          }, prepared.consent, undefined, info => {
-            if (generation === connectionGeneration) ui.updateInfo(info);
-          });
+          }, prepared.consent);
           agent = assistAgent; running = true;
           ui.updateInfo({ server: prepared.config.server, config: '远程协助 · 临时本机授权' });
           try {
-            assistAgent.start(); detectHarnesses(assistAgent);
+            assistAgent.start();
             while (true) {
               const choice = await ui.select('远程协助 · 本机控制', [{ value: 'stop', label: '立即停止 / 重试任务清理' }, { value: 'activity', label: '查看活动与任务' }, { value: 'back', label: '结束并返回' }], [`到期：${new Date(prepared.consent.snapshot().expiresAt).toLocaleString()}`, '断线即结束；不能自动恢复或由 Server 延长。']);
               if (choice === 'activity') { for (const job of assistAgent.tools.processes.snapshot()) ui.log(`${job.id.slice(0, 8)} · ${job.executable} · ${job.state}`); await ui.activity(); continue; }
@@ -354,7 +337,6 @@ export async function runInteractiveApplication(options: InteractiveOptions = {}
   } catch (error) {
     if (!(error instanceof TuiExitError)) throw error;
   } finally {
-    sessionOpen = false;
     process.off('SIGINT', exit); process.off('SIGTERM', exit);
     try { await stopRunner(); } finally { ui.stop(); }
   }

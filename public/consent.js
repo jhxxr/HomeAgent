@@ -33,7 +33,8 @@ if (form) {
     if (decision === 'allow') {
       const missing = [
         ['scopes', '请至少选择一项工具权限。'],
-        ['devices', '请至少选择一台设备。'], ['projects', '请至少选择一个项目。'],
+        ['devices', '请至少选择一台设备。'],
+        ['projects', '请至少选择一个项目。'],
       ].find(([name]) => !selected(name).length);
       if (missing) {
         event.preventDefault();

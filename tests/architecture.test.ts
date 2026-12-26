@@ -15,8 +15,7 @@ test('architecture lint rejects cross-layer access through all supported module 
     "import tools = require('../runner/tools.js');",
   ]) assert.equal(inspect('src/server/feature.ts', statement).length, 1, statement);
   for (const [file, target] of [
-    ['src/shared/feature.ts', '../runtime/store.js'],
-    ['src/runtime/feature.ts', '../server/store.js'],
+    ['src/shared/feature.ts', '../server/store.js'],
     ['src/runner/feature.ts', '../server/store.js'],
     ['src/server/feature.ts', '../../scripts/init.mjs'],
   ]) assert.equal(inspect(file!, `import '${target}';`).length, 1);
@@ -24,7 +23,7 @@ test('architecture lint rejects cross-layer access through all supported module 
 
 test('architecture lint catches direct process imports and computed module loading', () => {
   for (const module of ['node:child_process', 'child_process', 'node-pty']) {
-    for (const layer of ['server', 'runtime', 'shared']) assert.equal(inspect(`src/${layer}/feature.ts`, `import '${module}';`).length, 1);
+    for (const layer of ['server', 'shared']) assert.equal(inspect(`src/${layer}/feature.ts`, `import '${module}';`).length, 1);
   }
   assert.equal(inspect('src/runner/feature.ts', "import 'node:child_process';").length, 0);
   assert.equal(inspect('src/server/feature.ts', 'await import(userInput);').length, 1);
@@ -34,9 +33,9 @@ test('architecture lint catches direct process imports and computed module loadi
 });
 
 test('architecture lint accepts allowed dependencies and ignores comments and ordinary strings', () => {
-  for (const layer of ['runner', 'runtime', 'server', 'shared']) {
+  for (const layer of ['runner', 'server', 'shared']) {
     assert.deepEqual(inspect(`src/${layer}/feature.ts`, "import '../shared/protocol.js';"), []);
   }
-  assert.deepEqual(inspect('src/server/feature.ts', "export * from '../runtime/types.js';"), []);
+  assert.deepEqual(inspect('src/server/feature.ts', "export * from '../shared/tools.js';"), []);
   assert.deepEqual(inspect('src/server/feature.ts', "// import '../runner/tools.js'\nconst example = \"require('child_process')\";"), []);
 });

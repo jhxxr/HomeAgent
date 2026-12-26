@@ -25,8 +25,8 @@ export function consentFormView(input: {
   clientName: string; redirectUri: string; requestId: string; csrf: string; message: string;
   scopes: ScopeChoice[]; devices: DeviceChoice[]; projects: ProjectChoice[];
 }) {
-  const scopeRows = input.scopes.filter(scope => Object.hasOwn(scopeMeta, scope.id)).map(scope => {
-    const meta = scopeMeta[scope.id]!;
+  const scopeRows = input.scopes.map(scope => {
+    const meta = scopeMeta[scope.id] ?? { label: scope.id, description: '' };
     return option('scopes', scope.id, scope.checked, meta.label, meta.description, scope.id);
   }).join('');
   const deviceRows = input.devices

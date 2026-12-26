@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { normalizePrincipal, type Scope, type Principal } from './protocol.js';
+import type { Scope } from './protocol.js';
 
 const target = {
   deviceId: z.string().min(1).max(100).optional().describe('Required when more than one authorized device is online'),
@@ -59,20 +59,16 @@ const schemas = {
   git_diff: z.object({ ...gitTarget, staged: z.boolean().default(false), path: z.string().max(4096).optional() }).strict(),
   git_log: z.object({ ...gitTarget, limit: z.number().int().min(1).max(100).default(20) }).strict(),
   git_add: z.object({ ...gitTarget, paths: z.array(z.string().min(1).max(4096)).min(1).max(100) }).strict(),
-  git_commit: z.object({ ...gitTarget, message: z.string().min(1).max(4096), expectedIndexTree: sha.optional(), expectedHead: sha.nullable().optional(), expectedBranch: z.string().max(200).optional() }).strict(),
+  git_commit: z.object({ ...gitTarget, message: z.string().min(1).max(4096) }).strict(),
   git_commit_paths: z.object({ ...gitTarget, files: z.array(z.object({ path: z.string().min(1).max(4096), expectedSha256: sha.nullable() }).strict()).min(1).max(100), expectedHead: z.string().regex(/^[a-f0-9]{40}([a-f0-9]{24})?$/), message: z.string().min(1).max(4096) }).strict(),
-  git_branches: z.object({ ...gitTarget, approvalIndexTree: z.boolean().optional(), approvalRemote: z.string().min(1).max(128).optional(), approvalPushUrl: z.boolean().optional(), requireLinkedWorktree: z.boolean().optional() }).strict(),
+  git_branches: z.object({ ...gitTarget }).strict(),
   git_switch_branch: z.object({ ...gitTarget, branch: z.string().min(1).max(200), create: z.boolean().default(false) }).strict(),
-  git_fetch: z.object({ ...gitTarget, remote: z.string().min(1).max(128).default('origin'), branch: z.string().min(1).max(200).optional(), expectedRemoteUrlSha256: sha.optional() }).strict(),
-  git_pull: z.object({ ...gitTarget, remote: z.string().min(1).max(128).default('origin'), branch: z.string().min(1).max(200).optional(), expectedRemoteUrlSha256: sha.optional(), expectedHead: sha.nullable().optional(), expectedBranch: z.string().max(200).optional() }).strict(),
-  git_push: z.object({ ...gitTarget, remote: z.string().min(1).max(128).default('origin'), branch: z.string().min(1).max(200).optional(), expectedRemoteUrlSha256: sha.optional(), expectedHead: sha.nullable().optional(), expectedBranch: z.string().max(200).optional() }).strict(),
-
+  git_fetch: z.object({ ...gitTarget, remote: z.string().min(1).max(128).default('origin'), branch: z.string().min(1).max(200).optional() }).strict(),
+  git_pull: z.object({ ...gitTarget, remote: z.string().min(1).max(128).default('origin'), branch: z.string().min(1).max(200).optional() }).strict(),
+  git_push: z.object({ ...gitTarget, remote: z.string().min(1).max(128).default('origin'), branch: z.string().min(1).max(200).optional() }).strict(),
 };
 export type ToolName = keyof typeof schemas;
 export const toolSchemas = schemas;
-export const submitEventSchema = z.object({ scopeKey: z.string().regex(/^(?:proj|dev):[A-Za-z0-9_.:-]{1,120}$/),
-  text: z.string().trim().min(1).max(32768), dedupeKey: z.string().min(1).max(200).optional(), sessionId: z.string().uuid().optional() }).strict();
-export const serverToolSchemas = { ...schemas, submit_event: submitEventSchema };
 const descriptions: Record<ToolName, string> = {
   get_project_context: 'Inspect project manifests, local instructions, configured commands/aliases/environment names and Git state. Does not execute project scripts or expose environment values.',
   save_project_note: 'Save your bounded project handoff note for the next conversation. Note is tied to this client identity, project and local root; it grants no authority.',
@@ -118,37 +114,15 @@ const descriptions: Record<ToolName, string> = {
   git_fetch: 'Fetch a named configured HTTPS/SSH remote without submodules. Requires owner-enabled Git writes and network access. Use repository to select a nested repository.',
   git_pull: 'Fast-forward a clean repository from a named configured HTTPS/SSH remote; never rebase, merge divergent history or recurse into submodules. Requires Git network access.',
   git_push: 'Push HEAD to one branch on a named configured HTTPS/SSH remote, without force, deletion or tags. Requires the owner to separately enable Git push.',
-
 };
-export const toolScopes = {
-  get_project_context: 'read', save_project_note: 'write', read_files: 'read', edit_files: 'write',
-  apply_unified_diff: 'write', get_edit_transactions: 'read', recover_edit_transaction: 'write',
-  list_directory: 'read', read_file: 'read', write_file: 'write', create_directory: 'write',
-  move_file: 'write', search_files: 'read', edit_block: 'write', get_file_info: 'read',
-  start_process: 'execute', run_command: 'execute', wait_process: 'read', tail_process_output: 'read',
-  read_process_output: 'read', write_process_input: 'execute', list_processes: 'read', stop_process: 'execute',
-  start_shell: 'execute', run_shell: 'execute', list_shells: 'read', stop_shell: 'execute',
-  lsp_document_symbols: 'read', lsp_workspace_symbols: 'read', lsp_definition: 'read',
-  lsp_references: 'read', lsp_hover: 'read', lsp_diagnostics: 'read',
-  git_status: 'read', git_diff: 'read', git_log: 'read', git_add: 'git', git_commit: 'git',
-  git_commit_paths: 'git', git_branches: 'read', git_switch_branch: 'git', git_fetch: 'git',
-  git_pull: 'git', git_push: 'git', submit_event: 'write',
-} satisfies Record<keyof typeof serverToolSchemas, Scope>;
-export function toolScope(name: keyof typeof serverToolSchemas): Scope {
-  return toolScopes[name];
+export function toolScope(name: ToolName): Scope {
+  if (['write_file', 'create_directory', 'move_file', 'edit_block', 'edit_files', 'apply_unified_diff', 'recover_edit_transaction', 'save_project_note'].includes(name)) return 'write';
+  if (['start_process', 'run_command', 'write_process_input', 'stop_process', 'start_shell', 'run_shell', 'stop_shell'].includes(name)) return 'execute';
+  if (['git_add', 'git_commit', 'git_commit_paths', 'git_switch_branch', 'git_fetch', 'git_pull', 'git_push'].includes(name)) return 'git';
+  return 'read';
 }
-export function toolVisible(principal: Principal, name: string): boolean {
-  const p = normalizePrincipal(principal);
-  if (p.tools && !p.tools.includes(name)) return false;
-  if (name === 'list_devices') return p.bindingMode !== 'none' && p.scopes.some(scope => ['read', 'write', 'execute', 'git'].includes(scope));
-  if (name === 'submit_event') return !p.assist && p.bindingMode !== 'none' && p.scopes.includes('write');
-  if (!Object.hasOwn(serverToolSchemas, name)) return false;
-  if (!p.scopes.includes(toolScope(name as ToolName))) return false;
-  if (p.bindingMode === 'none') return false;
-  return true;
-}
-export const toolDefinitions = Object.entries(serverToolSchemas).map(([name, schema]) => ({
-  name, description: name === 'submit_event' ? 'Submit a one-sentence instruction to an administrator-bound runtime scope. Requires a write grant to that exact device/project. Replies may include the original sessionId; optional dedupeKey prevents duplicate delivery. Runs asynchronously on the Server.' : descriptions[name as ToolName],
+export const toolDefinitions = Object.entries(schemas).map(([name, schema]) => ({
+  name, description: descriptions[name as ToolName],
   inputSchema: z.toJSONSchema(schema, { target: 'draft-7' }),
-  annotations: { readOnlyHint: ['read', 'calendar:read'].includes(toolScope(name as ToolName)), destructiveHint: !['read', 'calendar:read'].includes(toolScope(name as ToolName)), idempotentHint: false, openWorldHint: ['start_process', 'run_command', 'write_process_input', 'start_shell', 'run_shell', 'git_fetch', 'git_pull', 'git_push'].includes(name) },
+  annotations: { readOnlyHint: toolScope(name as ToolName) === 'read', destructiveHint: toolScope(name as ToolName) !== 'read', idempotentHint: false, openWorldHint: ['start_process', 'run_command', 'write_process_input', 'start_shell', 'run_shell', 'git_fetch', 'git_pull', 'git_push'].includes(name) },
 }));

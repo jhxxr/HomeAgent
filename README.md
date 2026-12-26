@@ -34,60 +34,59 @@
 
 ---
 
-**HomeAgent** is a self-hosted [Model Context Protocol (MCP)](https://modelcontextprotocol.io) relay and local execution system. It lets you send development tasks to trusted Linux and Windows machines from a browser or an MCP client, without exposing inbound ports on those machines.
+**HomeAgent** is a self-hosted [Model Context Protocol (MCP)](https://modelcontextprotocol.io) relay and local execution runner that lets **Claude**, **ChatGPT**, **Cursor**, and other MCP clients work directly on your Linux and Windows development machines.
 
-An outbound **Runner** connects to your **HomeAgent Server** and launches locally installed, signed-in Claude Code, Codex, or Pi. The Server queues work and keeps session pointers, approvals, timers, shared memory, and delivery records. In local CLI mode, the Server needs no model API key; the CLI's own model provider still receives the prompts and tool results it is sent.
-
-> **Multi-agent workspaces:** Start with a goal or a manual plan in **Workspaces**. Independent tasks can run in parallel; tasks that write to the same files run in sequence. Review blockers, set a run budget and revise affected tasks without skipping final verification. Manage project bindings under **Devices & Projects** and approvals under **Execution & Output**. See the [release notes](CHANGELOG.md) and [cloud-client workflow](docs/CLIENTS.md).
+Lightweight **Runners** connect outbound over authenticated WebSockets (`WSS`) to your self-hosted **HomeAgent Server**, executing authorized file, terminal, and Git operations locally without opening inbound firewall ports on your workstations. HomeAgent requires no model API keys, third-party cloud relays, or telemetry—tool outputs go straight back to the AI client you choose.
 
 ## Key Features
 
 | Your Infrastructure, Your Control | Built for Real-World Development |
 | --- | --- |
-| **Self-Hosted Control Plane**: Run the Server, embedded SQLite database, and audit trail on your own VPS, homelab, or local network. | **Persistent Workspaces**: Save goals, plans and acceptance conditions, choose execution preferences, review artifacts and approvals, and request revisions under the same work. |
-| **Outbound-Only Runners**: Connect trusted development machines over authenticated `WSS` on public deployments without port forwarding on them. | **Local CLI Orchestration**: Run Claude Code, Codex, or Pi under the Runner's account; start in an isolated Git worktree and resume or hand off the same workspace. |
-| **Two-Layer Permissions**: Limit device projects and capabilities, then grant each MCP client only the devices, projects, and tools it needs. | **Exact-Action Approvals**: Review the particular command, arguments, worktree, or diff before approving. The approval applies to that action, not every future command. |
-| **Observable Work**: See Runner status, execution records, bounded command output, and audit events in the Dashboard. | **Event-Driven Follow-Ups**: Use timers, shared memory, and delivery receipts for recurring work without keeping a model running to poll for tasks. |
+| **Self-Hosted Control Plane**: Run the Server, embedded SQLite database, and audit trail on your own VPS or local network. | **45 Built-In MCP Tools**: Project discovery, batch line-range reads, fuzzy unified diffs, journaled multi-file edits, persistent shell sessions, and LSP navigation/diagnostics. |
+| **Outbound-Only Runners**: Connect Linux and Windows machines over authenticated `WSS` without port forwarding or inbound exposure. | **Observable Process Jobs**: Short commands return inline; long tasks support waiting, rolling output tails, standard input, and process-tree termination. |
+| **Two-Layer Permissions**: Combine per-device capability limits with per-client OAuth / token scopes, plus temporary minute-level elevation. | **Safe Git Workflows**: Inspect status and diffs, commit explicit file paths without disturbing unrelated staged changes, and gate `fetch` / `pull` / `push` separately. |
 
 ## Architecture
 
 ```mermaid
 flowchart TB
-    Browser["Operator · Web Dashboard"] -->|"HTTPS"| Server["HomeAgent Server"]
-    Clients["Claude / ChatGPT / Cursor"] -->|"HTTPS · Streamable MCP · OAuth / Bearer"| Server
-    Server --- State["SQLite · Events · Timers · Approvals · Audit"]
-    Runner["Linux / Windows Runner"] -->|"Outbound WSS · dispatch over the same connection"| Server
-    Runner --> CLI["Locally signed-in Claude Code / Codex / Pi"]
-    CLI --- Worktree["Bound project or session worktree"]
+    Clients["Claude / ChatGPT / Cursor"] -->|"HTTPS · Streamable MCP · OAuth / Bearer"| Server["HomeAgent Server"]
+    Server --- Console["Web Dashboard · SQLite · Audit Log"]
+    Runner["Linux / Windows Runner"] -->|"Outbound · WSS"| Server
+    Runner --- Files["Project Files & Atomic Edits"]
+    Runner --- Commands["Supervised Local Processes"]
+    Runner --- Git["Controlled Git Workflows"]
 ```
 
-- **Protocol Compatibility**: `/mcp` uses Streamable HTTP on the official MCP SDK, with support for `2026-07-28` discovery/envelopes and `2025` legacy clients. Check your client's transport and authentication support in the [connection guide](docs/CLIENTS.md).
-- **Authentication**: Sign into the Dashboard with an administrator password or [XAuth](https://github.com/jhxxr/XAuth) OIDC. MCP clients use OAuth 2.1 authorization code with `S256` PKCE or scoped bearer tokens; Runners enroll with a one-time approval or pairing code.
-- **Version Boundary**: HomeAgent is a single-operator system with multiple Runners and projects. The v2 inbox and Agent sessions replace the 0.x task-claim, lease, and Kanban workflow. When upgrading, back up the Server and keep Server and Runner versions aligned.
+- **Protocol Compatibility**: Built on the official MCP SDK v2 (`Streamable HTTP` at `/mcp`), supporting both `2026-07-28` discovery/envelopes and `2025` legacy protocol clients.
+- **Authentication**: Supports Web Dashboard sign-in via admin password or [XAuth](https://github.com/jhxxr/XAuth) OIDC (binding the first XAuth account as the sole administrator), plus OAuth 2.1 authorization-code flow with `S256` PKCE, scoped Personal Access Tokens (`Bearer`), and one-time browser or pairing-code device enrollment.
+- **Release Scope**: Current release **v3.0.0** (pure MCP service) supports a single administrator and multiple devices/projects. Persistent interactive PTY shells, detached jobs surviving runner replacement, automatic worktree registration, and preview tunnels are intentionally out of scope.
 
 ## Interface Preview
 
-**Device Overview** is the home page. The main navigation opens **Workspaces** for persistent goals, artifacts and decisions (`/#workspaces`), plus the management panels. Old `/#runtime` links redirect to Workspaces.
+The Web Dashboard maps **all authorized AI Clients → MCP Server → all paired Runners** in a live topology view with a responsive device fleet grid and consolidates active jobs, permission alerts, and audit events.
 
-![HomeAgent widescreen Dashboard: client-to-MCP-to-Runner topology, jobs, permissions, and audit activity](docs/screenshots/dashboard.png)
+![HomeAgent widescreen Dashboard: live client-to-MCP-to-Runner topology, jobs, permissions, and audit stream](docs/screenshots/dashboard.png)
 
-*These screenshots show earlier isolated management demos. The v2.3 workspace uses an artifact-first layout with progressive actions and on-demand details.*
+*Screenshots are rendered in a real browser against an isolated local demo environment. The current Web Dashboard UI text is in Simplified Chinese.*
 
 <details>
 <summary><strong>View mobile topology layout</strong></summary>
 
-<img src="docs/screenshots/dashboard-mobile.png" width="360" alt="HomeAgent mobile Dashboard: compact client-to-MCP-to-Runner topology">
+On mobile screens, a compact topology keeps clients, the central MCP Server, and Runners on a single screen with live call paths and activity indicators. Tap any node to inspect or edit its settings.
+
+<img src="docs/screenshots/dashboard-mobile.png" width="360" alt="HomeAgent mobile Dashboard: compact live client-to-MCP-to-Runner topology">
 
 </details>
 
 <details>
-<summary><strong>View device permissions &amp; job output</strong></summary>
+<summary><strong>View device permissions &amp; job output views</strong></summary>
 
-**Device Permissions** · Set project directories, command permissions, Git access, and temporary grants from the browser.
+**Device Permissions** · Configure project directories, access presets, command allowlists, Git switches, and temporary grant durations directly in the browser.
 
 ![Device permission settings: project paths, development access, and Git permissions](docs/screenshots/permissions.png)
 
-**Execution &amp; Output** · Inspect execution records and read bounded command output.
+**Jobs & Output** · Filter running or completed jobs, inspect execution metadata, and read bounded command output.
 
 ![Job management: execution records and test output](docs/screenshots/jobs.png)
 
@@ -97,36 +96,36 @@ flowchart TB
 
 HomeAgent is published as two separate npm packages:
 
-| Component | npm Package | Command | Where to Install |
+| Component | npm Package | CLI Command | Where to Install |
 | --- | --- | --- | --- |
-| **Server & Web Dashboard** | [`homeagent-server`](https://www.npmjs.com/package/homeagent-server) | `homeagent-server` | Your VPS, homelab server, or local machine |
-| **Outbound Runner** | [`homeagent-runner`](https://www.npmjs.com/package/homeagent-runner) | `homeagent` | Each Linux or Windows development machine |
+| **Server & Web Dashboard** | `homeagent-server` | `homeagent-server` | Your VPS, homelab server, or local machine |
+| **Outbound Runner** | `homeagent-runner` | `homeagent` | Each Linux or Windows development machine |
 
 | Deployment Scenario | Recommended Approach |
 | --- | --- |
-| Public Linux server (24/7) | Docker Compose, your own domain, and Caddy HTTPS |
-| Local trial or existing Node.js host | Global npm install of `homeagent-server` |
-| Existing Nginx or Caddy proxy | Bind the Server to `127.0.0.1:3210` behind your proxy |
+| Public Linux server (24/7) | Docker Compose + custom domain + automatic Caddy HTTPS |
+| Local trial or existing Node.js host | Global npm install (`homeagent-server`) |
+| Existing Nginx / Caddy reverse proxy | Bind Server to `127.0.0.1:3210` behind your proxy |
 
-The basic sequence is **deploy the Server → pair a Runner → start a workspace or connect an MCP client**.
+Follow this sequence: **1. Deploy the Server → 2. Pair a Runner → 3. Connect an AI Client**.
 
 ### 1. Deploy the Server
 
-#### Option A: Docker Compose with Caddy (Linux Server)
+#### Option A: Docker Compose with Caddy (Recommended for a Linux VPS)
 
-Requires Docker Engine, Docker Compose v2, and Git. Point your domain at the server and allow inbound TCP `80` and `443`. The example pins a released tag; see [GitHub Releases](https://github.com/jhxxr/HomeAgent/releases) for newer versions.
+Requires Docker Engine, Docker Compose v2, and Git. Point your domain's DNS record to the server and open inbound TCP ports `80` and `443`. Replace `mcp.example.com` below with your own domain:
 
 ```sh
-git clone --branch v2.5.2 --depth 1 https://github.com/jhxxr/HomeAgent.git
+git clone --branch v3.0.0 --depth 1 https://github.com/jhxxr/HomeAgent.git
 cd HomeAgent
 
-# Generate the administrator password and session secret without installing Node.js on the host.
+# Generate random ADMIN_PASSWORD and SESSION_SECRET in .env without installing Node.js on the host
 docker run --rm --user "$(id -u):$(id -g)" \
   -v "$PWD:/work" -w /work \
   node:24.22.1-bookworm-slim node scripts/init.mjs
 ```
 
-Edit `.env`, keep the generated `ADMIN_PASSWORD` and `SESSION_SECRET`, and substitute your own domain:
+Edit `.env`—keep the generated `ADMIN_PASSWORD` and `SESSION_SECRET`, and set your public domain:
 
 ```dotenv
 PUBLIC_URL=https://mcp.example.com
@@ -134,186 +133,190 @@ DOMAIN=mcp.example.com
 TRUST_PROXY_HOPS=1
 ```
 
+Build and start the stack:
+
 ```sh
 docker compose --profile proxy up -d --build
 docker compose --profile proxy ps
 curl --fail https://mcp.example.com/health
 ```
 
-Caddy handles HTTPS and WebSocket proxying. Sign in at the public origin with the generated administrator password. The default Server port `3210` is published on loopback; SQLite persists in the `server-data` Docker volume. For Nginx, backup, recovery, and upgrades, see the [Deployment Guide](docs/DEPLOYMENT.md).
+Caddy automatically provisions TLS certificates and proxies HTTP and WebSocket traffic. Open `https://mcp.example.com` and sign in with `ADMIN_PASSWORD` from `.env`. Port `3210` binds only to `127.0.0.1` on the host, and SQLite data persists in the `server-data` Docker volume. See the [Deployment Guide](docs/DEPLOYMENT.md) for backups, upgrades, and custom Nginx setups.
 
 #### Option B: Native via npm (Linux, Windows, or Local Trial)
 
-Requires **Node.js ≥ 24.14.0** and npm. Run the following in the directory where you want to keep the Server's state:
+Requires **Node.js >= 24.14.0** (see `.nvmrc` for the pinned verification version) and npm. Run in a Linux shell or Windows PowerShell:
 
 ```sh
 npm install -g homeagent-server@latest
-mkdir homeagent-server
-cd homeagent-server
+mkdir homeagent-server && cd homeagent-server
 homeagent-server init
 homeagent-server
 ```
 
-- **Local Access**: Open `http://localhost:3210`. The administrator password is `ADMIN_PASSWORD` in the generated `.env`; SQLite defaults to `data/server.sqlite`.
-- **Public Access**: Set a stable HTTPS `PUBLIC_URL` and proxy to the loopback Server. Set `TRUST_PROXY_HOPS` for your actual proxy chain and preserve WebSocket upgrades. Use a fixed working directory if running the Server as a service. See [Deployment & Recovery](docs/DEPLOYMENT.md).
+- **Local Access**: Open `http://localhost:3210` and sign in using the `ADMIN_PASSWORD` written to `.env` in the current working directory. SQLite data is stored at `data/server.sqlite`.
+- **Public Access**: Set `PUBLIC_URL=https://mcp.example.com` and `TRUST_PROXY_HOPS=1` in `.env`, then reverse-proxy traffic to `127.0.0.1:3210`. Use `systemd` or a process manager for background execution (see [Native Server Deployment](docs/DEPLOYMENT.md#native-server-deployment)).
 
 ### 2. Install & Pair a Runner
 
-On the development machine, install **Node.js ≥ 24.14.0** and npm. Install Git for Git work and isolated worktrees.
+On the development machine you want to connect, install **Node.js >= 24.14.0**, npm, and `git`:
 
 ```sh
 npm install -g homeagent-runner@latest
 homeagent
 ```
 
-1. **Interactive Login**: In the Runner, enter the Server base URL and a device name. Use `https://mcp.example.com`, not the `/mcp` endpoint.
-2. **Browser Approval**: Open the one-time approval link in a signed-in browser. Check the device name and approve only the project directory you intend to share.
-3. **Connect**: After approval, the Runner connects outbound and remembers the configuration location. You can manage project paths and grants later under **Devices & Projects**.
+1. **Interactive Login**: On first launch, the full-screen terminal interface prompts for your Server URL and a device name, creating `~/.homeagent/runner.json`.
+2. **Browser Approval**: Press `o` to open the 10-minute approval link in your signed-in browser. Verify the device name, enter an initial project directory (e.g., `/home/me/app` or `E:/Projects/my-app`) and optional project name, and approve.
+3. **Automatic Connection**: Once approved, the Runner connects immediately and remembers its configuration path so you can run `homeagent` from any directory.
 
-![HomeAgent Runner TUI: startup, connection status, and permission synchronization](docs/screenshots/runner-tui.png)
+![HomeAgent Runner TUI with startup card, live connection status, and permission sync logs](docs/screenshots/runner-tui.png)
 
-Use `?` for TUI help and the Settings screen for connection diagnostics and autostart. `homeagent run --plain` produces line-based logs for scripts and services. Keep the Runner connection file outside shared projects.
+*Terminal output from an isolated demo environment. Interactive shells open the responsive full-screen Runner TUI; services, piped output, and `homeagent run --plain` emit standard line-based logs.*
 
-### 3. Connect an AI Client (Optional for Browser Workspaces)
+- **TUI Shortcuts & Mouse Support**: Press `s` for Settings (device name, concurrency limits, config file, Server switching, autostart, diagnostics, logout), `a` for Activity, `o` to open the Dashboard, `p` to pause/resume, `r` to refresh, `?` to toggle the scrollable help overlay, `PgUp`/`PgDn`/`Ctrl+Home`/`Ctrl+End` (or mouse wheel) to browse the 200-line activity scrollback, `m` to toggle SGR mouse tracking (or set `HOMEAGENT_MOUSE=0`), and `q` or `Ctrl+C` to exit cleanly.
+- **Autostart Service**: Open Settings (`s`) and select **Enable autostart** (or run `homeagent service-install` while stopped) to install a Linux user `systemd` service or a Windows login scheduled task.
+- **Server-Owned Policies**: Project directories, command allowlists, environment profiles, and Git write flags are managed centrally on the Server—never hardcoded in local `runner.json`. Command execution and Git writes are disabled by default until enabled in the Dashboard.
 
-| Endpoint | Public Example | Purpose |
+### 3. Connect an AI Client
+
+| Endpoint | Public Deployment Example | Notes |
 | --- | --- | --- |
-| **Web Dashboard** | `https://mcp.example.com` | Operator login, Device Overview, Workspaces, and policies |
-| **MCP Client URL** | `https://mcp.example.com/mcp` | Streamable HTTP delegation endpoint |
-| **Runner Server URL** | `https://mcp.example.com` | Base origin for enrollment and the outbound connection |
-| **Health Check** | `https://mcp.example.com/health` | Service health, `version`, and `runnerProtocol` |
+| **Web Dashboard** | `https://mcp.example.com` | Admin sign-in, device/client permissions, jobs, and audit logs |
+| **MCP Client URL** | `https://mcp.example.com/mcp` | Streamable HTTP endpoint for Claude, ChatGPT, Cursor, etc. |
+| **Runner `server` URL** | `https://mcp.example.com` | Base origin without `/mcp` |
+| **Health Check** | `https://mcp.example.com/health` | Returns `version` and `runnerProtocol` |
 
-Add the MCP URL to your client and use OAuth for browser consent, or issue a scoped PAT and configure `Authorization: Bearer <token>` in a client that supports bearer authentication. Grant only the target device, project, and tools. See [Connecting AI Clients](docs/CLIENTS.md). Check that both sides are on a matching version with `homeagent-server --version` and `homeagent --version`.
-
-### 4. Start a Persistent Workspace
-
-1. Set `HOMEAGENT_RUNTIME_ENABLED=true` and restart the Server. Install and sign into a supported local CLI on the Runner, then save its binding through **Devices & Projects → Project Execution Settings → Connect Device & Project**.
-2. In **My Work**, choose **Start work**, select the project, and enter a goal or paste the agreed plan. Review the plan and completion conditions before starting. Optional automation grants apply only to this work and remain subject to project permissions.
-3. Open the delivered artifact, select a position to request a revision, or answer the current decision. Plan, evidence and history stay available in the detail drawer. Cloud clients can use `handoff_work` and retain the same work ID; see [Connecting AI Clients](docs/CLIENTS.md).
-
-### Project Management and History
-
-Manage project bindings, autonomous permissions, shared memory and schedules in **Devices & Projects → Project Execution Settings**. Choose engine, model and thinking preferences in the workspace's expandable settings; available models come from the target Runner's report.
-
-**Execution & Output** provides read-only access to old conversations and controls for pending operation approvals. New work and revisions use Workspaces. Existing conversation data remains intact and is not automatically converted into a work with an invented plan or acceptance conditions.
-
-**Connection & Security** holds browser notification controls and runtime limits. Notifications and the PWA open Workspaces; pending operations from old sessions remain accessible in **Execution & Output**. The native full-access browser entry has been removed, while backend compatibility remains. Workspaces continue to use isolated execution and operation approvals. See [Runtime Operations](docs/RUNTIME.md).
+- **OAuth 2.1**: Point your MCP client to `https://mcp.example.com/mcp` and approve the requested device, project, and scope permissions in your browser.
+- **Personal Access Token (`Bearer`)**: Issue a scoped token (`read`, `write`, `execute`, `git`) in the Dashboard and configure your client with `Authorization: Bearer <token>`.
+- **Version Alignment**: Keep `homeagent-server` and `homeagent-runner` on the same release (`v3.0.0`). Check versions anytime with `homeagent-server --version`, `homeagent --version`, or in the Dashboard header.
+- **Client Guides**: See [Connecting AI Clients](docs/CLIENTS.md) for step-by-step instructions across Claude, ChatGPT, Cursor, and the MCP SDK.
 
 ## AI Prompting Guide
 
-Tell the assistant the exact machine, project scope, expected output, and permitted side effects. For MCP, discover the allowed scope with `list_runners`, queue work with `delegate_run`, and keep the `run_id` from its receipt. A queued receipt is not a completed task. Use `inspect_runs` before retrying an uncertain request and reuse its stable `dedupe_key` when resubmitting it.
+Once your AI client (ChatGPT, Claude, Cursor, etc.) is connected to `/mcp`, follow this workflow to drive remote development safely and efficiently.
+
+### How to Instruct the AI
+
+1. **Check Permissions First**: Before prompting, verify in the Dashboard that both the **Device Project Policy** and the **Client Grant** allow the required scopes (`read` for inspection, `write` for editing files, `execute` plus command aliases/allowlists for running tests, and `git` for commits).
+2. **Start with Discovery**: Always ask the AI to call `list_devices` and `get_project_context` first. This tells the AI your exact `deviceId`, `projectId`, active Git branch/HEAD, configured command aliases (such as `test`, `npm`, `python`), and any handoff notes from previous sessions.
+3. **Require Hash-Verified Edits & Safe Commits**: HomeAgent tools use full-file SHA-256 preconditions (`expectedSha256`) and explicit path commits (`git_commit_paths`) so the AI never blindly overwrites concurrent local edits or sweeps unrelated staged files into a commit.
 
 ### Ready-to-Use Prompt Templates
 
-#### 1. Feature Development or Bug Fix
+Copy and paste any of the templates below into your AI client, replacing the bracketed placeholders (like `[my-workstation]` or `[my-app]`) with your actual device, project, and task.
+
+#### 1. Feature Development / Bug Fix (Full Workflow)
 
 ```text
-Use HomeAgent for [project] on [my-workstation]. Find its exact authorized scope
-with list_runners, then queue [task] with delegate_run in an isolated worktree.
-Return the run ID. Ask the local engine to verify the change and summarize the
-files touched, tests run, and remaining risks. Don't commit or push without my approval.
+Use the HomeAgent MCP tools to work on my remote project:
+- Target device: [my-workstation] (call list_devices first to find the exact deviceId and projectId for [my-app])
+- Task: [Describe the feature to build or bug to fix, e.g., "Fix the pagination off-by-one error in the user list API and add unit tests"]
+
+Please follow this exact workflow:
+1. Call list_devices and get_project_context to inspect the repository state, current Git branch/HEAD, available commandAliases, and any previous handoff notes.
+2. Use search_files and read_files (with line ranges) to locate and read the relevant code. Keep the returned full-file sha256 hashes.
+3. Propose your changes and apply them using edit_files or apply_unified_diff with the exact expectedSha256 values.
+4. Run the test suite via run_command using the configured command alias or executable. If the job stays running, poll with wait_process (and tail_process_output if needed) rather than starting duplicate processes.
+5. Show me the git_diff summary and test results. Wait for my confirmation before calling git_commit_paths, and finish by saving a brief progress summary with save_project_note.
 ```
 
 #### 2. Read-Only Code Review & Troubleshooting
 
 ```text
-Inspect [symptom] in [project]. Choose a scope configured for reading without write
-or execution grants. Find the likely cause, point to the relevant files, and
-recommend a fix. Do not modify files, run programs, or use Git network operations.
+Connect via HomeAgent MCP to project [my-app] on device [my-workstation] in read-only mode:
+1. Call list_devices and get_project_context to check the project structure, recent git_log, and git_status.
+2. Use search_files and read_files to trace how [specific module / endpoint / error] is implemented.
+3. Do not modify any files or run any commands—summarize the root cause, point out the exact file paths and line numbers, and propose a concrete fix plan for my review.
 ```
 
-A read-only MCP grant can inspect existing runs; dispatching a new analysis still needs the dispatch tool's `write` grant. For browser analysis, choose a project binding that allows reading without write or execution grants.
-
-#### 3. Resume Work from a Previous Session
+#### 3. Resume Work from a Previous Session (Handoff Continuity)
 
 ```text
-Inspect HomeAgent run [run_id] and its pending approvals before starting anything.
-Continue the same session with steer_or_reply: [new requirements or feedback].
-Keep the existing worktree, show what changed since the last result, and ask before
-switching engines or creating a new session.
+Connect to project [my-app] on device [my-workstation] via HomeAgent MCP:
+1. Call list_devices and get_project_context, and read the saved project handoff note, current git_status, git_diff, and list_processes.
+2. Summarize what was completed in the previous session, whether any background job is still running or finished, and what remains to be done.
+3. Continue with the next step: [describe the next task or say "proceed with the remaining items in the project note"].
 ```
 
-#### 4. Run Tests & Summarize the Result
+#### 4. Autonomous Fix-Test-Commit Loop
 
 ```text
-Ask the local agent in [project] to run the agreed test command in its worktree.
-If approval is needed, show the exact command, working directory, and risk first.
-Report the test failures and a short diff summary; leave unrelated changes alone.
-If the outcome is uncertain, inspect the run before retrying.
+On device [my-workstation], project [my-app], run the test suite via HomeAgent's run_command tool and fix any failing tests:
+1. Call get_project_context to see the configured test command alias and current Git HEAD.
+2. Run the tests with run_command (use wait_process if needed) and inspect failures with read_files.
+3. Patch the code with edit_files using expectedSha256 and re-run the tests until they pass.
+4. Once all tests pass, verify changes with git_diff, commit only the files you modified using git_commit_paths (preserving any unrelated staged files), and record a summary with save_project_note.
 ```
 
 ## Remote Assist
 
-For a temporary support session in an environment with the supported internal integration, use the **Invite a Friend** (邀请朋友) flow instead of sharing an administrator account or permanently pairing another person's machine.
+Need a collaborator or teammate's AI agent to help debug a machine without giving them admin credentials or permanent access?
 
-1. **Create an Invitation**: In **Devices & Projects**, choose the existing client authorization and the maximum access and duration you want to request. Generate a short-lived one-time invitation.
-2. **Start on the Local Machine**: The device owner reviews and runs the generated `homeagent assist` command in their own terminal. Send the invitation privately; it contains a credential.
-3. **Review & Consent**: The device owner picks the project directories, verifies requested permissions, and approves the duration locally.
-4. **End the Session**: Local stop, disconnection, or expiration ends the temporary access. See the [Remote Assist Guide](docs/REMOTE_ASSIST.md).
-
-Assist credentials do not get public MCP delegation tools or native full access. The invitation does not bypass local consent.
+1. **Create an Invitation**: In the Dashboard (**Devices & Projects → Invite a Friend**), generate a 10-minute one-time invitation bound to an existing client authorization.
+2. **Run Locally**: The device owner runs the copied command on their machine:
+   ```sh
+   homeagent assist "https://mcp.example.com/assist#id=...&token=..."
+   ```
+3. **Explicit Local Consent**: In their local terminal, the device owner selects **1–16 project directories**, per-project read/write/executable allowlists, and a shared time limit (30m / 2h / 8h).
+4. **Instant Revocation**: Access starts only after local approval and terminates immediately on local stop, exit, expiration, or disconnect. See the [Remote Assist Guide](docs/REMOTE_ASSIST.md).
 
 ## MCP Tools
 
-Public `/mcp` provides work handoff and single-run delegation tools, filtered by current device/project, work and client grants:
+### 45 Built-In Tools
 
-| Work Tool | Purpose | Required Client Scope |
-| --- | --- | --- |
-| `handoff_work` | Save a complete plan and queue its modules under one work ID. | `write` |
-| `inspect_work` | Retrieve requirements, artifacts, evidence and unresolved decisions. | `read` |
-| `revise_work` | Continue the same work with a version-checked change request. | `write` |
-| `resolve_work_decision` | Answer a saved product decision without approving tools. | `write` |
-| `resume_work` | Resume stalled modules with new evidence or a repair approach. | `write` |
+| Category | Tools |
+| --- | --- |
+| **Discovery & Handoff** | `list_devices`, `get_project_context`, `save_project_note` |
+| **Files & Code Editing** | `list_directory`, `read_file`, `read_files`, `write_file`, `create_directory`, `move_file`, `get_file_info`, `search_files`, `edit_block`, `edit_files`, `apply_unified_diff`, `get_edit_transactions`, `recover_edit_transaction` |
+| **LSP & Code Intelligence** | `lsp_document_symbols`, `lsp_workspace_symbols`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_diagnostics` |
+| **Processes & Persistent Shells** | `start_process`, `run_command`, `wait_process`, `read_process_output`, `tail_process_output`, `write_process_input`, `list_processes`, `stop_process`, `start_shell`, `run_shell`, `list_shells`, `stop_shell` |
+| **Git Workflow** | `git_status`, `git_diff`, `git_log`, `git_add`, `git_commit`, `git_commit_paths`, `git_branches`, `git_switch_branch`, `git_fetch`, `git_pull`, `git_push` |
 
-| Tool | Purpose | Required Client Scope |
-| --- | --- | --- |
-| `list_runners` | Discover visible Runners and project scopes. | `read` |
-| `delegate_run` | Queue a task for an authorized scope and return its identifiers. | `write` |
-| `inspect_runs` | Read run status, bounded summaries, and relevant approvals. | `read` |
-| `steer_or_reply` | Queue a follow-up for an existing run; optionally hand it to another engine. | `write` |
-| `resolve_approval` | Approve or reject the specific saved action. | `write` |
-
-Low-level file, process, and Git tools are administrator/Runner internals, not public v2 MCP tools. See [Tool Reference](docs/TOOLS.md) and the [generated contracts](docs/contracts.json) for current schemas and limits.
+Every machine tool targets an explicit `projectId` (and requires `deviceId` whenever multiple authorized devices are online). Processes are tracked by job UUIDs owned by the initiating client principal and project—never arbitrary OS PIDs—and supervised via Linux process groups or Windows Job Objects. See [Development Workflow](docs/DEVELOPMENT_WORKFLOW.md) and [Tool Reference](docs/TOOLS.md).
 
 ### Two-Layer Web Permissions
 
-- **Device Policy**: Define project roots, file access, permitted programs, and Git grants for each Runner. Use project-scoped access by default.
-- **Client Grants**: Restrict each OAuth or PAT credential to the devices, projects, scopes, and tools it needs. A client cannot exceed the device's policy.
-- **Runtime Scope & Approval**: A CLI run also needs the operation allowed by its bound scope. An approval is limited to the exact saved action; it does not silently expand device or client policy.
+Effective access is always the intersection of **Device Capability Limits ∩ Client Authorization**:
+
+- **Device Policy**: Per-project root paths (or explicit device-wide file access), command allowlists (or explicit unrestricted program execution), local Git writes, `fetch`/`pull` network access, and separate `push` authorization.
+- **Client Grants**: Live adjustment of authorized devices, projects, scopes (`read` / `write` / `execute` / `git`), individual tools, and advanced toggles for existing OAuth or PAT credentials—without rotating tokens.
+- **Temporary Elevation**: Grant minute-level temporary permissions on either layer; expiration automatically cancels in-flight calls, stops managed jobs, and restores the baseline policy.
 
 ## Project Structure & Documentation
 
 ```text
-bin/            # Server and Runner command entry points
+bin/            # CLI entry points for homeagent-server and homeagent
 src/
-  shared/       # Versioned wire schemas, tool contracts, and scopes
-  runtime/      # Durable events, sessions, timers, approvals, memory, and outbox
-  server/       # MCP, WebSocket hub, Dashboard, OAuth, pairing, and SQLite
-  runner/       # Outbound Runner, local CLI adapters, permission gates, and TUI
-public/         # Web Dashboard assets
+  shared/       # Versioned wire schemas, tool contracts, and permission scopes
+  server/       # MCP HTTP transport, WebSocket hub, OAuth, pairing, SQLite, admin API
+  runner/       # Outbound agent, local policy enforcement, file/process/Git executors, TUI
+public/         # Self-contained Web Dashboard assets (zero CDN or external font dependencies)
+deploy/         # Caddy and Nginx reverse-proxy templates
+scripts/        # Secret initialization, SQLite online backup, and release verification
+tests/          # Security, tool, TUI, and end-to-end MCP/WebSocket/OAuth test suites
 runtime/        # Windows Job Object process-tree supervisor sources
-scripts/        # Initialization, backup, verification, and packaging
-deploy/         # Caddy and Nginx examples
-tests/          # Protocol, policy, runtime, and cross-platform fixtures
 licenses/       # Locked runtime dependency license notices
 ```
 
-| Guide | What It Covers |
+*Note: Detailed operational guides in `docs/` are available in both English (canonical, unsuffixed files) and Simplified Chinese (`.zh-CN.md` files), using identical CLI commands and configuration keys across platforms.*
+
+| Guide | Description |
 | --- | --- |
-| [Documentation Index](docs/README.md) | Guides and references in English and Simplified Chinese |
-| [Runtime Operations](docs/RUNTIME.md) | Local CLI setup, worktrees, access modes, approvals, timers, and memory |
-| [Deployment & Recovery](docs/DEPLOYMENT.md) | Docker, native installation, reverse proxies, upgrades, and backups |
-| [Connecting AI Clients](docs/CLIENTS.md) | MCP transport, OAuth, scoped credentials, and delegation |
-| [Development Workflow](docs/DEVELOPMENT_WORKFLOW.md) | Internal tools and development boundaries |
-| [Remote Assist](docs/REMOTE_ASSIST.md) | Temporary invitations and local consent |
-| [Architecture](docs/ARCHITECTURE.md) and [Tool Reference](docs/TOOLS.md) | Component boundaries, contracts, and tool limits |
-| [Validation Record](docs/VALIDATION.md) | What has actually been verified and where |
-| [Security Policy](SECURITY.md) | Execution boundaries and private vulnerability reporting |
-| [Project Comparison](docs/COMPARISON.md) and [Source Audit](docs/WEBCODEX_CODE_AUDIT.md) | Reference designs and historical tool comparisons |
+| [Documentation Index](docs/README.md) | Complete documentation overview |
+| [Deployment & Operations](docs/DEPLOYMENT.md) | Docker Compose, Caddy, Nginx, Cloudflare Tunnel, pairing, autostart, and backups |
+| [Connecting AI Clients](docs/CLIENTS.md) | Claude, ChatGPT, Cursor, and MCP SDK setup |
+| [Development Workflow](docs/DEVELOPMENT_WORKFLOW.md) | Command profiles, batch file edits, recovery journals, and workflow boundaries |
+| [Remote Assist Guide](docs/REMOTE_ASSIST.md) | One-time invitations, multi-project local consent, and security considerations |
+| [Tools & Admin Reference](docs/TOOLS.md) | Tool schemas, scopes, pagination limits, and admin endpoints |
+| [Architecture](docs/ARCHITECTURE.md) | Module boundaries, wire protocol, persistence, and concurrency model |
+| [Security Policy](SECURITY.md) | Trust boundaries, execution model, and vulnerability reporting |
+| [Validation Record](docs/VALIDATION.md) | Automated verification coverage and environment scope |
+| [Project Comparison](docs/COMPARISON.md) & [Source Audit](docs/WEBCODEX_CODE_AUDIT.md) | Architectural comparison and tool-by-tool audit against reference systems |
 
 ## Development & Verification
 
-To build and run from a checkout:
+To build and run from source:
 
 ```sh
 git clone https://github.com/jhxxr/HomeAgent.git
@@ -324,16 +327,17 @@ npm run init
 npm run server
 ```
 
+Run the full verification suite before submitting changes:
+
 ```sh
 npm run verify
 npm run notices:check
 npm audit --omit=dev --audit-level=high
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and [Release Preparation](docs/OPEN_SOURCE.md) for source archives and npm packages. Fixture tests do not substitute for validating a real CLI, model provider, or MCP client in your environment.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines and [docs/OPEN_SOURCE.md](docs/OPEN_SOURCE.md) for source archive and dual-package npm release checks.
 
 ## Security & License
 
-HomeAgent is intended for an operator who controls and trusts the Server and Runner accounts. **Project grants and command allowlists are not an OS sandbox.** A permitted shell, build tool, or full-access CLI can use the OS privileges of the Runner's account. Use a dedicated low-privilege account, container, or VM where OS isolation matters. Protect Runner credentials, model credentials, backups, and SQLite data, and review exact arguments before approving a mutation. See [Security Policy](SECURITY.md).
-
-[MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Release history](CHANGELOG.md)
+- **Execution Boundary**: Directory policies strictly confine built-in file tools, and Runner state/credentials are always excluded. However, **command allowlists are not an OS sandbox**—once you authorize an interpreter, shell, or build tool, it runs with the OS privileges of the Runner user account. Use a dedicated low-privilege user account, container, or VM when isolating untrusted workloads. See [SECURITY.md](SECURITY.md).
+- **License**: Released under the [MIT License](LICENSE). Third-party runtime dependencies retain their respective licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). HomeAgent is an independent open-source project and is not affiliated with WebCodex, Desktop Commander, or any AI client vendor.

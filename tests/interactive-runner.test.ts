@@ -3,19 +3,13 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
-import http from 'node:http';
-import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { WebSocket } from 'ws';
-import { Agent, countAuthorizedWorkspaces, type AgentInfo } from '../src/runner/agent.js';
-import { HarnessRuntime } from '../src/runner/harness-runtime.js';
-import { RUNNER_PROTOCOL, VERSION } from '../src/shared/protocol.js';
-import { LOCAL_HARNESS_CAPABILITY, LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY, type InstalledHarnessInfo } from '../src/shared/protocol-v2.js';
+import { VERSION } from '../src/shared/protocol.js';
 import { runInteractiveApplication, type InteractiveDependencies } from '../src/runner/interactive.js';
 import { saveRunnerSettings } from '../src/runner/config.js';
 import { rememberRunnerConfigPath, runnerConfigLocationPath } from '../src/runner/config-location.js';
 import { RunnerTui, TuiCancelError, TuiExitError, stripAnsi, type TuiChoice, type RunnerCardInfo, type RunnerState } from '../src/runner/tui.js';
-import { fixture, waitFor } from './helpers.js';
+import { fixture } from './helpers.js';
 
 class ScriptedUi {
   states: RunnerState[] = [];
@@ -83,7 +77,6 @@ async function sessionFixture() {
     createAgent: (_config, _credential, _log, state) => ({
       start() { starts++; state('connected', identity.deviceId); },
       async close() { closes++; state('stopped'); },
-      installedHarnesses: async () => [],
     }),
     pair: async (config, _force, _log, options) => {
       options?.onPairing?.({ verificationUrl: config.server + '/pair/verify?id=demo', code: '1234567890', expires: Date.now() + 600000 });
@@ -244,11 +237,10 @@ test('canceling an explicit login does not label an existing authenticated devic
   assert.ok(await readFile(path.join(f.stateDir, 'device.json')));
 });
 
-test('offline diagnostics show local settings without starting discovery, pairing or an Agent', async t => {
+test('offline diagnostics show local settings without starting pairing or an Agent', async t => {
   const f = await sessionFixture(); t.after(f.cleanup);
   await saveRunnerSettings(f.filename, { ...f.saved, maxProcesses: 3, maxOutputBytes: 2097152, maxJobHistory: 75 });
   const before = await readdir(f.directory, { recursive: true });
-  const discovery = t.mock.method(HarnessRuntime.prototype, 'installed', async () => { throw new Error('must not probe'); });
   f.deps.createAgent = () => { throw new Error('must not construct an Agent'); };
   f.deps.pair = async () => { throw new Error('must not pair'); };
   f.ui.actions = ['settings', 'quit'];
@@ -257,9 +249,8 @@ test('offline diagnostics show local settings without starting discovery, pairin
   assert.deepEqual(f.ui.dialogs.find(dialog => dialog.title === '诊断信息')?.description, [
     `版本：${VERSION}`, `Node：${process.version}`, `平台：${process.platform}/${process.arch}`,
     `配置：${f.filename}`, `服务：${f.config.server}`, '设备：demo',
-    '并发：3', '输出：2 MiB', '历史：75 条', '引擎：尚未检测',
+    '并发：3', '输出：2 MiB', '历史：75 条',
   ]);
-  assert.equal(discovery.mock.callCount(), 0);
   assert.deepEqual(await readdir(f.directory, { recursive: true }), before);
   assert.deepEqual(f.stats(), { starts: 0, closes: 0 });
   assert.deepEqual(f.ui.screens, ['设置', '诊断信息', '设置']);
@@ -277,7 +268,6 @@ test('diagnostics are reachable with no configuration, Esc returns to the overvi
   assert.ok(description.includes('并发：8'));
   assert.ok(description.includes('输出：8 MiB'));
   assert.ok(description.includes('历史：500 条'));
-  assert.ok(description.includes('引擎：尚未检测'));
   assert.deepEqual(f.ui.screens, ['设置', '诊断信息', '设置']);
   const input = Object.assign(new PassThrough(), {
     isTTY: true, isRaw: false,
@@ -303,89 +293,6 @@ test('diagnostics are reachable with no configuration, Esc returns to the overvi
   input.write('q');
   assert.equal(await action, 'quit', 'help must not resolve the pending action');
   assert.deepEqual(await readdir(f.directory, { recursive: true }), before);
-});
-
-test('interactive startup shares installed engine names with the renderer and diagnostics', async t => {
-  const f = await sessionFixture(); t.after(f.cleanup);
-  await f.login();
-  const installed: InstalledHarnessInfo[] = [
-    { kind: 'claude', executablePath: process.execPath, version: 'test' },
-    { kind: 'codex', executablePath: process.execPath, version: 'test' },
-  ];
-  let discoveries = 0;
-  f.deps.createAgent = (_config, _credential, _log, onState, onInfo) => ({
-    start() { onState('connected'); onInfo({ workspaces: 2 }); },
-    async close() {},
-    async installedHarnesses() { discoveries++; return installed; },
-  });
-  f.ui.actions = ['settings', 'quit'];
-  f.ui.selections = ['diagnostics', 'back', 'back'];
-  f.ui.onWait = () => {
-    assert.deepEqual(f.ui.info.harnesses, ['claude', 'codex']);
-    assert.equal(f.ui.info.workspaces, 2);
-  };
-  await runInteractiveApplication({ config: f.filename }, f.deps);
-  assert.equal(discoveries, 1, 'opening diagnostics must not repeat discovery');
-  assert.ok(f.ui.dialogs.find(dialog => dialog.title === '诊断信息')!.description.includes('引擎：claude / codex'));
-  assert.ok(f.ui.infoUpdates.some(info => info.workspaces === 2));
-});
-
-test('failed discovery leaves the connection usable and diagnostics show a value without logging', async t => {
-  const f = await sessionFixture(); t.after(f.cleanup);
-  await f.login();
-  let discoveries = 0;
-  f.deps.createAgent = (_config, _credential, _log, state) => ({
-    start() { state('connected'); }, async close() {},
-    async installedHarnesses() { discoveries++; throw new Error('probe unavailable'); },
-  });
-  f.ui.actions = ['settings', 'quit'];
-  f.ui.selections = ['diagnostics', 'back', 'back'];
-  await runInteractiveApplication({ config: f.filename }, f.deps);
-  assert.equal(discoveries, 1);
-  assert.ok(f.ui.states.includes('connected'));
-  assert.ok(f.ui.dialogs.find(dialog => dialog.title === '诊断信息')!.description.includes('引擎：检测失败'));
-  assert.ok(!f.ui.logs.some(text => /probe|探测|检测/.test(text)));
-});
-
-test('diagnostics do not wait for pending discovery or update a closed session', async t => {
-  const f = await sessionFixture(); t.after(f.cleanup);
-  await f.login();
-  const pending = Promise.withResolvers<InstalledHarnessInfo[]>();
-  let discoveries = 0;
-  f.deps.createAgent = () => ({
-    start() {}, async close() {},
-    installedHarnesses() { discoveries++; return pending.promise; },
-  });
-  f.ui.actions = ['settings', 'quit'];
-  f.ui.selections = ['diagnostics', 'back', 'back'];
-  await runInteractiveApplication({ config: f.filename }, f.deps);
-  assert.ok(f.ui.dialogs.find(dialog => dialog.title === '诊断信息')!.description.includes('引擎：尚未检测'));
-  const updates = f.ui.infoUpdates.length;
-  pending.resolve([{ kind: 'pi', executablePath: process.execPath, version: 'test' }]);
-  await new Promise<void>(resolve => setImmediate(resolve));
-  assert.equal(discoveries, 1);
-  assert.equal(f.ui.infoUpdates.length, updates);
-});
-
-test('late workspace callbacks from an old connection cannot overwrite a restarted Runner', async t => {
-  const f = await sessionFixture(); t.after(f.cleanup);
-  await f.login();
-  const callbacks: ((info: AgentInfo) => void)[] = [];
-  f.deps.createAgent = (_config, _credential, _log, state, info) => {
-    const index = callbacks.push(info) - 1;
-    return {
-      start() { state('connected'); info({ workspaces: index + 1 }); if (index) callbacks[index - 1]!({ workspaces: 99 }); },
-      async close() { info({ workspaces: 98 }); },
-    };
-  };
-  f.ui.actions = ['settings', 'quit'];
-  f.ui.selections = ['maxProcesses', 'confirm', 'back'];
-  f.ui.answers = ['4'];
-  let waits = 0;
-  f.ui.onWait = () => assert.equal(f.ui.info.workspaces, ++waits);
-  await runInteractiveApplication({ config: f.filename }, f.deps);
-  assert.equal(callbacks.length, 2);
-  assert.ok(!f.ui.infoUpdates.some(info => info.workspaces === 98 || info.workspaces === 99));
 });
 
 test('canceling login progress from settings returns to settings with no overlapping prompt', async t => {
@@ -461,132 +368,4 @@ test('exiting login progress closes the app without opening another prompt', asy
   assert.equal(f.ui.screens.at(-1), '登录设备');
   assert.ok(f.ui.stopped);
   assert.ok(!f.ui.progressOpen);
-});
-
-test('workspace count derives distinct IDs from the effective policy and tolerates malformed payloads', () => {
-  for (const policy of [undefined, null, [], 'bad', {}, { projects: null }, { projects: {} }, { projects: 'bad' }, { projects: [null, {}, { id: 1 }] }, { expiresAt: 50, fallbackProjects: [{ id: 'a' }] }]) {
-    assert.equal(countAuthorizedWorkspaces(policy, 100), 0);
-  }
-  assert.equal(countAuthorizedWorkspaces({ projects: [] }, 100), 0);
-  assert.equal(countAuthorizedWorkspaces({ projects: [{ id: 'a' }, { id: 'b' }] }, 100), 2);
-  assert.equal(countAuthorizedWorkspaces({ projects: [{ id: 'a' }, { id: 'a' }, { id: 'b' }] }, 100), 2);
-  assert.equal(countAuthorizedWorkspaces({ projects: [{ id: 'a' }], expiresAt: 50, fallbackProjects: [] }, 100), 0);
-  assert.equal(countAuthorizedWorkspaces({ projects: [{ id: 'a' }, { id: 'b' }], expiresAt: 50, fallbackProjects: [{ id: 'b' }] }, 100), 1);
-  assert.equal(countAuthorizedWorkspaces({ projects: [{ id: 'a' }], expiresAt: 150, fallbackProjects: [] }, 100), 1);
-});
-
-test('Agent discovery shares one promise and retries after a failed attempt', async t => {
-  const f = await fixture();
-  const installed: InstalledHarnessInfo[] = [{ kind: 'codex', executablePath: process.execPath, version: 'test' }];
-  const agent = new Agent(f.config, { server: f.config.server, deviceId: randomUUID(), token: 'test' }, () => {}, undefined, undefined, { harnesses: installed });
-  t.after(async () => { await agent.close(); await f.cleanup(); });
-  let attempts = 0;
-  const discovery = t.mock.method(agent['harness'], 'installed', async () => {
-    if (++attempts === 1) throw new Error('temporary discovery failure');
-    return installed;
-  });
-  const first = agent.installedHarnesses();
-  assert.equal(agent.installedHarnesses(), first);
-  await assert.rejects(first, /temporary discovery failure/);
-  const second = agent.installedHarnesses();
-  assert.notEqual(second, first);
-  assert.deepEqual(await second, installed);
-  assert.equal(agent.installedHarnesses(), second);
-  agent['sendHarnessHello']();
-  assert.equal(discovery.mock.callCount(), 2);
-});
-
-test('workspace expiration reports the applied fallback even when its timer precedes the wall-clock deadline', async t => {
-  const f = await fixture(), projects = structuredClone(f.config.projects);
-  const info: AgentInfo[] = [];
-  const agent = new Agent(f.config, { server: f.config.server, deviceId: randomUUID(), token: 'test' }, () => {}, undefined, undefined, { harnesses: [] }, update => info.push(update));
-  t.after(async () => { await agent.close(); t.mock.timers.reset(); await f.cleanup(); });
-  // Advance elapsed timers independently from Date.now(), as at a timer/clock boundary.
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  let now = Date.now(); t.mock.method(Date, 'now', () => now);
-  const expiresAt = now + 100;
-  agent['applyPermissions']({ revision: 1, projects: [...projects, { ...projects[0]!, id: 'temporary', root: f.outside }], expiresAt, fallbackProjects: projects });
-  await agent['permissions']['queue'];
-  assert.deepEqual(info, [{ workspaces: 2 }]);
-  now = expiresAt - 1;
-  t.mock.timers.tick(100);
-  await agent['permissions']['queue'];
-  assert.deepEqual(f.config.projects.map(project => project.id), ['workspace']);
-  assert.equal(agent.tools.policy.expiresAt, undefined);
-  assert.deepEqual(info, [{ workspaces: 2 }, { workspaces: 1 }], 'the count must describe the fallback already applied by expiration');
-  now = expiresAt;
-  t.mock.timers.tick(1);
-  await agent['permissions']['queue'];
-  assert.deepEqual(info, [{ workspaces: 2 }, { workspaces: 1 }], 'no later callback is needed to correct the workspace count');
-});
-
-for (const turnSettings of [false, true]) test(`welcome, permission updates and expiration share hello discovery ${turnSettings ? 'with' : 'without'} negotiated turn settings`, async t => {
-  const f = await fixture(), deviceId = randomUUID();
-  const projects = structuredClone(f.config.projects);
-  const installed: InstalledHarnessInfo[] = [{ kind: 'codex', executablePath: process.execPath, version: 'test' }];
-  const info: AgentInfo[] = [];
-  const agent = new Agent(f.config, { server: f.config.server, deviceId, token: 'test' }, () => {}, undefined, undefined, { harnesses: installed }, update => info.push(update));
-  t.after(async () => { await agent.close(); await f.cleanup(); });
-  const discovered = t.mock.method(agent['harness'], 'installed');
-  const catalog = t.mock.method(agent['harness'], 'listModels');
-  assert.deepEqual(await agent.installedHarnesses(), installed);
-  // Keep the frame handler and permission application real, without opening a network connection.
-  const request = Object.assign(new EventEmitter(), { end() {} });
-  t.mock.method(http, 'request', () => request as http.ClientRequest);
-  agent.start();
-  const socket = agent['socket']!;
-  Object.defineProperty(socket, 'readyState', { value: WebSocket.OPEN });
-  const frames: Record<string, unknown>[] = [];
-  t.mock.method(socket, 'send', (data, callback) => {
-    frames.push(JSON.parse(String(data)));
-    if (typeof callback === 'function') callback();
-  });
-  const closed = t.mock.method(socket, 'close', () => {});
-  t.mock.method(socket, 'terminate', () => {});
-  const receive = (frame: unknown) => socket.emit('message', Buffer.from(JSON.stringify(frame)));
-  const permissions = (revision: number, selected = projects, expiresAt: number | null = null) => ({ revision, projects: selected, expiresAt, fallbackProjects: projects });
-  const pending = Promise.withResolvers<void>();
-  const reconcile = t.mock.method(agent.tools.editor, 'reconcileProjects', () => pending.promise);
-  assert.deepEqual(info, [], 'no policy means no advertised count');
-  receive({ type: 'welcome', protocol: RUNNER_PROTOCOL, deviceId, permissions: permissions(1), authorizations: [], runtimeFeatures: [LOCAL_HARNESS_CAPABILITY, ...(turnSettings ? [LOCAL_HARNESS_TURN_SETTINGS_CAPABILITY] : [])] });
-  await waitFor(() => reconcile.mock.callCount() === 1);
-  assert.deepEqual(info, [], 'no workspace count is published before permissions finish applying');
-  pending.resolve();
-  const hello = await waitFor(() => frames.find(frame => frame.type === 'runner.hello'));
-  reconcile.mock.restore();
-  assert.deepEqual(hello.harnesses, installed);
-  assert.deepEqual(hello.workspaces, { workspace: f.root });
-  if (turnSettings) {
-    assert.deepEqual(hello.models, [{ harness: 'codex', id: 'default', label: 'CLI 默认' }]);
-    assert.equal(catalog.mock.calls[0]?.arguments[1], installed, 'the catalog reuses the discovered engine objects');
-  } else {
-    assert.ok(!Object.hasOwn(hello, 'models'), 'strict older Servers receive no optional catalog fields');
-    assert.equal(catalog.mock.callCount(), 0, 'older Servers never trigger model discovery');
-  }
-  assert.deepEqual(info, [{ workspaces: 1 }]);
-  assert.equal(discovered.mock.callCount(), 1);
-  receive({ type: 'permissions', permissions: permissions(2) });
-  await waitFor(() => frames.find(frame => frame.type === 'permissions_applied' && frame.revision === 2));
-  assert.deepEqual(info, [{ workspaces: 1 }], 'the same authorized set does not duplicate callbacks');
-  const twoProjects = [...projects, { ...projects[0]!, id: 'other', root: f.outside }];
-  receive({ type: 'permissions', permissions: permissions(3, twoProjects) });
-  await waitFor(() => info.at(-1)?.workspaces === 2);
-  const renamed = [{ ...twoProjects[0]!, id: 'renamed' }, twoProjects[1]!];
-  receive({ type: 'permissions', permissions: permissions(4, renamed) });
-  await waitFor(() => info.length === 3);
-  assert.deepEqual(info.at(-1), { workspaces: 2 }, 'membership changes publish even if the count stays the same');
-  receive({ type: 'permissions', permissions: permissions(5, renamed, Date.now() + 100) });
-  await waitFor(() => info.at(-1)?.workspaces === 1);
-  receive({ type: 'permissions', permissions: permissions(6, []) });
-  await waitFor(() => info.at(-1)?.workspaces === 0);
-  const expected = [{ workspaces: 1 }, { workspaces: 2 }, { workspaces: 2 }, { workspaces: 1 }, { workspaces: 0 }];
-  assert.deepEqual(info, expected);
-  const invalid = [{ ...projects[0]!, id: 'rejected', root: path.join(f.directory, 'missing') }];
-  receive({ type: 'permissions', permissions: permissions(7, invalid) });
-  const rejected = await waitFor(() => frames.find(frame => frame.type === 'permissions_applied' && frame.revision === 7));
-  assert.ok(rejected.error);
-  assert.deepEqual(info, expected, 'rejected permissions cannot advertise an unusable workspace');
-  assert.equal(discovered.mock.callCount(), 1, 'negotiated catalog queries never re-enter installed()');
-  if (!turnSettings) assert.equal(catalog.mock.callCount(), 0);
-  assert.equal(closed.mock.callCount(), 0, 'all test frames are accepted');
 });

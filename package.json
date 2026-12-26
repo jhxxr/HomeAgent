@@ -1,8 +1,8 @@
 {
   "name": "homeagent-server",
-  "version": "2.5.2",
+  "version": "3.0.0",
   "type": "module",
-  "description": "Event-driven self-hosted agent runtime, MCP access and outbound Runner dashboard",
+  "description": "Self-hosted MCP relay and web dashboard",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -27,14 +27,12 @@
   "files": [
     "bin/server.mjs",
     "dist/server/**/*.js",
-    "dist/runtime/**/*.js",
     "dist/shared/**/*.js",
     "public/",
     "scripts/init.mjs",
     "scripts/backup.mjs",
     ".env.example",
     "README.zh-CN.md",
-    "GLOSSARY.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
     "CHANGELOG.md",
@@ -49,12 +47,7 @@
   "scripts": {
     "build": "node scripts/clean-dist.mjs && tsc",
     "check": "tsc --noEmit",
-    "lint": "node scripts/check-architecture.mjs && node scripts/check-context.mjs",
-    "contracts": "node scripts/generate-contracts.mjs",
-    "contracts:check": "node scripts/generate-contracts.mjs --check",
-    "check:harnesses": "node scripts/check-harnesses.mjs",
-    "test:harness-resume": "node scripts/test-harness-resume.mjs",
-    "test:workspace-live": "node scripts/test-workspace-live.mjs",
+    "lint": "node scripts/check-architecture.mjs",
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "server": "node --env-file-if-exists=.env dist/server/cli.js",
     "runner": "node dist/runner/cli.js",
@@ -68,14 +61,13 @@
     "prepack": "npm run build",
     "release:npm": "npm run build && node scripts/package-npm.mjs",
     "test:package": "node scripts/test-package.mjs",
-    "verify": "npm run lint && npm run check && npm run build && npm run contracts:check && npm test && npm run release:check"
+    "verify": "npm run lint && npm run check && npm run build && npm test && npm run release:check"
   },
   "dependencies": {
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@modelcontextprotocol/server": "2.4.0",
     "express": "5.3.0",
-    "web-push": "3.6.7",
     "ws": "8.23.1",
     "zod": "4.6.7"
   },
@@ -83,7 +75,6 @@
     "@modelcontextprotocol/client": "2.4.0",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.5",
-    "@types/web-push": "3.6.4",
     "@types/ws": "^8.18.1",
     "tsx": "4.23.15",
     "typescript": "7.0.2"

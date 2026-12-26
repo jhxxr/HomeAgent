@@ -187,37 +187,13 @@ test('reconnect countdown decreases as time advances', t => {
   assert.ok(chunks.at(-1)!.includes('3s 后重试'));
 });
 
-test('engine and scope summaries appear only when supplied in both screen layouts and startup cards', () => {
-  const summary = '引擎  claude · codex · pi  范围 3 个';
-  for (const [columns, rows] of [[60, 20], [80, 24], [122, 30]]) {
-    for (const state of ['connected', 'unpaired'] as const) {
-      const options = { columns, rows, color: false };
-      const plain = renderRunnerScreen(info, state, undefined, [], options);
-      assert.ok(!plain.join('\n').includes('引擎'));
-      assert.deepEqual(renderRunnerScreen({ ...info, harnesses: undefined, workspaces: undefined }, state, undefined, [], options), plain);
-      const lines = renderRunnerScreen({ ...info, harnesses: ['claude', 'codex', 'pi'], workspaces: 3 }, state, undefined, [], options);
-      assert.ok(lines.some(line => line.includes(summary)), `summary should fit ${columns}×${rows}, ${state}`);
-      assert.equal(lines.length, plain.length);
-      assert.deepEqual(lines.slice(-3), plain.slice(-3), 'adding details must preserve the footer');
-      const empty = renderRunnerScreen({ ...info, harnesses: [], workspaces: 0 }, state, undefined, [], options);
-      assert.ok(empty.join('\n').includes('引擎  —  范围 0 个'));
-    }
-  }
-  for (const columns of [30, 60, 120]) {
-    const lines = renderRunnerCard({ ...info, harnesses: ['claude'], workspaces: 2 }, { columns, color: false });
-    assert.ok(lines.join('\n').includes('引擎  claude  范围 2 个'));
-    assert.ok(lines.every(line => displayWidth(line) < columns));
-  }
-  assert.ok(renderRunnerScreen({ ...info, workspaces: 1 }, 'connected', undefined, []).join('\n').includes('引擎  —  范围 1 个'));
-});
-
-test('engine strings and help content cannot inject terminal controls or overflow the viewport', () => {
+test('help content cannot inject terminal controls or overflow the viewport', () => {
   const untrusted = '开发👩‍💻e\u0301\n\x1b[2J\x1b]0;injected\x07';
   for (const color of [false, true]) {
     for (const columns of [1, 8, 30, 80, 122]) {
       const options = { columns, rows: 30, color };
-      const screen = renderRunnerScreen({ ...info, harnesses: [untrusted.repeat(10)], workspaces: 4 }, 'connected', undefined, [], options);
-      const card = renderRunnerCard({ ...info, harnesses: [untrusted] }, options);
+      const screen = renderRunnerScreen(info, 'connected', undefined, [], options);
+      const card = renderRunnerCard(info, options);
       const help = renderRunnerScreen(info, 'connected', undefined, [], { ...options, dialog: { kind: 'help', title: untrusted, description: [untrusted, '安全内容'] } });
       for (const lines of [screen, card, help]) {
         assert.ok(lines.every(line => displayWidth(line) < columns));

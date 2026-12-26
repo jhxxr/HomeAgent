@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { SCOPES, BINDING_MODES } from './agent.js';
 
 export const commandAliasesSchema = z.record(z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/), z.object({
   executable: z.string().min(1).max(4096), args: z.array(z.string().max(8192)).max(256).default([]),
@@ -34,18 +33,13 @@ export const remotePermissionsSchema = z.object({
 export type RemotePermissions = z.infer<typeof remotePermissionsSchema>;
 export type PermissionProject = z.infer<typeof permissionProjectSchema>;
 export const grantPermissionsSchema = z.object({
-  scopes: z.array(z.enum(SCOPES)).max(8),
-  bindingMode: z.enum(BINDING_MODES).optional(),
-  displayName: z.string().trim().min(1).max(128).optional(),
+  scopes: z.array(z.enum(['read', 'write', 'execute', 'git'])).max(4),
   devices: z.array(z.string().uuid()).max(100),
   projectGrants: z.record(z.string().uuid(), z.array(z.string().min(1).max(64)).max(100)),
   tools: z.array(z.string().min(1).max(64)).max(100).nullable().default(null),
-  workIds: z.array(z.string().uuid()).max(100).optional(),
   machineAccess: z.boolean().default(false),
   unrestrictedExecution: z.boolean().default(false),
-}).strict().refine(value => value.bindingMode === 'none'
-  ? value.devices.length === 0 && Object.keys(value.projectGrants).length === 0
-  : true, 'Unbound agents must have empty devices and projectGrants');
+}).strict();
 export type GrantPermissions = z.infer<typeof grantPermissionsSchema>;
 export interface AuthorizationPolicy {
   revision: number;

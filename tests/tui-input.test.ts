@@ -588,15 +588,3 @@ test('tiny input and progress dialogs keep validation and long descriptions reac
   f.clickLabel('[Esc 取消]');
   await assert.rejects(progress, TuiCancelError);
 });
-
-test('updateInfo refreshes engine and scope details through the existing info object', t => {
-  const f = interactiveTerminal(); t.after(() => f.ui.stop());
-  f.ui.setState('connected');
-  assert.ok(!f.screen().join('\n').includes('引擎'));
-  f.ui.updateInfo({ harnesses: ['claude', 'codex', 'pi'], workspaces: 7 });
-  assert.deepEqual(f.ui.info.harnesses, ['claude', 'codex', 'pi']);
-  assert.equal(f.ui.info.workspaces, 7);
-  assert.ok(f.screen().join('\n').includes('引擎  claude · codex · pi  范围 7 个'));
-  f.ui.updateInfo({ harnesses: [], workspaces: 0 });
-  assert.ok(f.screen().join('\n').includes('引擎  —  范围 0 个'));
-});

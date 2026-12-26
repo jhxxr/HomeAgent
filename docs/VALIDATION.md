@@ -2,25 +2,11 @@
 
 **English** · [简体中文](VALIDATION.zh-CN.md)
 
-This file is a chronological verification record. Historical per-version counts, dates, environments and conclusions are preserved as written; the current release is v2.0.0.
-
-The continuing December 4, 2026 verification is recorded in the [current acceptance record](ALWAYS_ON_V2_ACCEPTANCE_2026-12-04.md). Actual account, phone and platform checks follow the [external acceptance checklist](ALWAYS_ON_V2_EXTERNAL_ACCEPTANCE.md); earlier 456-test counts below remain historical.
+This file is a chronological verification record. Historical per-version counts, dates, environments and conclusions are preserved as written; the current release is v3.0.0 (pure MCP service; `npm run verify` also runs `npm run lint` for three-layer boundaries).
 
 Date: 2026-10-27. Tests use temporary directories, temporary credentials and the project's own MCP SDK client, never real project keys.
 
 This file keeps the verification facts of local, temporary Linux environments and public CI, marked by version and execution scope. Git history was tidied for public release; historical records use version identifiers and do not reference old private commit IDs. The released source is defined by the corresponding Git tag and archive manifest.
-
-## v2.0.0 Local CLI Orchestration
-
-2026-12-04, local Windows Node 24.14.1: `npm run verify` passed type checking, a clean build, **592/592 tests**, and the release inventory/credential/Markdown-link checks. The inventory covered 242 tracked files, `npm run notices:check` matched all 112 locked production packages and `npm audit --omit=dev --audit-level=high` reported 0 vulnerabilities. No tests failed or were skipped.
-
-The `licenses/http_ece-1.2.0-LICENSE.txt` notice had lost its trailing newline, so its SHA-256 no longer matched the audited upstream file. It was restored byte-for-byte to the upstream license at the pinned commit (SHA-256 `717363ac0c7f0883042868db171cfed1f4b423119249eac9bce5131291017ea8`) rather than editing the recorded checksum.
-
-Coverage includes three-engine JSON/RPC mock processes, safe Windows shim resolution, process-tree cleanup, real temporary Git worktrees, local MCP/IPC context binding, outbound WSS execution, vendor session pointers, engine handoffs, hot/cold approval recovery, exact one-shot digests, protected patch paths, hourly budgets, shared-memory bounds, five-tool MCP grants, dashboard models and notification ACK/deduplication. Phone transports use simulated responses; no real messages or paid model requests were sent.
-
-`npm run release:npm` generated local Server and Runner 2.0.0 archives. `npm run test:package` installed both into isolated prefixes and verified their CLI shims, new runtime/adapter modules, live Server, Dashboard assets, pairing, remembered configuration and Runner project application. Dependency notices match all 112 locked production packages. Publication is driven by the `v2.0.0` tag: the release workflow reruns the same checks on Linux and Windows at that exact commit before publishing the source archive, the two npm packages and the GitHub Release.
-
-Pi now routes writes and commands through the Runner permission gate and Server approvals; acceptance with real CLI accounts is still pending. Phone delivery, Linux/macOS machines, Docker builds, browser rendering and public CI were not exercised in the v2.0.0 checks. See the [execution record](ALWAYS_ON_V2_EXECUTION.md) and [runtime guide](RUNTIME.md).
 
 ## Early Dual-Package Verification (Unpublished at the Time)
 
@@ -179,49 +165,9 @@ Environment: Docker Engine **29.8.2**, Compose **5.6.0**, test container Node.js
 
 The first manual probe of a non-default mapped port used a Host different from `PUBLIC_URL` and returned 403 by config; using `PUBLIC_URL`'s `localhost` passed. This is the expected Host boundary; the reverse proxy must preserve the configured domain.
 
-## v0.5.0 Agent Dispatch and Calendar Integration
-
-2026-11-27, local Windows verification passed: type checking, build, **224/224 tests**,
-0 failed, 0 skipped, and release inventory checks. Dependency notices match the lockfile.
-The production audit passes the high-severity threshold; two moderate upstream
-dependency findings remain in the existing pinned dependency tree.
-
-The suite covers directory-free PAT/OAuth supervisors, role/scope and workspace
-intersection checks, ownership/revision/lease fencing, blocked-task temporary grants,
-high-risk/stale-evidence review gates, bounded inbox histories and Google/CalDAV
-adapter failures. A real protocol-v2 Runner completes the dispatch/inbox/claim/note/
-submit/review flow. A separate wire-schema regression validates forwarded Principal
-scopes against the four-value v0.4.21 enum, ensuring server-only task/calendar scopes
-never invalidate older Runner call frames.
-
-Calendar providers use mocked responses; no real personal calendar account was
-connected. This section records local verification; tagged Linux, Windows, Docker
-and package-publication results are provided by the release workflow.
-
-## v0.5.1 Complete Dashboard Device and Client Overview
-
-2026-12-03, local Windows verification passed: type checking, build, **224/224 tests**,
-0 failed, 0 skipped, release inventory checks and matching notices for 99 locked
-production packages. Updating `ws` to 8.23.1 and compatible transitive `cross-spawn`,
-`hono` and `@hono/node-server` versions reduced the production audit to **0 vulnerabilities**.
-
-An isolated headless Chrome fixture loaded the actual Dashboard markup, CSS and
-console module. It passed **60 layout scenarios**: 35 device scenarios across seven
-viewport widths from 320 to 1920 pixels, plus 25 client scenarios. Counts ranged
-from zero to 37 devices or clients. Checks covered complete rendering, state totals,
-non-overlapping device cards, horizontal overflow, every client connection, settings
-callbacks beyond the fourth item, refresh focus retention, live task counts, device
-removal and activity clearing after a failed synchronization.
-
-Both v0.5.1 npm tarballs passed separate isolated installation tests, including CLI
-shims, version/help output, live Server startup, Dashboard static assets, Runner
-login, remembered configuration and `homeagent run`. The fixture used generated
-demo data; these checks do not represent acceptance against a production deployment.
-Linux, Windows, Docker and registry publication are verified by the tagged release workflow.
-
 ## Acceptance Still Outstanding
 
-The repository now provides Linux/Windows CI and Docker build / Compose health-check workflows (`.github/workflows/ci.yml` and `release.yml`) with push/PR triggers, plus source archives and npm tarballs up to v0.4.21 under `release/`. However, the following environment acceptance is still outstanding:
+The repository now provides Linux/Windows CI and Docker build / Compose health-check workflows (`.github/workflows/ci.yml` and `release.yml`) with push/PR triggers, plus source archives and npm tarballs up to v3.0.0 under `release/`. However, the following environment acceptance is still outstanding:
 
 - No interactive acceptance was performed with a real ChatGPT, Claude or Cursor account. Client docs reference official guides found on 2026-10-26; the protocol and OAuth chain use real SDK and HTTP/WS automated tests.
 - Linux systemd and Windows Task Scheduler install/uninstall and reboot persistence have not been executed, to avoid modifying login tasks and services on test or development machines.

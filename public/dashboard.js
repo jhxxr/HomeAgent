@@ -2,8 +2,6 @@ import { createAssistControls } from './assist.js';
 import { createPermissionEditors } from './permissions.js';
 import { createProjectTargets, rolePermissions } from './ui.js';
 import { createConsole } from './console.js';
-import { createRuntimeManagement } from './runtime-management.js';
-import { createWorkspaceConsole } from './workspace.js';
 import { versionStatus } from './version.js';
 
 const $ = id => document.getElementById(id);
@@ -13,16 +11,14 @@ const fullDate = value => value ? new Date(value).toLocaleString('zh-CN') : '尚
 const bytes = value => { const count = value ?? 0; return count < 1024 ? `${count} B` : count < 1048576 ? `${(count / 1024).toFixed(1)} KB` : `${(count / 1048576).toFixed(1)} MB`; };
 const active = job => ['starting', 'running', 'stopping'].includes(job.state);
 const views = {
-  overview: ['设备总览', '连接你的开发环境，掌握设备、授权和任务的运行状态。'],
-  workspaces: ['工作空间', '目标、决定与每一版成果，都留在同一项工作里。'],
+  overview: ['概览', '连接你的开发环境，掌握设备、授权和任务的运行状态。'],
   devices: ['设备与项目', '管理连接的机器，为每个项目配置清晰的访问边界。'],
-  jobs: ['执行与输出', '查看命令执行状态、读取输出，随时停止运行中的任务。'],
+  jobs: ['任务中心', '查看命令执行状态、读取输出，随时停止运行中的任务。'],
   access: ['客户端访问', '连接 AI 客户端，管理项目授权和访问令牌。'],
   activity: ['操作记录', '追踪每一次调用的来源、结果和耗时。'],
   settings: ['连接与安全', '管理登录会话、客户端和令牌的生命周期。'],
 };
-let runtimeManagement, workspaceConsole;
-const legacyViews = { runtime: 'workspaces', 'devices-section': 'devices', 'jobs-section': 'jobs', 'access-section': 'access', 'audit-section': 'activity' };
+const legacyViews = { 'devices-section': 'devices', 'jobs-section': 'jobs', 'access-section': 'access', 'audit-section': 'activity' };
 let csrf = '', state, selectedJob, tokenTargets, deviceChoicesSignature, refreshInFlight;
 let pairing = false, creatingToken = false, noticeTimeout, confirmation, view = '';
 const rendered = new Map(), jobRows = new Map();
@@ -58,8 +54,6 @@ function navigate() {
   }
   setText('viewTitle', views[next][0]); setText('viewDescription', views[next][1]);
   document.title = `${views[next][0]} · HomeAgent`;
-  runtimeManagement?.setVisible(['devices', 'jobs', 'settings'].includes(next));
-  workspaceConsole?.setVisible(next === 'workspaces');
   document.body.classList.remove('sidebar-open'); $('sidebarToggle')?.setAttribute('aria-expanded', 'false');
   document.body.dataset.consoleView = next;
   if (switching) { window.scrollTo({ top: 0, behavior: 'instant' }); $(next === 'overview' ? 'console-view-overview' : 'viewTitle')?.focus({ preventScroll: true }); }
@@ -98,13 +92,11 @@ $('confirmDialog')?.addEventListener('click', event => {
   if (event.target === panel && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) finishConfirmation(false);
 });
 $('confirmDialog')?.addEventListener('close', () => { if (confirmation && !$('confirmDialog').open) finishConfirmation(false); });
-async function api(url, body, options = {}) {
-  const method = options.method ?? (body === undefined ? 'GET' : 'POST');
-  if (!['GET', 'POST', 'DELETE'].includes(method) || !url.startsWith('/api/') && url !== '/logout') throw new Error('请求地址或方法无效。');
-  const response = await fetch(url, { method, headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), credentials: 'same-origin', cache: 'no-store', signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) });
+async function api(url, body) {
+  const response = await fetch(url, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), cache: 'no-store', signal: AbortSignal.timeout(15000) });
   if (response.status === 401) { location.href = '/login'; throw new Error('登录已过期，请重新登录。'); }
-  const data = response.status === 204 ? {} : await response.json().catch(() => { throw new Error('服务暂时不可用，请稍后重试。'); });
-  if (!response.ok) { const error = new Error(data.message ?? data.error ?? '请求失败，请重试。'); error.code = data.error; error.status = response.status; throw error; }
+  const data = await response.json().catch(() => { throw new Error('服务暂时不可用，请稍后重试。'); });
+  if (!response.ok) { const error = new Error(data.message ?? data.error ?? '请求失败，请重试。'); error.code = data.error; throw error; }
   return data;
 }
 function action(label, callback, danger = false, { reload = true, message = '操作已完成' } = {}) {
@@ -118,15 +110,11 @@ function action(label, callback, danger = false, { reload = true, message = '操
 }
 const assistControls = createAssistControls({ api, refresh, notify, ask, copy });
 const permissionEditors = createPermissionEditors({ api, refresh, notify, ask });
-runtimeManagement = createRuntimeManagement({ api, notify, ask, onOpenHistory: () => consoleView.showView('jobs') });
-workspaceConsole = createWorkspaceConsole({ api, notify, onManageScopes: () => {
-  consoleView.showView('devices'); runtimeManagement.openScopes();
-} });
 const consoleView = createConsole({
   onDevice: id => permissionEditors.openDevice(id),
   onAuthorization: id => permissionEditors.openAuthorization(id),
   onJob: job => readJobOutput(job, true),
-  onRefresh: async () => { await refresh(); await Promise.all([runtimeManagement.refresh(), workspaceConsole.refresh()]); },
+  onRefresh: refresh,
   onError: notify,
   onViewChange: navigate,
 });
@@ -357,8 +345,6 @@ async function fetchAndRender() {
   state = await api('/api/state'); csrf = state.csrf;
   setText('connectionStatus', '已连接'); $('connectionStatus').className = 'system-status';
   assistControls.update(state);
-  runtimeManagement.update(state);
-  workspaceConsole.update(state);
   permissionEditors.update({ ...state, devices: state.devices.filter(device => !device.assistSessionId) });
   setText('online', state.devices.filter(device => device.online && !device.paused).length); setText('total', state.devices.length); setText('clientCount', state.clientCount); setText('calls', state.audit.length);
   setText('runningCount', state.jobs.filter(active).length); setText('projectCount', state.devices.reduce((count, device) => count + device.projects.length, 0)); setText('authorizationCount', state.authorizations.length);
@@ -390,12 +376,12 @@ $('token').addEventListener('submit', async event => {
   setText('tokenStatus', '正在创建令牌…'); $('tokenStatus').className = 'pending';
   try {
     const { scopes, unrestrictedExecution, machineAccess } = rolePermissions(form.get('access'));
-    const value = await api('/api/tokens', { name: String(form.get('name')).trim(), displayName: String(form.get('name')).trim(), scopes, devices, projects: null, projectGrants, unrestrictedExecution, machineAccess, expiresDays: Number(form.get('days')) });
+    const value = await api('/api/tokens', { name: String(form.get('name')).trim(), scopes, devices, projects: null, projectGrants, unrestrictedExecution, machineAccess, expiresDays: Number(form.get('days')) });
     $('newTokenPanel').hidden = false; setText('newToken', value.token); setText('tokenStatus', '令牌已创建，请复制下方令牌。'); $('tokenStatus').className = 'success';
     $('newTokenPanel').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' });
     await refresh().catch(() => notify('令牌已创建，暂时无法刷新状态。请先复制保存令牌。', true));
   } catch (error) { setText('tokenStatus', error.message); $('tokenStatus').className = 'error'; }
-  finally { creatingToken = false; updateTokenTargets(); }
+  finally { creatingToken = false; submit.disabled = !state?.devices.some(device => device.projects.length); }
 });
 $('logout').addEventListener('click', async () => { try { await api('/logout', {}); location.href = '/login'; } catch (error) { notify(error.message, true); } });
 $('jobOutputNext').addEventListener('click', async () => { const button = $('jobOutputNext'); button.disabled = true; try { await readJobOutput(); } catch (error) { notify(error.message, true); button.disabled = false; } });
